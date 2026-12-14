@@ -1,0 +1,20 @@
+{
+  "fields": [
+    {"name": "quota", "type": "number", "min": 1, "max": 1000},
+    {
+      "name": "usagePoint",
+      "type": "enum",
+      "values": ["zero", "on", "off", "max"],
+      "invalid": ["abc", null, "used=-1", "used=quota+1"]
+    }
+  ],
+  "rules": [
+    {"when": {"usagePoint": "on", "quota": "valid"}, "expected": "accepted"},
+    {
+      "when": {"usagePoint": "off", "quota": "valid"},
+      "expected": "rejected:over-limit"
+    },
+    {"when": {"usagePoint": "zero"}, "expected": "accepted"},
+    {"when": {"usagePoint": "max"}, "expected": "rejected:over-limit"}
+  ]
+}

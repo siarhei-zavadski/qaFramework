@@ -50,6 +50,8 @@ export interface Rule {
 export interface Spec {
   fields: Field[];
   rules: Rule[];
+  /** Combinations of valid partitions that cannot occur, in the shape of a rule's `when`. */
+  exclude: Record<string, string[]>[];
   /** Interaction strength for combinatorial coverage (2 means pairwise). */
   strength: number;
 }
@@ -451,7 +453,60 @@ function parseField(raw: unknown): Field {
   return field;
 }
 
-function parseRules(raw: unknown, fields: Field[]): Rule[] {
+/** Field name to valid partition labels, as in a rule's `when`. */
+function parseWhen(
+  when: unknown,
+  fields: Field[],
+  where: string,
+): Record<string, string[]> {
+  if (!isRecord(when)) throw new Error(`${where}: when must be an object`);
+  const conditions: Record<string, string[]> = {};
+  for (const [name, value] of Object.entries(when)) {
+    const labels = Array.isArray(value) ? value : [value];
+    if (!labels.length || new Set(labels).size !== labels.length) {
+      throw new Error(
+        `${where}: ${name} needs a label or a non-empty list of distinct labels`,
+      );
+    }
+    const field = fields.find(f => f.name === name);
+    for (const label of labels) {
+      if (!field?.partitions.find(p => p.label === label)?.valid) {
+        throw new Error(
+          `${where}: ${name}=${String(label)} is not a valid partition`,
+        );
+      }
+    }
+    conditions[name] = labels;
+  }
+  return conditions;
+}
+
+function parseExclude(
+  raw: unknown,
+  fields: Field[],
+): Record<string, string[]>[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || !raw.length) {
+    throw new Error('exclude must be a non-empty array');
+  }
+  return raw.map((entry: unknown, i) => {
+    const where = `exclude ${i + 1}`;
+    if (!isRecord(entry)) throw new Error(`${where}: must be an object`);
+    const when = parseWhen(entry, fields, where);
+    if (Object.keys(when).length < 2) {
+      throw new Error(
+        `${where}: name 2 or more fields, or remove the partition instead`,
+      );
+    }
+    return when;
+  });
+}
+
+function parseRules(
+  raw: unknown,
+  fields: Field[],
+  exclude: Record<string, string[]>[],
+): Rule[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || !raw.length) {
     throw new Error('rules must be a non-empty array');
@@ -466,27 +521,8 @@ function parseRules(raw: unknown, fields: Field[]): Rule[] {
       throw new Error(`${where}: needs an expected string`);
     }
     rejectUnknownKeys(rule, ['when', 'expected'], where);
-    const when = rule.when ?? {};
-    if (!isRecord(when)) throw new Error(`${where}: when must be an object`);
-    const conditions: Record<string, string[]> = {};
-    for (const [name, value] of Object.entries(when)) {
-      const labels = Array.isArray(value) ? value : [value];
-      if (!labels.length || new Set(labels).size !== labels.length) {
-        throw new Error(
-          `${where}: ${name} needs a label or a non-empty list of distinct labels`,
-        );
-      }
-      const field = fields.find(f => f.name === name);
-      for (const label of labels) {
-        if (!field?.partitions.find(p => p.label === label)?.valid) {
-          throw new Error(
-            `${where}: ${name}=${String(label)} is not a valid partition`,
-          );
-        }
-      }
-      conditions[name] = labels;
-    }
-    const parsed: Rule = {when: conditions, expected: rule.expected};
+    const when = parseWhen(rule.when ?? {}, fields, where);
+    const parsed: Rule = {when, expected: rule.expected};
     if (rule.expected.startsWith('=')) {
       parsed.formula = parseFormula(
         rule.expected.slice(1).trim(),
@@ -498,7 +534,10 @@ function parseRules(raw: unknown, fields: Field[]): Rule[] {
   });
   const last = rules.at(-1);
   if (last && Object.keys(last.when).length) {
-    const gap = unmatchedCombination(rules, fields);
+    const gap = unmatchedCombination(
+      [...rules, ...exclude.map(when => ({when}))],
+      fields,
+    );
     if (gap) {
       throw new Error(
         `no rule matches ${gap}, so add a rule or a catch-all {"when": {}}`,
@@ -510,13 +549,13 @@ function parseRules(raw: unknown, fields: Field[]): Rule[] {
 
 /**
  * First combination of valid partitions, over the fields the rules mention,
- * that no rule matches; undefined when the rules cover every combination.
+ * that no rule or exclude matches; undefined when they cover every combination.
  */
 function unmatchedCombination(
-  rules: Rule[],
+  rules: Pick<Rule, 'when'>[],
   fields: Field[],
 ): string | undefined {
-  // ponytail: tries every combination of the fields the rules mention, about
+  // ponytail: tries every combination of the fields the rules or excludes mention, about
   // 7M to 21M per second depending on the rules (3^18 takes 18 to 52 s); it
   // only runs for tables without a catch-all. Upgrade: skip a branch once a
   // rule whose fields are all assigned matches it, or use a SAT solver.
@@ -551,7 +590,7 @@ export function parseSpec(raw: unknown): Spec {
   if (!isRecord(raw) || !Array.isArray(raw.fields) || !raw.fields.length) {
     throw new Error('spec.fields must be a non-empty array');
   }
-  rejectUnknownKeys(raw, ['fields', 'rules', 'strength'], 'spec');
+  rejectUnknownKeys(raw, ['fields', 'rules', 'exclude', 'strength'], 'spec');
   const fields = raw.fields.map(parseField);
   const names = new Set<string>();
   for (const {name} of fields) {
@@ -566,7 +605,13 @@ export function parseSpec(raw: unknown): Spec {
   ) {
     throw new Error('strength must be a positive integer');
   }
-  return {fields, rules: parseRules(raw.rules, fields), strength};
+  const exclude = parseExclude(raw.exclude, fields);
+  return {
+    fields,
+    rules: parseRules(raw.rules, fields, exclude),
+    exclude,
+    strength,
+  };
 }
 
 /** Parses a comma-separated CLI list, keeping numbers, booleans and null typed. */
