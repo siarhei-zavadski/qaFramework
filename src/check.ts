@@ -685,6 +685,23 @@ writeFileSync(
   join(dir, 'map.mjs'),
   'export const toInput = () => ({qty: new Map()});',
 );
+for (const [file, code] of [
+  ['none.mjs', 'export const toInput = () => undefined;'],
+  [
+    'negnan.mjs',
+    'export const toInput = row => ({qty: typeof row.n === "number" ? row.n : NaN});',
+  ],
+  [
+    'cycle.mjs',
+    'export const toInput = row => { const out = {qty: row.n}; out.self = out; return out; };',
+  ],
+  [
+    'klass.mjs',
+    'class Qty {} export const toInput = () => ({qty: new Qty()});',
+  ],
+]) {
+  writeFileSync(join(dir, file), code);
+}
 writeFileSync(
   join(dir, 'strict.mjs'),
   'export const toInput = row => { if (typeof row.n !== "number") throw new Error("not a number"); return {qty: row.n}; };',
@@ -740,8 +757,21 @@ const mapOut = adapted('map.mjs');
 assert.equal(mapOut.status, 1);
 assert.match(
   mapOut.stderr,
-  /toInput must return a JSON object \(qty is \[object Map\]\)/,
+  /toInput must return a JSON object \(qty is a Map\)/,
 );
+for (const [file, message] of [
+  ['none.mjs', /toInput must return a JSON object \(it returned undefined\)/],
+  [
+    'negnan.mjs',
+    /TC-\d+ \(n: ep invalid:abc\): toInput must return a JSON object \(qty is NaN\)/,
+  ],
+  ['cycle.mjs', /toInput must return a JSON object \(self is circular\)/],
+  ['klass.mjs', /toInput must return a JSON object \(qty is a Qty\)/],
+] as const) {
+  const result = adapted(file);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, message);
+}
 const strict = adapted('strict.mjs');
 assert.equal(strict.status, 1);
 assert.match(strict.stderr, /TC-\d+ \(n: ep invalid:abc\): not a number/);

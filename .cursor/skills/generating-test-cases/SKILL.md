@@ -90,9 +90,9 @@ Write `generated/<feature>/spec.json` as `{"strength"?: 2, "fields": [...], "rul
 
 **Conditions between fields** get no boundary from per-field values, and positive rows get wrong expected results. Examples are `checkOut - checkIn` 1 to 30 nights, and `used / quota` at most 0.80. Replace one field of the condition with a relation field. Write `generated/<feature>/adapter.mjs`, which exports `toInput(input)` that returns the system input for one case. Quote it in `context.md`, and give it to pairwise with `--adapter` (step 4).
 
-- **Every case goes through `toInput`**, also each negative case and each row that a rule expects `invalid`. It must not throw. It returns each value that is not in a valid partition without a change.
-- **One fault per negative**: when another field has the fault, the adapter selects a replaced input that is valid alone and against the faulty field. If the faulty value is not a number, use a replaced input that is valid alone.
-- **Out of range or impossible on a positive row**: the kept value plus the relation can leave the replaced input's range. A point can also be impossible for some combination. Then the adapter moves the kept value inside its own partition (`checkIn` 365 + 10 nights becomes 355). Or a first rule expects `invalid`, and the adapter returns the input that it computes.
+- **Every case goes through `toInput`**, also each negative case and each row that a rule expects `invalid`. Do not throw for these cases. Return the invalid value of a kept field without a change. Put the invalid value of a relation field in the replaced field: write it through, or compute from it.
+- **One fault per negative**: when another field has the fault, the adapter selects a replaced input that is valid alone and against the faulty field. The kept field can have a fault that no replaced input is valid against, such as `abc`. Then use a replaced input that is valid alone.
+- **Out of range or impossible on a positive row**: the kept value plus the relation can leave the replaced input's range. Then the adapter moves the kept value inside its own partition (`checkIn` 365 + 10 nights becomes 355), or a first rule expects `invalid`. A relation point that is impossible for some combination also gets a first rule that expects `invalid`. For these rows, the adapter returns the input that it computes, with JSON values only.
 - **Formulas run on the spec row before the adapter**: `=` cannot read a named point or a value that the adapter moves. Give such rows literal outcomes for each representative combination.
 - Model each relation that an outcome depends on, or pin its fields so it cannot trigger. For a condition over 3 or more range fields (`min <= amount <= max`), pin all fields but one in each spec, or list it as a gap. Use one spec for each pinned configuration, and another for the pinned fields' own relation.
 - **Difference** that lands on its step: a number relation field (`nights`, `checkOut = checkIn + nights`). It is signed for each mode: `gap` is `limit - value` on one side and `value - limit` on the other. One accepting range and one rejecting range already test `0` and `±step` through BVA, without a third point partition.
@@ -149,13 +149,13 @@ The report goes to stderr. Continue only on `uncovered: none`, and also on `unco
 
 With rules that end in a catch-all, `--debug` gives a warning in two conditions. The catch-all does not decide the negative base row, or a valid partition that no earlier rule names never gets to the catch-all (masked). Fix the spec order or the rules, or list it as a gap. Without a catch-all, the CLI prints no warning, so check the `negative base row … (expected X)` line yourself.
 
-With an adapter, add `--adapter generated/<feature>/adapter.mjs`. It is CLI only, not MCP, and needs `--out`. It writes a second file, with `.system.json` in place of `.json`: `--out cases.<mode>.json` gives `cases.<mode>.system.json`. It fails when `toInput` returns an object that is not JSON, or maps a negative onto a valid row, which hides its fault. Nested arrays and objects are permitted.
+With an adapter, add `--adapter generated/<feature>/adapter.mjs`. It is CLI only, not MCP, and needs `--out`. It writes a second file, with `.system.json` in place of `.json`: `--out cases.json` gives `cases.system.json`, and `cases.<mode>.json` gives `cases.<mode>.system.json`. It fails when `toInput` returns an object that is not JSON, or maps a negative onto a valid row, which hides its fault. Nested arrays and objects are permitted.
 
 Output shapes. Read `cases`, because the files are not arrays:
 
 - `bva.json`, `ep.json`: `{"technique", "fields": {"<name>": [{"label", "value", "valid", "partition"}]}}`
 - `cases.json`: `{"technique", "strength", "cases": [{"id", "valid", "expected", "formula"?, "input": {"<name>": value}, "fault"?}]}`. `expected` is the literal, the computed number (`formula` has the text), `valid` without rules, or `invalid`. `fault` names the invalid value of a negative.
-- `cases.<mode>.system.json`, only with `--adapter`: the same cases, with each `input` replaced by `toInput(input)`. Tests read it. MCP never runs the adapter, and `--verify` audits only suites in spec fields.
+- `cases.system.json` or `cases.<mode>.system.json`, only with `--adapter`: the same cases, with each `input` replaced by `toInput(input)`. Tests read it. MCP never runs the adapter, and `--verify` audits only suites in spec fields.
 
 Positive cases combine only valid values. `valid: true` means each value is valid alone, not that the combination exists. Each negative is the `negative base row` with one value replaced by an invalid value. `--debug` prints that row with its outcome.
 
