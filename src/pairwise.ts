@@ -160,7 +160,7 @@ function allTuples(domains: Domains, strength: number): Map<string, Row> {
   const count = tupleCount(domains, strength);
   if (count > MAX_TUPLES) {
     throw new Error(
-      `strength ${strength}: ${count} tuples exceed the ${MAX_TUPLES} budget; lower the strength or reduce values`,
+      `strength ${strength}: ${count} tuples exceed the ${MAX_TUPLES} budget, so lower the strength or use fewer values`,
     );
   }
   const tuples = new Map<string, Row>();
@@ -446,7 +446,7 @@ function checkPartitionValues(spec: Spec, params: Params): void {
     );
     if (missing) {
       throw new Error(
-        `${field.name}: partition ${missing.label} has no value in --bva/--ep files (pass both, or use --spec alone)`,
+        `${field.name}: partition ${missing.label} has no value in the --bva/--ep files, so pass both files or use --spec alone`,
       );
     }
   }
@@ -580,7 +580,7 @@ if (import.meta.main) {
           : undefined;
         if (match) {
           throw new Error(
-            `${c.id}: toInput maps the negative (${c.fault}) onto a valid row (${match}), masking its fault`,
+            `${c.id}: toInput maps the negative case (${c.fault}) onto a valid row (${match}), which hides its fault`,
           );
         }
       }

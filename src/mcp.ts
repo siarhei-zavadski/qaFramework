@@ -42,27 +42,28 @@ const TIMEOUT_MS = 120_000;
 const MAX_RESPONSE_CHARS = 100_000;
 
 const FLAGS: Record<string, string> = {
-  spec: 'Spec file inside cwd (or the reference spec).',
-  out: 'Output .json file under generated/ in cwd; omit to get the JSON back.',
-  name: 'Single-field shorthand without a spec: field name.',
+  spec: 'Spec file inside cwd, or the reference spec.',
+  out: 'Output .json file under generated/ in cwd. Without it, the tool returns the JSON.',
+  name: 'Single-field shorthand without a spec: the field name.',
   type: 'Single-field shorthand: number, string or enum.',
-  min: 'Single-field shorthand: minimum (minLength for strings).',
-  max: 'Single-field shorthand: maximum (maxLength for strings).',
-  step: 'Single-field shorthand: smallest increment.',
+  min: 'Single-field shorthand: the minimum, or minLength for a string.',
+  max: 'Single-field shorthand: the maximum, or maxLength for a string.',
+  step: 'Single-field shorthand: the smallest increment.',
   values: 'Single-field shorthand: comma-separated valid values.',
   invalid: 'Single-field shorthand: comma-separated invalid values.',
-  bva: 'Edited bva.json inside cwd, used instead of derived values.',
-  ep: 'Edited ep.json inside cwd, used instead of derived values.',
-  verify: 'Suite file inside cwd to audit instead of generating cases.',
-  strength: 'Combination strength t, overrides the spec.',
-  debug: 'Append the coverage report.',
+  bva: 'Edited bva.json inside cwd. The tool uses it instead of the derived values.',
+  ep: 'Edited ep.json inside cwd. The tool uses it instead of the derived values.',
+  verify:
+    'Suite file inside cwd. The tool audits it and does not generate cases.',
+  strength: 'Combination strength t. It overrides the spec.',
+  debug: 'Add the coverage report to the output.',
 };
 
 function schema(flags: string[]): InputSchema {
   const properties: Record<string, object> = {
     cwd: {
       type: 'string',
-      description: 'Absolute workspace root; relative paths resolve from it.',
+      description: 'Absolute workspace root. Relative paths start from it.',
     },
   };
   for (const flag of flags) {
@@ -81,37 +82,38 @@ const SPEC_FLAGS = Object.keys(inputOptions);
 
 // Plugin users never see AGENTS.md, so the tool descriptions carry the limits.
 const LIMITS =
-  ` Runs over ${TIMEOUT_MS / 1000} s are killed; stdout and stderr each stop ` +
-  `at ${MAX_RESPONSE_CHARS.toLocaleString('en-US')} characters, so pass ` +
-  '`out` for large results.';
+  ` The server stops a run after ${TIMEOUT_MS / 1000} s. stdout and stderr ` +
+  `each stop at ${MAX_RESPONSE_CHARS.toLocaleString('en-US')} characters, so ` +
+  'use `out` for large results.';
 
 const TOOLS: Tool[] = [
   {
     name: 'bva',
     description:
-      'Boundary value analysis: both edges of every range partition. ' +
-      'Same flags as `node src/bva.ts`.' +
+      'Boundary value analysis: the 2 boundaries of each range partition. ' +
+      'It has the same flags as `node src/bva.ts`.' +
       LIMITS,
     inputSchema: schema(SPEC_FLAGS),
   },
   {
     name: 'ep',
     description:
-      'Equivalence partitioning: one representative per partition. ' +
-      'Same flags as `node src/ep.ts`.' +
+      'Equivalence partitioning: 1 representative value for each partition. ' +
+      'It has the same flags as `node src/ep.ts`.' +
       LIMITS,
     inputSchema: schema(SPEC_FLAGS),
   },
   {
     name: 'pairwise',
     description:
-      't-wise positive cases with rule outcomes, plus one negative case per ' +
-      'invalid value; with `verify`, audits an existing suite. Same flags as ' +
-      `\`node src/pairwise.ts\`. Reference spec: ${REFERENCE_SPEC}.` +
+      't-wise positive cases with rule outcomes, and 1 negative case for ' +
+      'each invalid value. With `verify`, it audits a suite that exists. It ' +
+      'has the same flags as `node src/pairwise.ts`. Reference spec: ' +
+      `${REFERENCE_SPEC}.` +
       LIMITS +
-      ' Strength 3 near 455,000 tuples takes 40 to 50 s. With `verify`, a ' +
-      'suite with gaps is not an error: the text starts with ' +
-      '`uncovered (exit 1)`.',
+      ' Strength 3 with approximately 455,000 tuples takes 40 to 50 s. With ' +
+      '`verify`, a suite with uncovered tuples is not an error, and the text ' +
+      'starts with `uncovered (exit 1)`.',
     inputSchema: schema([
       ...SPEC_FLAGS,
       'bva',
@@ -228,7 +230,7 @@ function handle(method: unknown, params: Record<string, unknown>): unknown {
       return {
         protocolVersion: params.protocolVersion ?? '2025-06-18',
         capabilities: {tools: {}},
-        serverInfo: {name: 'qa-framework', version: '0.1.0'},
+        serverInfo: {name: 'qa-framework', version: '0.2.0'},
       };
     case 'ping':
       return {};

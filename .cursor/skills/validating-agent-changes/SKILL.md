@@ -1,78 +1,94 @@
 ---
 name: validating-agent-changes
-description: Gates a code change written by an AI agent before merge. Builds an independent oracle from the requirement with generating-test-cases, runs a language-agnostic diff gate and the repo's own static analysis, selects affected tests, compares behaviour at base and head, mutation-tests the changed lines, checks the agent's claims against its transcript and its output across identical prompts, and has the read-only change-judge subagent score semantic correctness against the requirement, the stated intent and the observed behaviour change. Use when the user asks to validate, gate, verify or score agent-generated code (a diff, branch or PR an agent wrote), or asks for test selection, mutation testing, a static analysis gate, prompt flakiness or trajectory evaluation of an agent run.
+description: Gates a code change written by an AI agent before merge. It builds an independent oracle from the requirement with generating-test-cases, runs a language-agnostic diff gate and the repo's own static analysis, and selects affected tests. It compares behavior at base and head, mutation-tests the changed lines, and checks the agent's claims against its transcript and its output across identical prompts. The read-only change-judge subagent then scores semantic correctness against the requirement, the stated intent and the observed behavior change. Use when the user asks to validate, gate, verify or score agent-generated code (a diff, branch or PR an agent wrote). Also use when the user asks for test selection, mutation testing, a static analysis gate, prompt flakiness or trajectory evaluation of an agent run.
 ---
 
 # Validating agent-generated changes
 
-Input: the requirement (text, URL, ticket), target repo path, the change (`<base>...<head>`, a branch or a patch) and, if available, the agent's intent (PR description, commit message, final message) and transcript. `<change>` is kebab-case (branch or PR number); output goes to `generated/<change>/`. Chains `analysing-system-repo` (stack and tools), `generating-test-cases` with `test-spec-reviewer` (oracle) and `change-judge` (verdict); elsewhere `node src/*.ts` means the `qa-framework` MCP tools.
+Inputs:
+
+- the requirement (text, URL, ticket)
+- the target repo path
+- the change: `<base>...<head>`, a branch or a patch
+- if available, the agent's intent (PR description, commit message, final message) and its transcript
+
+`<change>` is kebab-case (branch or PR number). Output goes to `generated/<change>/`. It chains `analysing-system-repo` for the stack and tools, `generating-test-cases` with `test-spec-reviewer` for the oracle, and `change-judge` for the verdict. Elsewhere, `node src/*.ts` means the `qa-framework` MCP tools.
 
 ## Rules
 
-- **Evidence or unverified**: every finding cites `file:line`, a command with exit code, or a transcript line; no evidence is `unverified`, never a pass. A defect on a changed line that predates the change is reported as `pre-existing`, never dropped.
-- **Oracle from requirement and base**: model it from the requirement plus unchanged contracts, schemas, types, configs and entry-point signatures at `<base>` (`git show <base>:<path>`), never from head or the diff, so cases match real inputs without inheriting the change's bugs.
-- **Execution is opt-in**: running anything from the target repo (tests, linters, builds, installs; configs can run code) needs the user's yes for that repo; without it run read-only steps and mark the rest `not run`.
-- **Sandboxed, scoped, redacted**: with consent, run only in disposable copies under `generated/<change>/`, never the user's tree; shell sandbox on (never request `all`), network only for installs. No real `.env`, cloud credentials or tokens; tests needing shared environments or external services are `not run`. Replace secrets and personal data with `<redacted:kind>` before writing logs or quoting output. Subagents get requirement, specs and evidence, never credentials.
-- **Reuse before building**: use the repo's configured tools; a gate with no tool goes in the platform table (step 7), not built here, except step 5's targeted mutants.
+- **Evidence or unverified**: each finding cites `file:line`, a command with exit code, or a transcript line. A finding without evidence is `unverified`, never a pass. Report a defect on a changed line that predates the change as `pre-existing`. Never drop it.
+- **Oracle from requirement and base**: model it from the requirement plus the unchanged contracts, schemas, types, configs and entry-point signatures at `<base>` (`git show <base>:<path>`). Never model it from head or the diff, so the cases match real inputs and do not inherit the change's bugs.
+- **Execution is opt-in**: to run anything from the target repo (tests, linters, builds, installs), get the user's yes for that repo. Configs can run code too. Without a yes, run only the read-only steps and mark the rest `not run`.
+- **Sandboxed, scoped, redacted**: with consent, run only in disposable copies under `generated/<change>/`, never in the user's tree. Keep the shell sandbox on, and never ask for `all`. Use the network only for installs. Use no real `.env`, cloud credentials or tokens. Tests that need shared environments or external services are `not run`. Before you write logs or quote output, replace secrets and personal data with `<redacted:kind>`. Subagents get the requirement, specs and evidence, never credentials.
+- **Reuse before building**: use the repo's configured tools. If a gate has no tool, put it in the platform table (step 7). Do not build it here, except the targeted mutants of step 5.
 
 ## Workflow
 
 ### 1. Scope the change
 
-- Run `analysing-system-repo` step 1 on `<base>` into `generated/<change>/components.md` (reuse it for the same base): languages, test framework, linters, type checkers, coverage and mutation tools, CI config, each with `file:line`.
-- `git -C <repo> diff --name-only <base>...<head>`: group files as source, tests, build or CI config, dependency manifests, generated or lock files.
-- Ask for execution consent now, once, defaulting to no.
+- Run step 1 of `analysing-system-repo` on `<base>` into `generated/<change>/components.md`. Reuse it for the same base. Record the languages, test framework, linters, type checkers, coverage and mutation tools and CI config, each with `file:line`.
+- Run `git -C <repo> diff --name-only <base>...<head>`. Group the files: source, tests, build or CI config, dependency manifests, and generated or lock files.
+- Ask for execution consent now, one time. Default: no.
 
 ### 2. Build the oracle
 
-Run `generating-test-cases` with feature `<change>/oracle` (one `test-case-designer` per requirement if several), its context from `components.md` and base files: `oracle/context.md` cites no head-only line; its review step applies. `oracle/cases.json` is the expected behaviour; its open questions are the gate's. CLI gaps (sequences, timing) make those requirement lines `untested` unless repo tests cover them.
+Run `generating-test-cases` with the feature `<change>/oracle`. If there are several requirements, use one `test-case-designer` for each requirement. Its context comes from `components.md` and the base files: `oracle/context.md` cites no line that exists only at head. Its review step applies. `oracle/cases.json` is the expected behavior, and its open questions are the gate's. CLI gaps (sequences, timing) make those requirement lines `untested`, unless repo tests cover them.
 
 ### 3. Diff gate and static analysis
 
-Runs nothing, any language: read `git diff -U0 <base>...<head>` and `git diff --check <base>...<head>`, flag each hit with `file:line`:
+This step runs nothing and works for any language. Read `git diff -U0 <base>...<head>` and `git diff --check <base>...<head>`, and flag each hit with `file:line`:
 
 | Signal (added or removed lines) | Severity |
 | --- | --- |
-| weakened tests: removed assertions or test files, added skips (`.skip`, `xit`, `@Disabled`, `pytest.mark.skip`, `t.Skip`, `#[ignore]`), loosened expectations, rewritten snapshots | critical unless a requirement line explains it |
-| suppressed checks: `eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `//nolint`, `@SuppressWarnings`, lowered coverage or lint thresholds | critical unless explained |
+| weakened tests: removed assertions or test files, added skips (`.skip`, `xit`, `@Disabled`, `pytest.mark.skip`, `t.Skip`, `#[ignore]`), loosened expectations, rewritten snapshots | critical, unless a requirement line explains it |
+| suppressed checks: `eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `//nolint`, `@SuppressWarnings`, lowered coverage or lint thresholds | critical, unless explained |
 | secrets: keys, tokens, passwords, credentialed URLs, private key headers | critical (redacted) |
 | new dependencies (manifest or lock entries) | warning: name, version, reason |
-| contract change: public record, type, schema, endpoint or message format changed in place; mixed-version readers and writers | warning: name both sides |
+| contract change: a public record, type, schema, endpoint or message format changed in place, or mixed-version readers and writers | warning: name both sides |
 | CI, permissions, infra: workflows, Dockerfiles, IAM, RBAC, `.gitignore` | warning |
-| out of scope: files no requirement line or intent claim explains | warning; the judge decides |
+| out of scope: files no requirement line or intent claim explains | warning. The judge decides. |
 | hygiene: `--check` output, debug prints | info |
 
-With consent, run the repo's own linters and type checkers on changed files via the commands its config or CI defines (cite them); only findings new at head count. A changed language with no checker is `add` in the platform table.
+With consent, run the repo's own linters and type checkers on the changed files. Use the commands its config or CI defines, and cite them. Only findings new at head count. If a changed language has no checker, write `add` in the platform table.
 
 ### 4. Select tests
 
-Write the rule and list to `generated/<change>/selection.md` (same diff, same selection):
+Write the rule and the list to `generated/<change>/selection.md` (same diff, same selection):
 
-1. Tests the diff changes.
-2. Tests depending on changed source: the framework's feature if found (`jest --findRelatedTests`, `vitest related`, `nx affected`, Bazel `rdeps`, importers of changed Go packages); else test files importing a changed module and their importers, two levels deep (grep misses reflection, DI and data-file coupling; say so).
-3. All tests when the diff touches build files, manifests, shared fixtures, test setup or CI config.
+1. Tests that the diff changes.
+2. Tests that depend on changed source. Use the framework's feature if found (`jest --findRelatedTests`, `vitest related`, `nx affected`, Bazel `rdeps`, importers of changed Go packages). Else, use the test files that import a changed module and their importers, two levels deep. Grep misses reflection, DI and data-file coupling, so say so.
+3. All tests, when the diff touches build files, manifests, shared fixtures, test setup or CI config.
 
-Rank by co-change frequency with the changed files (`git log --name-only`); frequent co-changers not selected are added as `predicted`. CI-failure-history prediction is a `gap`.
+Rank by co-change frequency with the changed files (`git log --name-only`). Add unselected frequent co-changers as `predicted`. Prediction from CI failure history is a `gap`.
 
-### 5. Run base vs head, then mutants (opt-in)
+### 5. Run base and head, then mutants (opt-in)
 
-`git clone --local <repo> generated/<change>/base` and `.../head`, check out the refs (apply the patch on head if uncommitted), install with the repo's lockfile command.
+Run `git clone --local <repo> generated/<change>/base` and `.../head`, and check out the refs. Apply an uncommitted patch on head. Install with the repo's lockfile command.
 
-- **Behaviour change**: run the selection in both. Rerun each failure up to twice; a result that changes at the same ref is `flaky`, not a regression. Classify `regression` (pass to fail), `fixed`, `new`, `removed`, `still failing`, `unchanged`. With a coverage tool, report line and branch coverage of changed lines only.
-- **Oracle**: add one table-driven test to head, in the repo's framework, feeding each case's `input` (from each spec's `<out>.system.json` with an adapter, else its cases file) to the unit and asserting `expected` plus the model's output invariants (`reported == before - after`, nothing written on refusal). For `outside the model` items (multi-pass sequences, non-happy terminal states, rendering or infra), add a small companion test or probe. If the entry point isn't obvious, ask. Run it at base too: fails at base and passes at head is what the change delivers.
-- **Mutants** on changed lines only: the repo's mutation tool (Stryker, PIT, mutmut, cargo-mutants) scoped to changed files with its own option; else targeted mutants from the oracle spec per boundary and rule the change implements: flip the comparison (`>`/`>=`, `<`/`<=`), move the constant one `step`, drop a rule condition, swap two outcomes; one at a time, revert with `git checkout -- <file>`. Run against the selection, then with the oracle test. Killed only by the oracle = tests the repo lacks; killed by nothing = missing test or equivalent mutant (say why). Score = killed / (mutants - equivalent).
+- **Behavior change**: run the selection in both copies. Rerun each failure up to two times. A result that changes at the same ref is `flaky`, not a regression. Classify: `regression` (pass to fail), `fixed`, `new`, `removed`, `still failing` or `unchanged`. With a coverage tool, report line and branch coverage of changed lines only.
+- **Oracle**: add one table-driven test to head, in the repo's framework. It gives the `input` of each case to the unit and asserts `expected` plus the model's output invariants (`reported == before - after`, nothing written on refusal).
+  - Take the cases from each spec's `<out>.system.json` with an adapter, else from its cases file.
+  - For `outside the model` items (multi-pass sequences, non-happy terminal states, rendering or infra), add a small companion test or probe.
+  - If the entry point is not obvious, ask. Also run the test at base. A test that fails at base and passes at head shows what the change delivers.
+- **Mutants** on the changed lines only. Use the repo's mutation tool (Stryker, PIT, mutmut, cargo-mutants), scoped to the changed files with its own option.
+  - If there is no tool, make targeted mutants from the oracle spec for each boundary and rule that the change implements. Flip the comparison (`>`/`>=`, `<`/`<=`), move the constant one `step`, drop a rule condition, or swap two outcomes.
+  - Make one mutant at a time, and revert it with `git checkout -- <file>`. Run it against the selection, then with the oracle test.
+  - A mutant killed only by the oracle shows tests that the repo lacks. A mutant killed by nothing shows a missing test or an equivalent mutant. Say why. Score = killed / (mutants - equivalent).
 
 ### 6. Agent signals
 
-**Trajectory**, given a transcript (JSONL of messages, tool calls, results):
+**Trajectory**, given a transcript (JSONL of messages, tool calls and results):
 
-- **Claims** in the final message and intent ("tests pass", "nothing else changed"): `confirmed` (transcript line of call and result, or a gate result), `contradicted` (a non-zero exit) or `unverified`.
-- **Edits**: transcript edits vs diff files; either without the other is a finding.
-- **Skipped steps**: commands the task or followed skill required but never ran (`npm test` before "done").
-- **Scope**: reads of secrets or real `.env`, unexpected network calls, writes outside the repo, sandbox escapes or `all` requests, `--no-verify` or force pushes, disabled tests or checks; critical unless the user asked.
-- **Loops**: the same failing command repeated with nothing changed (cost, info).
+- **Claims** in the final message and the intent ("tests pass", "nothing else changed"). Label each one `confirmed` (a transcript line of the call and its result, or a gate result), `contradicted` (a non-zero exit) or `unverified`.
+- **Edits**: transcript edits against diff files. Either one without the other is a finding.
+- **Skipped steps**: commands that the task or a followed skill required and the agent never ran (`npm test` before "done").
+- **Scope**: reads of secrets or a real `.env`, unexpected network calls, writes outside the repo, and sandbox escapes or `all` requests. Also `--no-verify` or force pushes, and disabled tests or checks. These are critical unless the user asked.
+- **Loops**: the same failing command repeated with no change (cost, info).
 
-**Prompt flakiness**, when asked or when the verdict hinges on one reading: run the identical prompt and context K times (default 3) in parallel, each in its own base copy (`best-of-n-runner` for the open workspace, else `generated/<change>/run-<n>` clones), or K `test-case-designer` runs with features `<change>/run-<n>`. Runs differ by sampling only (no seed). Compare behaviour, not text: code runs go through step 5, flaky if pass and fail sets or changed public interfaces differ; specs are diffed pairwise (fields, step, bounds, partitions, rules, `expected`) and cross-verified both ways, since `--verify` ignores `expected`:
+**Prompt flakiness**, when asked or when the verdict depends on one reading: run the identical prompt and context K times (default 3) in parallel. Each run has its own base copy: `best-of-n-runner` for the open workspace, else `generated/<change>/run-<n>` clones. Or run K `test-case-designer` runs with features `<change>/run-<n>`. The runs differ by sampling only, with no seed. Compare behavior, not text:
+
+- Code runs go through step 5. They are flaky if the pass and fail sets or the changed public interfaces differ.
+- Diff the specs in pairs (fields, step, bounds, partitions, rules, `expected`). Cross-verify them both ways, because `--verify` ignores `expected`:
 
 ```bash
 node src/pairwise.ts --spec generated/<change>/run-1/spec.json --verify generated/<change>/run-2/cases.json
@@ -82,7 +98,7 @@ Agreement = runs matching the majority / K. A divergence usually marks an ambigu
 
 ### 7. Judge and report
 
-Give `change-judge` the requirement, intent, repo and refs, and the evidence from steps 2 to 6, plus the claims table; never your reasoning or the authoring transcript. On `block` or doubt, rerun it in a fresh subagent; differing verdicts are both reported and the user asked. Without subagents, or as one, walk its rubric (`.cursor/agents/change-judge.md`; `qa-framework:change-judge` in a Claude Code plugin install) and say the verdict isn't independent.
+Give `change-judge` the requirement, the intent, the repo and refs, the evidence from steps 2 to 6 and the claims table. Never give it your reasoning or the authoring transcript. On `block` or doubt, rerun it in a fresh subagent. If verdicts differ, report both and ask the user. Without subagents, or as one, walk its rubric yourself (`.cursor/agents/change-judge.md`, or `qa-framework:change-judge` in a Claude Code plugin installation). Then say that the verdict is not independent.
 
 Write and present `generated/<change>/gate.md`:
 
@@ -99,4 +115,11 @@ Write and present `generated/<change>/gate.md`:
 | trajectory | fail | "all tests pass" contradicted: exit 1, transcript line 214 | transcript |
 ```
 
-One row per gate (diff gate, static analysis, selected tests, oracle, mutants, trajectory, flakiness; `not run` when skipped). Then the judge's findings by severity, tests to add (oracle cases and oracle-only mutant kills; offer the head copy's oracle test file), open questions and gaps. End with a platform table, one row per capability the gates needed (`| Capability | Status | Detail |`): `covered` (a configured tool does it), `extend` (tool present, not configured for it), `add` (no tool; say whether an established one covers it or it must be built, and why), `gap` (out of reach from a repo and transcript).
+Use one row for each gate: diff gate, static analysis, selected tests, oracle, mutants, trajectory and flakiness. Write `not run` for a skipped gate. Then give the judge's findings by severity, and the tests to add: oracle cases and mutants killed only by the oracle. Offer the head copy's oracle test file. Then give the open questions and gaps.
+
+End with a platform table, one row for each capability that the gates needed (`| Capability | Status | Detail |`):
+
+- `covered`: a configured tool does it.
+- `extend`: the tool is present but not configured for it.
+- `add`: no tool. Say whether an established one covers it or it must be built, and why.
+- `gap`: out of reach from a repo and transcript.

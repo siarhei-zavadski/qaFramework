@@ -1,0 +1,60 @@
+---
+description: ASD-STE100 Simplified Technical English rules and glossary for the qaFramework docs, skills, agents and rules
+globs: README.md, AGENTS.md, .cursor/skills/*/SKILL.md, .cursor/agents/*.md, .cursor/rules/*.mdc
+alwaysApply: false
+---
+
+# Writing docs in STE
+
+Write the text that people and agents read in ASD-STE100 Simplified Technical English (STE), Issue 9. This file gives the rules in our words. It does not replace the STE specification, which is free from asd-ste100.org. Do not copy the specification into this repo.
+
+## Rules
+
+1. Use only the approved words of the STE dictionary, with their approved meaning and part of speech. One word has one meaning.
+2. Use technical names and technical verbs only from the glossary below. Do not use a technical word to replace an approved word.
+3. Do not make a noun cluster of more than 3 words, unless it is an official name.
+4. Use only these verb forms: imperative, simple present, simple past, simple future and infinitive. Use a past participle only as an adjective or in the passive voice.
+5. Do not use the `-ing` form of a verb, unless the word is a technical name or an approved word, for example "during".
+6. Use the active voice in procedures. In descriptions, use the passive voice only when the agent is not known or not important.
+7. Write procedure sentences of 20 words or fewer and description sentences of 25 words or fewer.
+8. Write one instruction in one sentence, unless 2 actions occur at the same time. Put a condition before its instruction: "If X, do Y."
+9. Write one topic in one paragraph, with 6 sentences or fewer.
+10. Keep the articles "a", "an" and "the".
+11. Use a numbered list for steps in sequence. Use a bulleted list for parallel items.
+12. Start a warning with a clear command. Then give the risk.
+13. Do not use semicolons, contractions such as `don't`, or `and/or`. Use parentheses only for abbreviations, units and short references.
+14. Use American spelling, for example "behavior". Names of files, skills, agents and flags keep their spelling.
+
+Code spans, commands, JSON, paths and quoted report lines are not prose. Do not change them.
+
+`npm test` checks parts of rules 7, 9 and 13 in the files of `globs`. It finds sentences of more than 25 words, paragraphs of more than 6 sentences, semicolons, contractions and `and/or`. It does not check the other rules.
+
+## Glossary
+
+Use one term for one concept. Use the term in the first column, not the words in the last column.
+
+| Term | Meaning | Not |
+| --- | --- | --- |
+| spec | The `spec.json` file that models a requirement | specification, model file |
+| field | One input in a spec | variable |
+| partition | A set of values that the requirement treats alike | bucket |
+| boundary | The edge value of a partition, tested by BVA | edge case |
+| rule | One row of the decision table in `rules` | condition row |
+| catch-all | The last rule, `{"when": {}}` | default rule |
+| case | One test case, one item of `cases` | test row, scenario |
+| positive case, negative case | A case with only valid values, or with one invalid value | positive, negative |
+| negative base row | The row that each negative case changes in one value | base case |
+| tuple | A combination of values that pairwise covers | combo |
+| strength | The size of the tuples that pairwise covers | order, level |
+| relation field | A field that replaces one side of a condition between fields | derived field |
+| adapter | The `adapter.mjs` file that converts a case to the system input | converter, mapper |
+| oracle | The expected outputs and invariants that decide pass or fail | expectation |
+| invariant | A statement that must always be true | constraint |
+| failure chain | The hops of a failure: `trigger`, `amplifier`, `mechanism` | causal chain |
+| gap | An item that the CLI cannot model | limitation |
+| open question | An item that the user must decide | unknown, TBD |
+| mutant | A copy of the code with one small seeded change | mutated copy |
+| subagent | An agent that another agent starts | sub-agent, worker |
+| repo | A git repository | repository |
+
+Technical verbs: generate, validate, verify, install, fetch, parse, commit, merge, clone, redact, mutate, model.

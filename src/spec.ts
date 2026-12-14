@@ -439,7 +439,7 @@ function parseField(raw: unknown): Field {
       const owner = partitionOf(field, value);
       if (owner !== p) {
         throw new Error(
-          `${name}: value ${key} is in more than one partition, ${owner?.label} and ${p.label} (ranges and lengths match first, so keep set and invalid values outside them)`,
+          `${name}: value ${key} is in more than one partition, ${owner?.label} and ${p.label}. Ranges and lengths match first, so keep set and invalid values outside them`,
         );
       }
       if (seenValues.has(key)) {
@@ -501,7 +501,7 @@ function parseRules(raw: unknown, fields: Field[]): Rule[] {
     const gap = unmatchedCombination(rules, fields);
     if (gap) {
       throw new Error(
-        `no rule matches ${gap}; add a rule or a catch-all {"when": {}}`,
+        `no rule matches ${gap}, so add a rule or a catch-all {"when": {}}`,
       );
     }
   }
