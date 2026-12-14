@@ -86,7 +86,7 @@ export function parseFormula(
   const unlexableName = findUnlexableName(text, names);
   if (unlexableName !== undefined) {
     fail(
-      `field ${unlexableName} is not an identifier (letters, digits and _, not starting with a digit), so formulas cannot use it`,
+      `field ${unlexableName} is not an identifier, so formulas cannot use it. An identifier has letters, digits and _, and does not start with a digit`,
     );
   }
   const tokens =

@@ -319,7 +319,7 @@ export function resolveSource(root, mode, flag, pkg) {
       ? /(?:github:|github\.com[/:])([\w.-]+\/[\w.-]+?)(?:\.git)?$/.exec(spec)
       : null;
   if (!match?.[1]) {
-    throw new Error('package.json has no GitHub repository; pass --source');
+    throw new Error('package.json has no GitHub repository, so pass --source');
   }
   return {source: match[1], cloneUrl: `https://github.com/${match[1]}.git`};
 }

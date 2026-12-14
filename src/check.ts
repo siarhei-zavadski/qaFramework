@@ -346,7 +346,7 @@ const wide = Object.fromEntries(
 );
 assert.throws(
   () => coveringRows(wide, 4),
-  /lower the strength or reduce values/,
+  /lower the strength or use fewer values/,
 );
 
 // Negative cases: exactly one invalid value each, one per invalid value.
@@ -715,10 +715,16 @@ assert.deepEqual(system.cases[0].input.events, [
 ]);
 const drop = adapted('drop.mjs');
 assert.equal(drop.status, 1);
-assert.match(drop.stderr, /onto a valid row \(base row\), masking its fault/);
+assert.match(
+  drop.stderr,
+  /onto a valid row \(base row\), which hides its fault/,
+);
 const clamp = adapted('clamp.mjs');
 assert.equal(clamp.status, 1);
-assert.match(clamp.stderr, /onto a valid row \(TC-00\d\), masking its fault/);
+assert.match(
+  clamp.stderr,
+  /onto a valid row \(TC-00\d\), which hides its fault/,
+);
 const nan = adapted('nan.mjs');
 assert.equal(nan.status, 1);
 assert.match(nan.stderr, /toInput must return a JSON object/);
@@ -762,7 +768,7 @@ const bvaOnly = spawnSync(
 );
 assert.match(
   bvaOnly.stderr,
-  /age: partition invalid:abc has no value in --bva\/--ep files/,
+  /age: partition invalid:abc has no value in the --bva\/--ep files/,
 );
 
 // MCP server: lists the tools, runs the CLI in `cwd`, reports a bad `cwd` as
