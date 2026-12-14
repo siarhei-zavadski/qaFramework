@@ -3,6 +3,7 @@
 // refused with error:open, and reset gives HALF_OPEN. In HALF_OPEN, success gives CLOSED/0 and fail gives OPEN.
 // reset is allowed only in OPEN, else error:transition. An unknown event gives error:unknown-event.
 // config is a reachable configuration. toInput replays the events that reach it, then sends the event.
+// Both fields have "invalid": []. config exists only in the test, and the unknown event timeout is a named rejection.
 
 const PREFIX = {
   'CLOSED/0': [],

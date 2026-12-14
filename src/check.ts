@@ -1551,8 +1551,8 @@ assert.deepEqual(steProblems("Don't use and/or; use one.\n"), [
 // required, a rule whose first row is excluded gets another row, a table
 // without a catch-all needs no rule for an excluded combination, and an
 // excluded negative base row is refused.
-const excludeSpec = (exclude: unknown, rules?: unknown) =>
-  parseSpec({
+function excludeSpec(exclude: unknown, rules?: unknown) {
+  return parseSpec({
     fields: [
       {name: 'state', type: 'enum', invalid: [], values: ['open', 'closed']},
       {name: 'amount', type: 'enum', values: ['under', 'over']},
@@ -1561,6 +1561,7 @@ const excludeSpec = (exclude: unknown, rules?: unknown) =>
     exclude,
     ...(rules ? {rules} : {}),
   });
+}
 const closedOver = excludeSpec(
   [{state: 'closed', amount: 'over'}],
   [
@@ -1635,6 +1636,100 @@ assert.throws(
   () => generateCases(valuesOf(baseExcluded), baseExcluded),
   /negative base row .* is excluded/,
 );
+assert.throws(() => excludeSpec(['closed']), /exclude 1: must be an object/);
+const ruleExcluded = excludeSpec(
+  [{state: 'closed', amount: 'over'}],
+  [
+    {when: {state: 'closed', amount: 'over'}, expected: 'late'},
+    {when: {}, expected: 'ok'},
+  ],
+);
+assert.throws(
+  () => rowsForRules(ruleExcluded, validDomains(valuesOf(ruleExcluded)), []),
+  /rule 1 \(late\) can never match: earlier rules or excludes cover it/,
+);
+
+// A tuple that no row outside the excludes can hold is excluded too: two
+// excludes together, an exclude on a field with one partition, or an exclude
+// over more fields than the strength. Generation then covers the rest, and
+// --verify warns on an excluded row and gives it no credit.
+const excludeDir = mkdtempSync(join(tmpdir(), 'qaf-exclude-'));
+function excludeRun(
+  fields: Record<string, string[]>,
+  exclude: unknown,
+  ...args: string[]
+) {
+  const file = join(excludeDir, 'spec.json');
+  writeFileSync(
+    file,
+    JSON.stringify({
+      fields: Object.entries(fields).map(([name, values]) => ({
+        name,
+        type: 'enum',
+        invalid: [],
+        values,
+      })),
+      exclude,
+    }),
+  );
+  return cli('pairwise', '--spec', file, '--debug', ...args);
+}
+const fourFields = {
+  A: ['a0', 'a1'],
+  B: ['b0', 'b1'],
+  C: ['c0', 'c1'],
+  D: ['d0', 'd1'],
+};
+const onePartition = {A: ['a0', 'a1'], B: ['b0'], C: ['c0', 'c1']};
+const impossible: [Record<string, string[]>, unknown, number][] = [
+  [
+    fourFields,
+    [
+      {A: 'a0', B: 'b0', C: ['c0', 'c1']},
+      {A: 'a0', B: 'b1', C: 'c0'},
+    ],
+    2,
+  ],
+  [
+    fourFields,
+    [
+      {A: 'a0', C: 'c0'},
+      {B: 'b0', C: 'c1'},
+    ],
+    3,
+  ],
+  [onePartition, [{A: 'a0', B: 'b0'}], 3],
+];
+for (const [fields, exclude, excludedTuples] of impossible) {
+  const result = excludeRun(fields, exclude);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /uncovered: none/);
+  assert.match(
+    result.stderr,
+    new RegExp(`excluded tuples: ${excludedTuples}\n`),
+  );
+}
+const excludedSuite = join(excludeDir, 'suite.json');
+writeFileSync(
+  excludedSuite,
+  JSON.stringify([
+    {A: 'a0', B: 'b0', C: 'c0'},
+    {A: 'a1', B: 'b0', C: 'c1'},
+  ]),
+);
+const excludedVerify = excludeRun(
+  onePartition,
+  [{A: 'a0', B: 'b0'}],
+  '--verify',
+  excludedSuite,
+);
+assert.equal(excludedVerify.status, 1);
+assert.match(
+  excludedVerify.stderr,
+  /warning: \{"A":"a0","B":"b0","C":"c0"\} is excluded/,
+);
+assert.match(excludedVerify.stderr, /B="b0" & C="c0"/);
+rmSync(excludeDir, {recursive: true});
 
 // The adapter examples in fixtures/ run with --adapter, change no spec value,
 // and their expected outcomes match the requirement in each adapter's header.
@@ -1658,14 +1753,15 @@ function fixtureCases(name: string) {
 }
 for (const {id, valid, expected, input} of fixtureCases('usage-limit')) {
   const {quota, used} = input;
-  if (valid) {
-    const accepted = used / quota <= 0.8;
-    assert.equal(expected, accepted ? 'accepted' : 'rejected:over-limit', id);
-    continue;
-  }
   const badQuota = !(Number.isInteger(quota) && quota >= 1 && quota <= 1000);
   const badUsed = !(Number.isInteger(used) && used >= 0 && used <= quota);
-  assert.ok(badQuota !== badUsed || (badQuota && used === 0), id);
+  if (valid) {
+    assert.ok(!badQuota && !badUsed, id);
+    const accepted = used / quota <= 0.8;
+    assert.equal(expected, accepted ? 'accepted' : 'rejected:over-limit', id);
+  } else {
+    assert.ok(badQuota !== badUsed || (badQuota && used === 0), id);
+  }
 }
 function breaker(events: string[]) {
   let state = 'CLOSED';

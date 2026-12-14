@@ -14,6 +14,7 @@ import {
   isExcluded,
   matchRule,
   outcomeOf,
+  partitionSamples,
   rowsForRules,
   uncoveredRules,
 } from './rules.ts';
@@ -207,8 +208,8 @@ function rowTuples(
 
 /**
  * One greedy candidate row: start from an uncovered tuple, then give each
- * remaining field the value that covers the most uncovered tuples and keeps
- * the row out of every exclude. Undefined when no value does.
+ * remaining field the value that covers the most uncovered tuples, among the
+ * values that leave the row a completion outside every exclude.
  */
 function candidateRow(
   domains: Domains,
@@ -217,14 +218,14 @@ function candidateRow(
   uncovered: Map<string, Row>,
   strength: number,
   excluded: Excluded,
-): Row | undefined {
+): Row {
   const row: Row = {...seed};
   for (const name of order) {
     if (name in row) continue;
     const partnerCells = combinations(Object.keys(row), strength - 1).map(p =>
       p.map(n => cell(n, row[n])),
     );
-    let best: Value | undefined;
+    let best = domains[name][0];
     let bestScore = -1;
     for (const value of domains[name]) {
       if (excluded({...row, [name]: value})) continue;
@@ -237,16 +238,50 @@ function candidateRow(
         bestScore = score;
       }
     }
-    if (best === undefined) return undefined;
     row[name] = best;
   }
   return row;
 }
 
-/** The exclude test of a spec; nothing is excluded without one. */
-function excludedBy(spec?: Spec): Excluded {
+/**
+ * The exclude test of a spec: true when every completion of the row, over the
+ * fields that excludes name, matches an exclude. A partition sample stands for
+ * its partition, because an exclude names labels. Nothing is excluded without
+ * excludes.
+ */
+function excludedBy(spec: Spec | undefined, domains: Domains): Excluded {
   if (!spec?.exclude.length) return () => false;
-  return row => isExcluded(spec, row);
+  const named = [
+    ...new Set(spec.exclude.flatMap(when => Object.keys(when))),
+  ].filter(name => name in domains);
+  const samples = new Map(
+    named.map(name => [name, partitionSamples(spec, domains, name)]),
+  );
+  const labelOf = (name: string, value: Value | undefined) => {
+    const field = spec.fields.find(f => f.name === name);
+    return field && value !== undefined
+      ? partitionOf(field, value)?.label
+      : undefined;
+  };
+  // ponytail: backtracking over one sample per partition of the named fields,
+  // memoized by their labels; exponential in the named field count, fine for
+  // a handful of fields. Use a SAT solver if excludes get large.
+  const known = new Map<string, boolean>();
+  const blocked = (row: Partial<Row>): boolean => {
+    const key = JSON.stringify(named.map(name => labelOf(name, row[name])));
+    const cached = known.get(key);
+    if (cached !== undefined) return cached;
+    const open = named.find(name => row[name] === undefined);
+    const result =
+      isExcluded(spec, row) ||
+      (open !== undefined &&
+        (samples.get(open) ?? []).every(value =>
+          blocked({...row, [open]: value}),
+        ));
+    known.set(key, result);
+    return result;
+  };
+  return blocked;
 }
 
 /** Rows of valid values that cover every t-tuple at least once. */
@@ -266,13 +301,12 @@ export function coveringRows(
   const uncovered = allTuples(domains, size, excluded);
   const random = seededRandom(1);
   const rows: Row[] = [];
-  for (const [key, seed] of uncovered) {
-    let best: Row | undefined;
+  for (const [, seed] of uncovered) {
+    let best: Row = seed;
     let bestGain = -1;
     for (let i = 0; i < CANDIDATES; i++) {
       const order = i === 0 ? names : shuffle(names, random);
       const row = candidateRow(domains, order, seed, uncovered, size, excluded);
-      if (!row) continue;
       const gain = rowTuples(row, names, size).filter(k =>
         uncovered.has(k),
       ).length;
@@ -281,15 +315,8 @@ export function coveringRows(
         bestGain = gain;
       }
     }
-    if (!best) {
-      // shortcut: greedy completion can miss a row for an exclude over more
-      // fields than the strength; the tuple then stays in the uncovered list.
-      uncovered.delete(key);
-      continue;
-    }
-    const row = best;
-    for (const k of rowTuples(row, names, size)) uncovered.delete(k);
-    rows.push(Object.fromEntries(Object.keys(domains).map(n => [n, row[n]])));
+    for (const key of rowTuples(best, names, size)) uncovered.delete(key);
+    rows.push(Object.fromEntries(Object.keys(domains).map(n => [n, best[n]])));
   }
   return rows;
 }
@@ -315,13 +342,17 @@ export function report(
     }
     return fresh;
   });
-  const sizes = names.map(n => domains[n].length).sort((a, b) => b - a);
+  const tuplesPerFields = new Map<string, number>();
+  for (const tuple of all.values()) {
+    const fields = Object.keys(tuple).join();
+    tuplesPerFields.set(fields, (tuplesPerFields.get(fields) ?? 0) + 1);
+  }
   return {
     strength: size,
     totalTuples: all.size,
     excludedTuples: tupleCount(domains, size) - all.size,
     newTuplesPerCase,
-    lowerBound: sizes.slice(0, size).reduce((a, b) => a * b, 1),
+    lowerBound: Math.max(0, ...tuplesPerFields.values()),
     uncovered: [...all.keys()].filter(k => !seen.has(k)),
   };
 }
@@ -425,7 +456,7 @@ export function generateCases(
   strength = spec?.strength ?? 2,
 ): Case[] {
   const domains = validDomains(params);
-  const rows = coveringRows(domains, strength, excludedBy(spec));
+  const rows = coveringRows(domains, strength, excludedBy(spec, domains));
   if (spec) rows.push(...rowsForRules(spec, domains, rows));
   const positive = rows.map(input => ({
     valid: true,
@@ -509,17 +540,16 @@ function changedValues(
 ): string[] {
   const moved = new Map<string, string[]>();
   const warnings: string[] = [];
-  for (const [i, c] of cases.entries()) {
-    const system = systemCases[i].input;
-    for (const [name, value] of Object.entries(c.input)) {
-      if (!Object.hasOwn(system, name)) continue;
-      if (JSON.stringify(system[name]) === JSON.stringify(value)) continue;
-      if (c.fault?.startsWith(`${name}: `)) {
+  for (const [index, testCase] of cases.entries()) {
+    const system = systemCases[index].input;
+    for (const [name, value] of Object.entries(testCase.input)) {
+      if (!Object.hasOwn(system, name) || system[name] === value) continue;
+      if (testCase.fault?.startsWith(`${name}: `)) {
         warnings.push(
-          `warning: ${c.id}: toInput changes the faulty value ${name} from ${JSON.stringify(value)} to ${JSON.stringify(system[name])}`,
+          `warning: ${testCase.id}: toInput changes the faulty value ${name} from ${JSON.stringify(value)} to ${JSON.stringify(system[name])}`,
         );
       } else {
-        moved.set(name, [...(moved.get(name) ?? []), c.id]);
+        moved.set(name, [...(moved.get(name) ?? []), testCase.id]);
       }
     }
   }
@@ -622,27 +652,41 @@ if (import.meta.main) {
       for (const key of unknown) {
         console.error(`warning: ${key} is in no domain`);
       }
-      const coverage = report(domains, rows, strength, excludedBy(spec));
-      printReport(coverage, spec, rows);
-      const missedRules = spec ? uncoveredRules(spec, rows).length : 0;
+      const kept = rows.filter(row => {
+        const excluded = spec !== undefined && isExcluded(spec, row);
+        if (excluded) {
+          console.error(`warning: ${JSON.stringify(row)} is excluded`);
+        }
+        return !excluded;
+      });
+      const coverage = report(
+        domains,
+        kept,
+        strength,
+        excludedBy(spec, domains),
+      );
+      printReport(coverage, spec, kept);
+      const missedRules = spec ? uncoveredRules(spec, kept).length : 0;
       if (coverage.uncovered.length || missedRules) process.exitCode = 1;
       return;
     }
 
     const cases = generateCases(params, spec, strength);
     const base = baseRow(domains, spec);
+    const negatives = cases.some(c => !c.valid);
     if (flags.debug) {
       const rows = cases.filter(c => c.valid).map(c => c.input);
       printReport(
-        report(domains, rows, strength, excludedBy(spec)),
+        report(domains, rows, strength, excludedBy(spec, domains)),
         spec,
         rows,
       );
       console.error(`negative cases: ${cases.length - rows.length}`);
-      console.error(
-        `negative base row: ${JSON.stringify(base)} (expected ${outcomeOf(spec, base).expected})`,
-      );
-      const negatives = cases.some(c => !c.valid);
+      if (negatives) {
+        console.error(
+          `negative base row: ${JSON.stringify(base)} (expected ${outcomeOf(spec, base).expected})`,
+        );
+      }
       if (spec) {
         for (const w of maskWarnings(
           spec,
@@ -688,7 +732,6 @@ if (import.meta.main) {
           );
         }
       };
-      const adaptedBase = JSON.stringify(adapt(base, 'base row'));
       const systemCases = cases.map(c => ({
         ...c,
         input: adapt(c.input, c.fault ? `${c.id} (${c.fault})` : c.id),
@@ -697,8 +740,10 @@ if (import.meta.main) {
         ...systemCases
           .filter(c => c.valid)
           .map((c): [string, string] => [JSON.stringify(c.input), c.id]),
-        [adaptedBase, 'base row'],
       ]);
+      if (negatives) {
+        validInputs.set(JSON.stringify(adapt(base, 'base row')), 'base row');
+      }
       for (const c of systemCases) {
         const match = !c.valid
           ? validInputs.get(JSON.stringify(c.input))

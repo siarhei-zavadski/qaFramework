@@ -491,6 +491,7 @@ function parseExclude(
   }
   return raw.map((entry: unknown, i) => {
     const where = `exclude ${i + 1}`;
+    if (!isRecord(entry)) throw new Error(`${where}: must be an object`);
     const when = parseWhen(entry, fields, where);
     if (Object.keys(when).length < 2) {
       throw new Error(
@@ -554,7 +555,7 @@ function unmatchedCombination(
   rules: Pick<Rule, 'when'>[],
   fields: Field[],
 ): string | undefined {
-  // ponytail: tries every combination of the fields the rules mention, about
+  // ponytail: tries every combination of the fields the rules or excludes mention, about
   // 7M to 21M per second depending on the rules (3^18 takes 18 to 52 s); it
   // only runs for tables without a catch-all. Upgrade: skip a branch once a
   // rule whose fields are all assigned matches it, or use a SAT solver.

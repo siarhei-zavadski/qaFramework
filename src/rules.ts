@@ -78,7 +78,7 @@ export function uncoveredRules(spec: Spec, rows: Row[]): Rule[] {
  * First value in the domain of each partition of a field, limited to
  * `labels` when given.
  */
-function partitionSamples(
+export function partitionSamples(
   spec: Spec,
   domains: Domains,
   name: string,
