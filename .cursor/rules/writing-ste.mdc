@@ -27,6 +27,8 @@ Write the text that people and agents read in ASD-STE100 Simplified Technical En
 
 Code spans, commands, JSON, paths and quoted report lines are not prose. Do not change them.
 
+`npm test` checks parts of rules 7, 9 and 13 in the files of `globs`. It finds sentences of more than 25 words, paragraphs of more than 6 sentences, semicolons, contractions and `and/or`. It does not check the other rules.
+
 ## Glossary
 
 Use one term for one concept. Use the term in the first column, not the words in the last column.
