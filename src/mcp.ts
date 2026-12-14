@@ -230,7 +230,7 @@ function handle(method: unknown, params: Record<string, unknown>): unknown {
       return {
         protocolVersion: params.protocolVersion ?? '2025-06-18',
         capabilities: {tools: {}},
-        serverInfo: {name: 'qa-framework', version: '0.1.0'},
+        serverInfo: {name: 'qa-framework', version: '0.2.0'},
       };
     case 'ping':
       return {};
