@@ -660,7 +660,8 @@ assert.deepEqual(
 
 // --adapter writes <out>.system.json through toInput, nested values included,
 // and refuses a non-JSON object or an adapter that maps a negative onto a
-// valid row (base row or another positive row).
+// valid row (base row or another positive row). The error names the key that
+// is not JSON, and the fault of a negative case that toInput throws on.
 const dir = mkdtempSync(join(tmpdir(), 'qaf-check-'));
 const adapterSpec = join(dir, 'spec.json');
 writeFileSync(
@@ -683,6 +684,10 @@ writeFileSync(
 writeFileSync(
   join(dir, 'map.mjs'),
   'export const toInput = () => ({qty: new Map()});',
+);
+writeFileSync(
+  join(dir, 'strict.mjs'),
+  'export const toInput = row => { if (typeof row.n !== "number") throw new Error("not a number"); return {qty: row.n}; };',
 );
 writeFileSync(
   join(dir, 'boom.mjs'),
@@ -727,10 +732,19 @@ assert.match(
 );
 const nan = adapted('nan.mjs');
 assert.equal(nan.status, 1);
-assert.match(nan.stderr, /toInput must return a JSON object/);
+assert.match(
+  nan.stderr,
+  /toInput must return a JSON object \(events\.0\.qty is NaN\)/,
+);
 const mapOut = adapted('map.mjs');
 assert.equal(mapOut.status, 1);
-assert.match(mapOut.stderr, /toInput must return a JSON object/);
+assert.match(
+  mapOut.stderr,
+  /toInput must return a JSON object \(qty is \[object Map\]\)/,
+);
+const strict = adapted('strict.mjs');
+assert.equal(strict.status, 1);
+assert.match(strict.stderr, /TC-\d+ \(n: ep invalid:abc\): not a number/);
 const boom = adapted('boom.mjs');
 assert.equal(boom.status, 1);
 assert.match(boom.stderr, /TC-00\d: bad 9/);
