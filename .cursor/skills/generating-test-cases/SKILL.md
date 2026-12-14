@@ -26,7 +26,7 @@ Coverage measures the spec, not the system. Think as the system's owner, not as 
 - **Oracles**: each output field and side effect (stored records, events, logs and alerts, rendered state), and the invariants between them (`reported == before - after`, nothing written on refusal). If there is no oracle, write an open question.
 - **Technique fit**: for each item, write `input-domain` if the CLI models it, or `outside the model` if it is a gap. A gap needs tests by hand or at other test levels.
 
-Each partition, rule and case traces to a requirement claim, an invariant or a failure domain. Drop a combination that has no sense, or list it as a gap. Never generate it for coverage. If most of the model is `outside the model`, say so first and model only the input-domain part. Report coverage as coverage of the model, with its gaps.
+Each partition, rule and case traces to a requirement claim, an invariant or a failure domain. Drop a combination that has no sense with `exclude` (step 2), or list it as a gap. Never generate it for coverage. If most of the model is `outside the model`, say so first and model only the input-domain part. Report coverage as coverage of the model, with its gaps.
 
 ### 1. Gather context
 
@@ -61,7 +61,7 @@ Ask the user about each open item (bound inclusivity, precision, upper limit, ca
 
 ### 2. Model every input as partitions
 
-Write `generated/<feature>/spec.json` as `{"strength"?: 2, "fields": [...], "rules"?: [...]}`. An unknown key at any level fails, and the error gives the permitted keys. A field is a list of partitions, equivalence classes that the requirement treats alike:
+Write `generated/<feature>/spec.json` as `{"strength"?: 2, "fields": [...], "rules"?: [...], "exclude"?: [...]}`. An unknown key at any level fails, and the error gives the permitted keys. A field is a list of partitions, equivalence classes that the requirement treats alike:
 
 ```json
 {"name": "price", "type": "number", "step": 0.1, "partitions": [{"label": "low", "min": 0, "max": 100}, {"label": "mid", "min": 100.1, "max": 199.9}, {"label": "high", "min": 200}]}
@@ -88,19 +88,20 @@ Write `generated/<feature>/spec.json` as `{"strength"?: 2, "fields": [...], "rul
   - A quantity that cannot be negative starts at `min: 0`.
   - UI limits not in the text (HTML `min`, `max`) are an open question, not a bound.
 
-**Conditions between fields** get no boundary from per-field values, and positive rows get wrong expected results. Examples are `checkOut - checkIn` 1 to 30 nights, and `used / quota` at most 0.80. Replace one field of the condition with a relation field. Write `generated/<feature>/adapter.mjs`, which exports `toInput(input)` that returns the system input for one case. Quote it in `context.md`, and give it to pairwise with `--adapter` (step 4).
+**Conditions between fields** get no boundary from per-field values, and positive rows get wrong expected results. Examples are `checkOut - checkIn` 1 to 30 nights, and `used / quota` at most 0.80. Replace one field of the condition with a relation field. Write `generated/<feature>/adapter.mjs`, which exports `toInput(input)` that returns the system input for one case. Quote it in `context.md`, and give it to pairwise with `--adapter` (step 4). Complete examples with an adapter: `fixtures/usage-limit` (ratio) and `fixtures/circuit-breaker` (state machine), each as `.spec.json` and `.adapter.mjs`.
 
 - **Every case goes through `toInput`**, also each negative case and each row that a rule expects `invalid`. Do not throw for these cases. Return the invalid value of a kept field without a change. Put the invalid value of a relation field in the replaced field: write it through, or compute from it.
 - **One fault per negative**: when another field has the fault, the adapter selects a replaced input that is valid alone and against the faulty field. The kept field can have a fault that no replaced input is valid against, such as `abc`. Then use a replaced input that is valid alone.
 - **Out of range or impossible on a positive row**: the kept value plus the relation can leave the replaced input's range. Then the adapter moves the kept value inside its own partition (`checkIn` 365 + 10 nights becomes 355), or a first rule expects `invalid`. A relation point that is impossible for some combination also gets a first rule that expects `invalid`. For these rows, the adapter returns the input that it computes, with JSON values only.
 - **Formulas run on the spec row before the adapter**: `=` cannot read a named point or a value that the adapter moves. Give such rows literal outcomes for each representative combination.
-- Model each relation that an outcome depends on, or pin its fields so it cannot trigger. For a condition over 3 or more range fields (`min <= amount <= max`), pin all fields but one in each spec, or list it as a gap. Use one spec for each pinned configuration, and another for the pinned fields' own relation.
+- Model each relation that an outcome depends on, or pin its fields so it cannot trigger. For a condition over 3 or more range fields (`min <= amount <= max`), pin all fields but one in each spec, or list it as a gap. Use one spec for each pinned configuration, and another for the pinned fields' own relation. If another spec tests the faults of a pinned field, give it `"invalid": []` and cite that spec in `context.md`.
 - **Difference** that lands on its step: a number relation field (`nights`, `checkOut = checkIn + nights`). It is signed for each mode: `gap` is `limit - value` on one side and `value - limit` on the other. One accepting range and one rejecting range already test `0` and `±step` through BVA, without a third point partition.
 - **Ratio or product**: an enum of points that the adapter computes. Example: `usagePoint` with `zero`, `on` (`floor(0.8 * quota)`), `off` (`on + 1`) and `max`. An exact 0.80 exists only for some quotas.
   - Name the range field in one `on` rule and one `off` rule, so its BVA edges meet both points: `"quota": "valid"`.
   - Add any accepting precondition, so no earlier rejection rule captures the case. Do not expand the rule across enum fields or unrelated fields.
 - **Outcomes of the relation** (`rejected:too-long`) are valid partitions with rules. Make the outer classes open-ended or `"autoInvalid": false`, and declare only the invalid band: `{"label": "reversed", "max": -1, "valid": false}`. The replaced field's own invalid edges go in `invalid` as write-through values: `["abc", null, "checkOut=366"]`. Its valid edge goes in as a set value when the relation never reaches it: `"checkOut=365"`.
-- **One event in a state machine**, or fields where only some pairs exist: use one enum of reachable configurations and one event field. Give amounts relative to the configuration: `under`, `exact` or `over` the threshold.
+- **Partitions that cannot occur together** (a free plan with team seats): list them in `"exclude"`. Each entry has the shape of a rule's `when` with 2 or more fields: `[{"plan": "free", "seats": ["team", "enterprise"]}]`. Pairwise does not generate them, rules do not have to match them, and the report counts `excluded tuples`. Never exclude a condition between range values, because that removes its boundary. Use a relation field.
+- **One event in a state machine**: use one enum of reachable configurations and one event field. Give amounts relative to the configuration: `under`, `exact` or `over` the threshold.
   - Configurations: `CLOSED/0`, or `CLOSED/2 via fail, fail` when a defect needs history, which the adapter replays.
   - One rule for each history value names its event and amount, or pairwise can skip it.
   - An amount for one event only merges with it into one `action` enum (`fill:under`, `fill:exact`, `fill:over`, `cancel`, `reject`). Then other events are not crossed with amounts they ignore.
@@ -149,7 +150,7 @@ The report goes to stderr. Continue only on `uncovered: none`, and also on `unco
 
 With rules that end in a catch-all, `--debug` gives a warning in two conditions. The catch-all does not decide the negative base row, or a valid partition that no earlier rule names never gets to the catch-all (masked). Fix the spec order or the rules, or list it as a gap. Without a catch-all, the CLI prints no warning, so check the `negative base row … (expected X)` line yourself.
 
-With an adapter, add `--adapter generated/<feature>/adapter.mjs`. It is CLI only, not MCP, and needs `--out`. It writes a second file, with `.system.json` in place of `.json`: `--out cases.json` gives `cases.system.json`, and `cases.<mode>.json` gives `cases.<mode>.system.json`. It fails when `toInput` returns an object that is not JSON, or maps a negative onto a valid row, which hides its fault. Nested arrays and objects are permitted.
+With an adapter, add `--adapter generated/<feature>/adapter.mjs`. It is CLI only, not MCP, and needs `--out`. It writes a second file, with `.system.json` in place of `.json`: `--out cases.json` gives `cases.system.json`, and `cases.<mode>.json` gives `cases.<mode>.system.json`. It fails when `toInput` returns an object that is not JSON, or maps a negative onto a valid row, which hides its fault. Nested arrays and objects are permitted, and the report gives `toInput changes <field> in N of M cases` for a changed kept value, and a warning for a changed faulty value.
 
 Output shapes. Read `cases`, because the files are not arrays:
 
@@ -159,7 +160,7 @@ Output shapes. Read `cases`, because the files are not arrays:
 
 Positive cases combine only valid values. `valid: true` means each value is valid alone, not that the combination exists. Each negative is the `negative base row` with one value replaced by an invalid value. `--debug` prints that row with its outcome.
 
-If the system rejects that row before it checks the replaced value, all negatives are masked. To prevent this, declare first a partition that gets to the validators. Each field, ranges included, starts at its first declared valid partition. Or write one spec for each mode. Never edit cases by hand to combine invalid values.
+If the system rejects that row before it checks the replaced value, all negatives are masked. To prevent this, declare first a partition that gets to the validators. Each field starts at the EP value of its first declared valid partition: the middle of a range, or the first value of a set. Or write one spec for each mode. Never edit cases by hand to combine invalid values.
 
 Single field without a spec: `node src/bva.ts --name price --min 0.01 --max 999.99 --step 0.01`, `node src/bva.ts --name code --type string --min 1 --max 8`, `node src/ep.ts --name country --values PL,BY,DE --invalid XX`.
 

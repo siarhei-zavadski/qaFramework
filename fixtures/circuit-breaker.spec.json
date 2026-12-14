@@ -1,0 +1,42 @@
+{
+  "fields": [
+    {
+      "name": "config",
+      "type": "enum",
+      "invalid": [],
+      "values": ["CLOSED/0", "CLOSED/2 via fail, fail", "OPEN", "HALF_OPEN"]
+    },
+    {
+      "name": "event",
+      "type": "enum",
+      "invalid": [],
+      "values": ["fail", "success", "reset", "timeout"]
+    }
+  ],
+  "rules": [
+    {"when": {"event": "timeout"}, "expected": "error:unknown-event"},
+    {
+      "when": {"config": "OPEN", "event": ["fail", "success"]},
+      "expected": "error:open"
+    },
+    {"when": {"config": "OPEN", "event": "reset"}, "expected": "HALF_OPEN"},
+    {"when": {"event": "reset"}, "expected": "error:transition"},
+    {
+      "when": {"config": "CLOSED/2 via fail, fail", "event": "fail"},
+      "expected": "OPEN"
+    },
+    {"when": {"config": "CLOSED/0", "event": "fail"}, "expected": "CLOSED/1"},
+    {
+      "when": {
+        "config": ["CLOSED/0", "CLOSED/2 via fail, fail"],
+        "event": "success"
+      },
+      "expected": "CLOSED/0"
+    },
+    {
+      "when": {"config": "HALF_OPEN", "event": "success"},
+      "expected": "CLOSED/0"
+    },
+    {"when": {"config": "HALF_OPEN", "event": "fail"}, "expected": "OPEN"}
+  ]
+}

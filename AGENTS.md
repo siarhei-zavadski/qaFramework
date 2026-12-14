@@ -21,7 +21,7 @@ Output goes to the `generated/` folder of the caller. Git ignores that folder, a
 | `src/formula.ts` | `=` formulas, without eval |
 | `src/mcp.ts` | Stdio MCP server (`bva`, `ep`, `pairwise`). Tool paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
 | `src/check.ts` | Self-check (`npm test`) |
-| `fixtures/` | Tracked acceptance data (test-design.org exercises) |
+| `fixtures/` | Tracked acceptance data: test-design.org exercises and adapter examples |
 | `spec.example.json` | Minimal spec for the self-check |
 | `.cursor/skills/`, `.cursor/agents/` | The three skills above, and the agents `test-case-designer`, `test-spec-reviewer` and `change-judge` |
 | `.cursor/rules/typescript-style.mdc` | Code style for `src/**/*.ts` and `installer/*.mjs` |

@@ -361,8 +361,8 @@ function printReport(
 }
 
 /**
- * The row every negative case starts from: each field's first value in its
- * first declared valid partition (ranges are sorted, so not values[0]).
+ * The row every negative case starts from: each field's EP value of its first
+ * declared valid partition (ranges are sorted, so not values[0]).
  */
 function baseRow(domains: Domains, spec?: Spec): Row {
   const base: Row = {};
