@@ -46,22 +46,23 @@ const WINDOWS = process.platform === 'win32';
 export const USAGE = `Usage: npx github:siarhei-zavadski/qaFramework [command] [options]
 
 Commands:
-  install    Install for Claude Code and/or Cursor (default)
+  install    Install for Claude Code, Cursor or both (default)
   update     Update what is installed
-  uninstall  Remove it
-  doctor     Check the installation, read-only
+  uninstall  Remove the installation
+  doctor     Check the installation and change nothing
   help       Show this text
 
 Options:
   --claude               Claude Code
   --cursor               Cursor (desktop and the agent CLI)
   --scope <scope>        Claude Code scope: user (default), local or project
-  --cursor-mode <mode>   config: ~/.cursor/mcp.json + skill and agent links
-                         (default); plugin: local plugin, if your Cursor
-                         admin allows local plugins (picked automatically then)
+  --cursor-mode <mode>   config: ~/.cursor/mcp.json and links to the skills
+                         and agents. plugin: a local plugin. If you do not
+                         set it, the installer uses plugin when your Cursor
+                         admin permits local plugins, and config if not.
   --source <source>      A local checkout path or owner/repo
-  --yes, -y              Don't ask before uninstalling
-  --dry-run              Print the steps without running them
+  --yes, -y              Do not ask for approval to uninstall
+  --dry-run              Print the steps and do not run them
   --smoke                With doctor: one real Claude Code prompt that calls bva
 
 Without --claude or --cursor, it asks which tools to set up.`;
