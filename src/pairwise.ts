@@ -413,10 +413,38 @@ function isPlainObject(x: unknown): x is Record<string, unknown> {
   );
 }
 
-function isJson(x: unknown): boolean {
-  if (isValue(x)) return true;
-  if (Array.isArray(x)) return Array.from(x).every(isJson);
-  return isPlainObject(x) && Object.values(x).every(isJson);
+/** How a value that is not JSON shows in an error: `NaN`, `undefined`, `a Map`. */
+function describe(value: unknown): string {
+  if (typeof value === 'number' || value === undefined) return String(value);
+  const name: unknown = Object.getPrototypeOf(Object(value))?.constructor?.name;
+  return typeof name === 'string' && name ? `a ${name}` : typeof value;
+}
+
+/** The first item of `value` that is not JSON, as `events.0.qty is NaN`. */
+function findNonJson(
+  value: unknown,
+  path: string,
+  parents = new Set<unknown>(),
+): string | undefined {
+  if (isValue(value)) return undefined;
+  if (!Array.isArray(value) && !isPlainObject(value)) {
+    return `${path} is ${describe(value)}`;
+  }
+  if (parents.has(value)) return `${path} is circular`;
+  parents.add(value);
+  const items = Array.isArray(value)
+    ? Array.from(value).entries()
+    : Object.entries(value);
+  for (const [key, item] of items) {
+    const found = findNonJson(
+      item,
+      path ? `${path}.${key}` : `${key}`,
+      parents,
+    );
+    if (found) return found;
+  }
+  parents.delete(value);
+  return undefined;
 }
 
 function isCase(x: unknown): x is {valid?: unknown; input: Row} {
@@ -553,8 +581,16 @@ if (import.meta.main) {
       const adapt = (row: Row, id: string): Record<string, unknown> => {
         try {
           const out: unknown = toInput({...row});
-          if (!isPlainObject(out) || !isJson(out)) {
-            throw new Error('toInput must return a JSON object');
+          if (!isPlainObject(out)) {
+            let got = isValue(out) ? JSON.stringify(out) : describe(out);
+            if (Array.isArray(out)) got = 'an array';
+            throw new Error(
+              `toInput must return a JSON object (it returned ${got})`,
+            );
+          }
+          const nonJson = findNonJson(out, '');
+          if (nonJson) {
+            throw new Error(`toInput must return a JSON object (${nonJson})`);
           }
           return out;
         } catch (e) {
@@ -566,7 +602,7 @@ if (import.meta.main) {
       const adaptedBase = JSON.stringify(adapt(base, 'base row'));
       const systemCases = cases.map(c => ({
         ...c,
-        input: adapt(c.input, c.id),
+        input: adapt(c.input, c.fault ? `${c.id} (${c.fault})` : c.id),
       }));
       const validInputs = new Map<string, string>([
         ...systemCases

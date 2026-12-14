@@ -34,7 +34,7 @@ Check line by line:
   - No `expected` in `spec.json` comes from a comment, rule, test title or `implemented` code branch when an invariant, intake check or peer code path disagrees.
   - `expected` follows the invariant, and the `implemented` value is an open question.
 - **Technique fit** (step 2, conditions between fields):
-  - Relation fields or configuration enums have the adapter quoted and checked against the requirement. `<out>.system.json` is generated with `--adapter`, with one fault per negative after conversion.
+  - Relation fields or configuration enums have the adapter quoted and checked against the requirement. The `.system.json` file is generated with `--adapter`, with one fault per negative after conversion.
   - Each relation is modeled or pinned. Each history value is pinned by a rule that names its event.
   - An offset stored against an anchor that a later event moves has signed `under`, `exact`, `over` and away moves. Its `expected` is re-anchored to the new anchor.
   - Collections have `step1Exact` and `step1Plus`, with unequal rates when there is `max`, `min` or tiers. Two thresholds use a configuration enum, normal order first.
