@@ -25,6 +25,7 @@ Output goes to the caller's `generated/` (gitignored, disposable); old files the
 | `spec.example.json` | Minimal spec for the self-check |
 | `.cursor/skills/`, `.cursor/agents/` | The three skills above; `test-case-designer`, `test-spec-reviewer`, `change-judge` |
 | `.cursor/rules/typescript-style.mdc` | Code style for `src/**/*.ts` and `installer/*.mjs` |
+| `.cursor/rules/writing-ste.mdc` | STE rules and glossary for the docs, skills, agents and rules |
 | `.cursor-plugin/plugin.json`, `mcp.json` | Cursor plugin manifest |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skills, agents by file, inline MCP server) and its single-plugin marketplace |
 | `.claude/skills`, `.claude/agents` | Symlinks to `.cursor/` for in-repo Claude Code use |
@@ -33,6 +34,8 @@ Output goes to the caller's `generated/` (gitignored, disposable); old files the
 ## Commands
 
 Run `npm run format`, then `npm test`, `npm run typecheck` and `npm run format:check`; all three must pass before a change is done. `npm run setup -- doctor` checks the installed plugin in Claude Code and Cursor.
+
+Write docs in STE, see `.cursor/rules/writing-ste.mdc`.
 
 A new agent goes into `.claude-plugin/plugin.json` `agents` (the self-check fails otherwise). Keep `name` and `description` the same in both `plugin.json` files and the `marketplace.json` entry. `version` lives only in the two `plugin.json` files, never in the marketplace entry, and matches `serverInfo` in `src/mcp.ts`. Bump it on release: GitHub installs stay on the cached copy until it changes. The marketplace is named `siarhei-zavadski` (install id `qa-framework@siarhei-zavadski`).
 
