@@ -10,7 +10,13 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {analyzeBoundaries} from './bva.ts';
 import {analyzePartitions} from './ep.ts';
-import {matchRule, outcomeOf, rowsForRules, uncoveredRules} from './rules.ts';
+import {
+  isExcluded,
+  matchRule,
+  outcomeOf,
+  rowsForRules,
+  uncoveredRules,
+} from './rules.ts';
 import {
   inputOptions,
   isRecord,
@@ -31,6 +37,7 @@ import {
 type Params = Record<string, Item[]>;
 type Domains = Record<string, Value[]>;
 type Row = Record<string, Value>;
+type Excluded = (row: Partial<Row>) => boolean;
 
 /** One generated test case. */
 export interface Case {
@@ -52,6 +59,8 @@ export interface Case {
 export interface Report {
   strength: number;
   totalTuples: number;
+  /** Tuples left out because they match an `exclude` entry. */
+  excludedTuples: number;
   newTuplesPerCase: number[];
   lowerBound: number;
   uncovered: string[];
@@ -155,8 +164,12 @@ function tupleCount(domains: Domains, strength: number): number {
   return counts[strength];
 }
 
-/** All t-tuples of the domains, keyed by tupleKey. */
-function allTuples(domains: Domains, strength: number): Map<string, Row> {
+/** All t-tuples of the domains that are not excluded, keyed by tupleKey. */
+function allTuples(
+  domains: Domains,
+  strength: number,
+  excluded: Excluded,
+): Map<string, Row> {
   const count = tupleCount(domains, strength);
   if (count > MAX_TUPLES) {
     throw new Error(
@@ -170,7 +183,9 @@ function allTuples(domains: Domains, strength: number): Map<string, Row> {
         partial.flatMap(row => domains[name].map(v => ({...row, [name]: v}))),
       [{}],
     );
-    for (const row of rows) tuples.set(tupleKey(row, names), row);
+    for (const row of rows) {
+      if (!excluded(row)) tuples.set(tupleKey(row, names), row);
+    }
   }
   return tuples;
 }
@@ -192,7 +207,8 @@ function rowTuples(
 
 /**
  * One greedy candidate row: start from an uncovered tuple, then give each
- * remaining field the value that covers the most uncovered tuples.
+ * remaining field the value that covers the most uncovered tuples and keeps
+ * the row out of every exclude. Undefined when no value does.
  */
 function candidateRow(
   domains: Domains,
@@ -200,16 +216,18 @@ function candidateRow(
   seed: Row,
   uncovered: Map<string, Row>,
   strength: number,
-): Row {
+  excluded: Excluded,
+): Row | undefined {
   const row: Row = {...seed};
   for (const name of order) {
     if (name in row) continue;
     const partnerCells = combinations(Object.keys(row), strength - 1).map(p =>
       p.map(n => cell(n, row[n])),
     );
-    let best = domains[name][0];
+    let best: Value | undefined;
     let bestScore = -1;
     for (const value of domains[name]) {
+      if (excluded({...row, [name]: value})) continue;
       const own = cell(name, value);
       const score = partnerCells.filter(p =>
         uncovered.has(keyOfCells([...p, own])),
@@ -219,13 +237,24 @@ function candidateRow(
         bestScore = score;
       }
     }
+    if (best === undefined) return undefined;
     row[name] = best;
   }
   return row;
 }
 
+/** The exclude test of a spec; nothing is excluded without one. */
+function excludedBy(spec?: Spec): Excluded {
+  if (!spec?.exclude.length) return () => false;
+  return row => isExcluded(spec, row);
+}
+
 /** Rows of valid values that cover every t-tuple at least once. */
-export function coveringRows(domains: Domains, strength: number): Row[] {
+export function coveringRows(
+  domains: Domains,
+  strength: number,
+  excluded: Excluded = () => false,
+): Row[] {
   // ponytail: greedy AETG, best of CANDIDATES random field orders per row;
   // each row costs O(candidates * fields * values * C(fields, t-1)) key
   // builds (20 fields x 10 values: ~1 s at t=2; 455k tuples at t=3: ~50 s),
@@ -234,15 +263,16 @@ export function coveringRows(domains: Domains, strength: number): Row[] {
   const names = namesBySizeDesc(domains);
   const size = Math.min(strength, names.length);
   if (size < 1) return [];
-  const uncovered = allTuples(domains, size);
+  const uncovered = allTuples(domains, size, excluded);
   const random = seededRandom(1);
   const rows: Row[] = [];
-  for (const [, seed] of uncovered) {
-    let best: Row = seed;
+  for (const [key, seed] of uncovered) {
+    let best: Row | undefined;
     let bestGain = -1;
     for (let i = 0; i < CANDIDATES; i++) {
       const order = i === 0 ? names : shuffle(names, random);
-      const row = candidateRow(domains, order, seed, uncovered, size);
+      const row = candidateRow(domains, order, seed, uncovered, size, excluded);
+      if (!row) continue;
       const gain = rowTuples(row, names, size).filter(k =>
         uncovered.has(k),
       ).length;
@@ -251,8 +281,15 @@ export function coveringRows(domains: Domains, strength: number): Row[] {
         bestGain = gain;
       }
     }
-    for (const key of rowTuples(best, names, size)) uncovered.delete(key);
-    rows.push(Object.fromEntries(Object.keys(domains).map(n => [n, best[n]])));
+    if (!best) {
+      // shortcut: greedy completion can miss a row for an exclude over more
+      // fields than the strength; the tuple then stays in the uncovered list.
+      uncovered.delete(key);
+      continue;
+    }
+    const row = best;
+    for (const k of rowTuples(row, names, size)) uncovered.delete(k);
+    rows.push(Object.fromEntries(Object.keys(domains).map(n => [n, row[n]])));
   }
   return rows;
 }
@@ -262,10 +299,11 @@ export function report(
   domains: Domains,
   rows: Partial<Row>[],
   strength: number,
+  excluded: Excluded = () => false,
 ): Report {
   const names = Object.keys(domains);
   const size = Math.min(strength, names.length);
-  const all = allTuples(domains, size);
+  const all = allTuples(domains, size, excluded);
   const seen = new Set<string>();
   const newTuplesPerCase = rows.map(row => {
     let fresh = 0;
@@ -281,6 +319,7 @@ export function report(
   return {
     strength: size,
     totalTuples: all.size,
+    excludedTuples: tupleCount(domains, size) - all.size,
     newTuplesPerCase,
     lowerBound: sizes.slice(0, size).reduce((a, b) => a * b, 1),
     uncovered: [...all.keys()].filter(k => !seen.has(k)),
@@ -292,8 +331,14 @@ function printReport(
   spec: Spec | undefined,
   rows: Row[],
 ): void {
-  const {strength, totalTuples, uncovered, newTuplesPerCase, lowerBound} =
-    coverage;
+  const {
+    strength,
+    totalTuples,
+    excludedTuples,
+    uncovered,
+    newTuplesPerCase,
+    lowerBound,
+  } = coverage;
   const list = (keys: string[]) =>
     keys.length ? keys.map(k => `\n  ${k}`).join('') : ' none';
   const lines = [
@@ -302,6 +347,7 @@ function printReport(
     `new tuples per case: ${newTuplesPerCase.join(' ')}`,
     `uncovered:${list(uncovered)}`,
   ];
+  if (excludedTuples) lines.splice(1, 0, `excluded tuples: ${excludedTuples}`);
   if (spec?.rules.length) {
     const missed = uncoveredRules(spec, rows).map(
       rule => `rule ${spec.rules.indexOf(rule) + 1} (${rule.expected})`,
@@ -379,7 +425,7 @@ export function generateCases(
   strength = spec?.strength ?? 2,
 ): Case[] {
   const domains = validDomains(params);
-  const rows = coveringRows(domains, strength);
+  const rows = coveringRows(domains, strength, excludedBy(spec));
   if (spec) rows.push(...rowsForRules(spec, domains, rows));
   const positive = rows.map(input => ({
     valid: true,
@@ -397,6 +443,11 @@ export function generateCases(
         fault: `${name}: ${i.label}`,
       })),
   );
+  if (negative.length && spec && isExcluded(spec, base)) {
+    throw new Error(
+      `negative base row ${JSON.stringify(base)} is excluded, so declare first a partition that can occur`,
+    );
+  }
   return [...positive, ...negative].map((c, i) => ({
     id: `TC-${String(i + 1).padStart(3, '0')}`,
     ...c,
@@ -537,7 +588,7 @@ if (import.meta.main) {
       for (const key of unknown) {
         console.error(`warning: ${key} is in no domain`);
       }
-      const coverage = report(domains, rows, strength);
+      const coverage = report(domains, rows, strength, excludedBy(spec));
       printReport(coverage, spec, rows);
       const missedRules = spec ? uncoveredRules(spec, rows).length : 0;
       if (coverage.uncovered.length || missedRules) process.exitCode = 1;
@@ -548,7 +599,11 @@ if (import.meta.main) {
     const base = baseRow(domains, spec);
     if (flags.debug) {
       const rows = cases.filter(c => c.valid).map(c => c.input);
-      printReport(report(domains, rows, strength), spec, rows);
+      printReport(
+        report(domains, rows, strength, excludedBy(spec)),
+        spec,
+        rows,
+      );
       console.error(`negative cases: ${cases.length - rows.length}`);
       console.error(
         `negative base row: ${JSON.stringify(base)} (expected ${outcomeOf(spec, base).expected})`,

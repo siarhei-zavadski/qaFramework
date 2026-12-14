@@ -12,19 +12,34 @@ type Domains = Record<string, Value[]>;
  * Whether the row matches the rule; undefined when no named value rules it
  * out but one is in no valid partition (an off-step number, a `-` cell).
  */
-function ruleMatch(spec: Spec, rule: Rule, row: Row): boolean | undefined {
+function ruleMatch(
+  spec: Spec,
+  rule: Pick<Rule, 'when'>,
+  row: Partial<Row>,
+): boolean | undefined {
   let decided = true;
   for (const [name, labels] of Object.entries(rule.when)) {
     const field = spec.fields.find(f => f.name === name);
-    const partition = field && partitionOf(field, row[name]);
+    const value = row[name];
+    const partition =
+      field && value !== undefined ? partitionOf(field, value) : undefined;
     if (!partition?.valid) decided = false;
     else if (!labels.includes(partition.label)) return false;
   }
   return decided || undefined;
 }
 
-function matches(spec: Spec, rule: Rule, row: Row): boolean {
+function matches(
+  spec: Spec,
+  rule: Pick<Rule, 'when'>,
+  row: Partial<Row>,
+): boolean {
   return ruleMatch(spec, rule, row) === true;
+}
+
+/** Whether the row, or a tuple with the named fields, is an excluded combination. */
+export function isExcluded(spec: Spec, row: Partial<Row>): boolean {
+  return spec.exclude.some(when => matches(spec, {when}, row));
 }
 
 /**
@@ -80,7 +95,7 @@ function partitionSamples(
 }
 
 /**
- * Returns `row` when no rule before `rule` matches it; otherwise a copy whose
+ * Returns `row` when no rule before `rule` and no exclude matches it; otherwise a copy whose
  * fields that only earlier rules mention, or that `rule` allows several
  * labels for (except `fixed`), are reassigned so none matches, or undefined
  * when no assignment does.
@@ -96,7 +111,10 @@ function escapeEarlierRules(
   // earlier rules mention, run per rule and per captured moved row;
   // exponential in that field count, fine for real decision tables (a handful
   // of conditions), use a SAT solver if tables get huge.
-  const earlier = spec.rules.slice(0, spec.rules.indexOf(rule));
+  const earlier: Pick<Rule, 'when'>[] = [
+    ...spec.rules.slice(0, spec.rules.indexOf(rule)),
+    ...spec.exclude.map(when => ({when})),
+  ];
   const captured = (target: Row) =>
     earlier.some(earlierRule => matches(spec, earlierRule, target));
   if (!captured(row)) return row;
@@ -154,7 +172,7 @@ function rowForRule(spec: Spec, domains: Domains, rule: Rule): Row {
   const firstMatch = escapeEarlierRules(spec, domains, rule, row);
   if (!firstMatch) {
     throw new Error(
-      `rule ${index + 1} (${rule.expected}) can never match: earlier rules cover it`,
+      `rule ${index + 1} (${rule.expected}) can never match: earlier rules or excludes cover it`,
     );
   }
   return firstMatch;
@@ -174,7 +192,7 @@ export function rowsForRules(spec: Spec, domains: Domains, rows: Row[]): Row[] {
   const extra: Row[] = [];
   const add = (row: Row) => {
     const key = JSON.stringify(row);
-    if (seen.has(key)) return;
+    if (seen.has(key) || isExcluded(spec, row)) return;
     seen.add(key);
     extra.push(row);
   };
