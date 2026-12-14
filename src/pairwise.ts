@@ -498,6 +498,40 @@ function findNonJson(
   return undefined;
 }
 
+/**
+ * Spec fields that keep their name in the system input but get another value
+ * from toInput: one line for each field, plus a warning for each negative case
+ * whose faulty value changes, because its fault may not reach the system.
+ */
+function changedValues(
+  cases: Case[],
+  systemCases: {input: Record<string, unknown>}[],
+): string[] {
+  const moved = new Map<string, string[]>();
+  const warnings: string[] = [];
+  for (const [i, c] of cases.entries()) {
+    const system = systemCases[i].input;
+    for (const [name, value] of Object.entries(c.input)) {
+      if (!Object.hasOwn(system, name)) continue;
+      if (JSON.stringify(system[name]) === JSON.stringify(value)) continue;
+      if (c.fault?.startsWith(`${name}: `)) {
+        warnings.push(
+          `warning: ${c.id}: toInput changes the faulty value ${name} from ${JSON.stringify(value)} to ${JSON.stringify(system[name])}`,
+        );
+      } else {
+        moved.set(name, [...(moved.get(name) ?? []), c.id]);
+      }
+    }
+  }
+  return [
+    ...[...moved].map(
+      ([name, ids]) =>
+        `toInput changes ${name} in ${ids.length} of ${cases.length} cases: ${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''}`,
+    ),
+    ...warnings,
+  ];
+}
+
 function isCase(x: unknown): x is {valid?: unknown; input: Row} {
   return isRecord(x) && isRow(x.input);
 }
@@ -674,6 +708,9 @@ if (import.meta.main) {
             `${c.id}: toInput maps the negative case (${c.fault}) onto a valid row (${match}), which hides its fault`,
           );
         }
+      }
+      for (const line of changedValues(cases, systemCases)) {
+        console.error(line);
       }
       write(systemOut, {
         technique,

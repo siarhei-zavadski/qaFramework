@@ -707,6 +707,10 @@ writeFileSync(
   'export const toInput = row => { if (typeof row.n !== "number") throw new Error("not a number"); return {qty: row.n}; };',
 );
 writeFileSync(
+  join(dir, 'move.mjs'),
+  'export const toInput = row => ({n: row.n === 9 ? 5 : row.n === 0 ? -1 : row.n});',
+);
+writeFileSync(
   join(dir, 'boom.mjs'),
   'export const toInput = row => { if (row.n === 9) throw new Error("bad 9"); return {qty: row.n}; };',
 );
@@ -775,6 +779,14 @@ for (const [file, message] of [
 const strict = adapted('strict.mjs');
 assert.equal(strict.status, 1);
 assert.match(strict.stderr, /TC-\d+ \(n: ep invalid:abc\): not a number/);
+const move = adapted('move.mjs');
+assert.equal(move.status, 0, move.stderr);
+assert.match(move.stderr, /toInput changes n in 1 of \d+ cases: TC-\d+/);
+assert.match(
+  move.stderr,
+  /warning: TC-\d+: toInput changes the faulty value n from 0 to -1/,
+);
+assert.doesNotMatch(good.stderr, /toInput changes/);
 const boom = adapted('boom.mjs');
 assert.equal(boom.status, 1);
 assert.match(boom.stderr, /TC-00\d: bad 9/);
