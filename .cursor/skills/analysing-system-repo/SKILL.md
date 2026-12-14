@@ -1,26 +1,26 @@
 ---
 name: analysing-system-repo
-description: Designs tests for a system from its local repository. Reads the repo without running anything, lists the technologies it really uses with file:line evidence, writes their configured values and the official docs' failure modes for the detected versions into a disposable generated/<project>/components.md, and hands each component to test-case-designer. Use when the user gives a local repo path and asks to design or review tests for the system, its infrastructure or its stack (load balancer, cache, queue, database, API).
+description: Designs tests for a system from its local repository. It reads the repo without running anything and lists the technologies it really uses, with file:line evidence. It writes their configured values and the official docs' failure modes for the detected versions into a disposable generated/<project>/components.md. Then it hands each component to test-case-designer. Use when the user gives a local repo path and asks to design or review tests. The tests can be for the system, its infrastructure or its stack (load balancer, cache, queue, database, API).
 ---
 
-# Analysing a system repository
+# Analyzing a system repository
 
-Input: a local repo path; `<project>` is its folder name in kebab-case.
+Input: a local repo path. `<project>` is its folder name in kebab-case.
 
 ## Rules
 
-- **Sources only**: every technology, value and doc item cites a repo `file:line`, an official doc URL with version, or the user's answer; anything else is a question, never a default.
-- **Configured is not required**: config values are labelled `configured, confirm as requirement`, product-doc values `product default, not configured in repo`; both are spec assumptions until the user confirms.
-- **Docs and config stay apart** in each component section: what the docs say at that version vs what this repo configures (TTL, limits, replicas).
-- **Disposable**: everything goes under the caller's `generated/`, rebuilt each run; nothing about the analysed system goes into the qaFramework repo.
-- **Read-only**: never run, build or install from the target repo; read only `.env.example`-style templates, never a real `.env`; never copy secrets (keys, passwords, tokens, credentialed connection strings).
-- **Only what is found**: no component or case for a technology the inventory didn't find.
+- **Sources only**: each technology, value and doc item cites a repo `file:line`, an official doc URL with its version, or the user's answer. Any other item is a question, never a default.
+- **Configured is not required**: label config values `configured, confirm as requirement`, and product-doc values `product default, not configured in repo`. Both are spec assumptions until the user confirms them.
+- **Docs and config stay apart** in each component section: what the docs say at that version, and what this repo configures (TTL, limits, replicas).
+- **Disposable**: all output goes under the caller's `generated/`, and each run builds it again. Nothing about the analyzed system goes into the qaFramework repo.
+- **Read-only**: never run, build or install from the target repo. Read only templates such as `.env.example`, never a real `.env`. Never copy secrets: keys, passwords, tokens and connection strings with credentials.
+- **Only what is found**: make no component or case for a technology that the inventory did not find.
 
 ## Workflow
 
 ### 1. Inventory
 
-Glob and grep the repo (large repos: delegate to a read-only explore subagent (`Explore` in Claude Code), asking for `file:line` evidence). Signals:
+Search the repo with glob and grep. For a large repo, give the search to a read-only explore subagent (`Explore` in Claude Code), and ask for `file:line` evidence. Signals:
 
 | Look in | For |
 | --- | --- |
@@ -33,13 +33,20 @@ Glob and grep the repo (large repos: delegate to a read-only explore subagent (`
 | OpenAPI or Swagger | endpoints, field types, `minLength`/`maxLength`, `enum`, required |
 | DB migrations, schemas | column types, lengths, scale, `NOT NULL`, `CHECK`, unique keys, other readers of a column |
 
-Prefer OpenAPI and migrations over prose: they map directly to partitions.
+Prefer OpenAPI and migrations to prose, because they map directly to partitions.
 
-Write `generated/<project>/components.md`: a stack table (role, product, version, evidence `file:line`), then per component: product, version and evidence; trust boundary (untrusted inputs vs typed or schema-validated); configured values with `file:line` and label; questions found. An unknown version is a question; step 2 then reads the latest docs, stated as an assumption.
+Write `generated/<project>/components.md`. Start with a stack table: role, product, version and evidence `file:line`. Then write a section for each component:
 
-### 2. Read the docs per technology
+- product, version and evidence
+- trust boundary: untrusted inputs, or inputs that are typed or validated by a schema
+- configured values with `file:line` and label
+- the questions that you found
 
-Per technology, read the official docs for the detected version and add:
+An unknown version is a question. Step 2 then reads the latest docs and states this as an assumption.
+
+### 2. Read the docs for each technology
+
+For each technology, read the official docs for the detected version and add:
 
 ```markdown
 #### Docs: <product> <version>
@@ -49,26 +56,31 @@ Per technology, read the official docs for the detected version and add:
 - Gap: <what the CLI can't model: sequences, timing, execution>
 ```
 
-Drop any Dimension, Failure mode or Question without a source. If normal traffic fires a mechanism without its trigger, the mechanism is the primary failure mode and the trigger a separate one (`generating-test-cases` step 0, failure chain).
+Drop each Dimension, Failure mode or Question that has no source. If normal traffic fires a mechanism without its trigger, the mechanism is the primary failure mode. The trigger is then a separate failure mode (`generating-test-cases` step 0, failure chain).
 
-### 3. Design tests per component
+### 3. Design tests for each component
 
-Start one `test-case-designer` per component with the whole component section as its step 1 context and feature `<project>/<component>` (output in `generated/<project>/<component>/`). It follows `generating-test-cases` unchanged. Tell it which patterns apply:
+Start one `test-case-designer` for each component. Give it the full component section as its step 1 context, and the feature `<project>/<component>`. Its output goes to `generated/<project>/<component>/`. It follows `generating-test-cases` with no change. Tell it which patterns apply:
 
-1. **Scenario parameters as inputs**: a fixed script ("write, wait `d` ms, read from a replica") is one case whose inputs are its parameters; open-ended sequences are gaps.
-2. **Fix one side of a comparison** ("age vs TTL"): the constant from `components.md` as an assumption, the other side as bands at TTL-1, TTL, TTL+1; another configuration is another spec.
-3. **Small cross domains** (W and R with N = 3): enumerate combinations as rules.
-4. **A single transition** is a decision table over reachable configurations (`generating-test-cases` step 2); sequences are gaps.
-5. **Computed values** (availability, capacity, traffic share) are `=` formulas; threshold outcomes are literal rules.
-6. **Shared negative sets**: injection strings, malformed names, oversized inputs in `invalid`, one fault per case (string length limits: skill step 2).
-7. **Armed together**: a fixed timeout, TTL or lease set for many items by one event (bulk start, restart, one shared notice) is a scenario whose inputs are the count armed at once and the window their expiries fall in; the cost per expiry (a persisted or replicated write) is a component value.
+1. **Scenario parameters as inputs**: a fixed script ("write, wait `d` ms, read from a replica") is one case, and its parameters are the inputs. Open-ended sequences are gaps.
+2. **Fix one side of a comparison** ("age vs TTL"): use the constant from `components.md` as an assumption. Model the other side as bands at TTL-1, TTL and TTL+1. Another configuration is another spec.
+3. **Small cross domains** (W and R with N = 3): list the combinations as rules.
+4. **A single transition** is a decision table over reachable configurations (`generating-test-cases` step 2). Sequences are gaps.
+5. **Computed values** (availability, capacity, traffic share) are `=` formulas. Threshold outcomes are literal rules.
+6. **Shared negative sets**: put injection strings, malformed names and oversized inputs in `invalid`, with one fault for each case. For string length limits, see step 2 of the skill.
+7. **Armed together**: one event (bulk start, restart, one shared notice) sets a fixed timeout, TTL or lease for many items. This is a scenario. Its inputs are the count armed at the same time and the window in which their expiries fall. The cost of each expiry, for example a persisted or replicated write, is a component value.
 
-The engine limits are the skill's: `when` is per-field equality (a label or a list of labels for "A or B"), no comparison, `pow` or `mod`, no time or sequences.
+The engine limits are the limits of the skill. `when` is equality for each field, with a label or a list of labels for "A or B". There is no comparison, `pow` or `mod`, and no time or sequences.
 
 ### 4. Review
 
-Run `test-spec-reviewer` on each spec with the component section as requirement and context. On `revise`, fix and regenerate.
+Run `test-spec-reviewer` on each spec, with the component section as the requirement and the context. On `revise`, fix the spec and generate again.
 
 ### 5. Report
 
-One summary line (components, cases per component, open confirmations), then: stack table and `components.md` path; per component the cases (as skill step 6) and paths; every `configured` and `product default` value to confirm with its source; questions and gaps.
+Give one summary line: the components, the cases for each component and the open confirmations. Then give:
+
+- the stack table and the `components.md` path
+- for each component, the cases (as in step 6 of the skill) and the paths
+- each `configured` and `product default` value to confirm, with its source
+- the questions and gaps
