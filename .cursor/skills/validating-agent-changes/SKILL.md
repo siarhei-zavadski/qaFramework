@@ -67,7 +67,7 @@ Run `git clone --local <repo> generated/<change>/base` and `.../head`, and check
 
 - **Behavior change**: run the selection in both copies. Rerun each failure up to two times. A result that changes at the same ref is `flaky`, not a regression. Classify: `regression` (pass to fail), `fixed`, `new`, `removed`, `still failing` or `unchanged`. With a coverage tool, report line and branch coverage of changed lines only.
 - **Oracle**: add one table-driven test to head, in the repo's framework. It gives the `input` of each case to the unit and asserts `expected` plus the model's output invariants (`reported == before - after`, nothing written on refusal).
-  - Take the cases from each spec's `<out>.system.json` with an adapter, else from its cases file.
+  - Take the cases from each spec's `cases.<mode>.system.json` with an adapter, else from its cases file.
   - For `outside the model` items (multi-pass sequences, non-happy terminal states, rendering or infra), add a small companion test or probe.
   - If the entry point is not obvious, ask. Also run the test at base. A test that fails at base and passes at head shows what the change delivers.
 - **Mutants** on the changed lines only. Use the repo's mutation tool (Stryker, PIT, mutmut, cargo-mutants), scoped to the changed files with its own option.
