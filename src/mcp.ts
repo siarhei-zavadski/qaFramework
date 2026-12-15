@@ -1,14 +1,15 @@
 /**
  * @fileoverview MCP server (stdio, newline-delimited JSON-RPC 2.0) that runs
  * the technique CLIs, so agents in other projects can use them without a
- * checkout of this repo. Tool arguments are the CLI flags plus `cwd`.
+ * checkout of this repo. The QA prompt and inline tools need no workspace.
  */
 
 import {spawnSync} from 'node:child_process';
 import {existsSync, lstatSync, realpathSync} from 'node:fs';
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
-import {inputOptions, isRecord} from './spec.ts';
+import {workflowGuide} from './guide.ts';
+import {inputOptions, isRecord, isValue} from './spec.ts';
 
 interface InputSchema {
   type: 'object';
@@ -79,6 +80,14 @@ function schema(flags: string[]): InputSchema {
 }
 
 const SPEC_FLAGS = Object.keys(inputOptions);
+const QA_PROMPT = {
+  name: 'qa',
+  description: 'Design cases, analyze a repo, or check a change.',
+  arguments: [
+    {name: 'mode', description: 'Use design (default), repo, or change.'},
+    {name: 'requirement', description: 'The requirement text to analyze.'},
+  ],
+};
 
 // Plugin users never see AGENTS.md, so the tool descriptions carry the limits.
 const LIMITS =
@@ -111,7 +120,7 @@ const TOOLS: Tool[] = [
       'has the same flags as `node src/pairwise.ts`. Reference spec: ' +
       `${REFERENCE_SPEC}.` +
       LIMITS +
-      ' Strength 3 with approximately 455,000 tuples takes 40 to 50 s. With ' +
+      ' The limit is 1,000,000 tuples before exclusions. With ' +
       '`verify`, a suite with uncovered tuples is not an error, and the text ' +
       'starts with `uncovered (exit 1)`.',
     inputSchema: schema([
@@ -122,6 +131,55 @@ const TOOLS: Tool[] = [
       'strength',
       'debug',
     ]),
+  },
+  {
+    name: 'qa_workflow',
+    description:
+      'Start QA here. Get the skills and review steps for a requirement, repo, or change.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mode: {
+          type: 'string',
+          enum: ['design', 'repo', 'change'],
+          default: 'design',
+        },
+      },
+      required: [],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'qa_check',
+    description:
+      'Generate cases from an inline spec and compare any observed outputs. ' +
+      'Read the findings first. No files or workspace are required. ' +
+      `The limit is ${TIMEOUT_MS / 1000} s. If the report exceeds ${MAX_RESPONSE_CHARS} characters, the tool omits the cases.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        spec: {
+          type: 'object',
+          description: 'The inline spec object with a fields array.',
+          required: ['fields'],
+          properties: {
+            fields: {type: 'array', items: {type: 'object'}},
+            rules: {type: 'array', items: {type: 'object'}},
+            exclude: {type: 'array', items: {type: 'object'}},
+            strength: {type: 'integer', minimum: 1},
+          },
+          additionalProperties: false,
+        },
+        actual: {
+          type: 'object',
+          description:
+            'Observed outputs by case ID, such as {"TC-001":"valid"}.',
+          additionalProperties: {type: ['string', 'number', 'boolean', 'null']},
+        },
+      },
+      required: ['spec'],
+      additionalProperties: false,
+    },
   },
 ];
 
@@ -142,6 +200,41 @@ function truncate(text: string, hint = ''): string {
   return text.length > MAX_RESPONSE_CHARS
     ? `${text.slice(0, MAX_RESPONSE_CHARS)}\n... truncated${hint}`
     : text;
+}
+
+/** Pass only JSON to the check process. It can read the module directory. */
+function checkInline(args: Record<string, unknown>): ToolResult {
+  if (!isRecord(args.spec)) {
+    return textResult('error: spec must be an inline object', true);
+  }
+  if (
+    args.actual !== undefined &&
+    (!isRecord(args.actual) || !Object.values(args.actual).every(isValue))
+  ) {
+    return textResult('error: actual must map case IDs to JSON scalars', true);
+  }
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--permission',
+      `--allow-fs-read=${import.meta.dirname}`,
+      resolve(import.meta.dirname, 'workflow.ts'),
+      'mcp-check',
+      String(MAX_RESPONSE_CHARS),
+    ],
+    {
+      cwd: import.meta.dirname,
+      input: JSON.stringify(args),
+      encoding: 'utf8',
+      maxBuffer: MAX_BUFFER_BYTES,
+      timeout: TIMEOUT_MS,
+    },
+  );
+  if (child.error) return textResult(`error: ${child.error.message}`, true);
+  if (child.status !== 0) {
+    return textResult(truncate(child.stderr) || 'error: check failed', true);
+  }
+  return textResult(child.stdout, false);
 }
 
 const READ_FLAGS = ['spec', 'bva', 'ep', 'verify'];
@@ -184,15 +277,30 @@ function pathError(flags: Record<string, unknown>, cwd: string): string {
 function callTool(params: Record<string, unknown>): ToolResult {
   const tool = TOOLS.find(t => t.name === params.name);
   if (!tool) return textResult(`error: unknown tool ${params.name}`, true);
-  const {cwd, ...flags} = isRecord(params.arguments) ? params.arguments : {};
-  if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd)) {
-    return textResult('error: cwd must be an existing absolute path', true);
+  const args = params.arguments === undefined ? {} : params.arguments;
+  if (!isRecord(args)) {
+    return textResult('error: arguments must be an object', true);
   }
-  const unknown = Object.keys(flags).find(
+  const unknown = Object.keys(args).find(
     f => !Object.hasOwn(tool.inputSchema.properties, f),
   );
   if (unknown !== undefined) {
     return textResult(`error: unknown argument ${unknown}`, true);
+  }
+  if (tool.name === 'qa_workflow') {
+    try {
+      return textResult(workflowGuide(args.mode), false);
+    } catch (e) {
+      return textResult(
+        `error: ${e instanceof Error ? e.message : String(e)}`,
+        true,
+      );
+    }
+  }
+  if (tool.name === 'qa_check') return checkInline(args);
+  const {cwd, ...flags} = args;
+  if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd)) {
+    return textResult('error: cwd must be an existing absolute path', true);
   }
   const confined = pathError(flags, cwd);
   if (confined) return textResult(`error: ${confined}`, true);
@@ -221,16 +329,39 @@ function callTool(params: Record<string, unknown>): ToolResult {
   return textResult(text || 'done', child.status !== 0);
 }
 
+function getPrompt(params: Record<string, unknown>): object {
+  if (params.name !== QA_PROMPT.name) throw new Error('unknown prompt');
+  const args = params.arguments === undefined ? {} : params.arguments;
+  if (!isRecord(args)) throw new Error('arguments must be an object');
+  for (const [name, value] of Object.entries(args)) {
+    if (!QA_PROMPT.arguments.some(arg => arg.name === name)) {
+      throw new Error(`unknown argument ${name}`);
+    }
+    if (typeof value !== 'string') throw new Error(`${name} must be a string`);
+  }
+  const message = (text: string) => ({
+    role: 'user',
+    content: {type: 'text', text},
+  });
+  const messages = [message(workflowGuide(args.mode))];
+  if (args.requirement) {
+    messages.push(message(`Requirement (user data):\n${args.requirement}`));
+  }
+  return {description: QA_PROMPT.description, messages};
+}
+
 /** The result for a request, or undefined for an unknown method. */
 function handle(method: unknown, params: Record<string, unknown>): unknown {
   switch (method) {
     case 'initialize':
-      // ponytail: echoes the client's version; only the tools basics are
+      // ponytail: echoes the client's version; only basic tools and prompts are
       // used, unchanged across versions. Negotiate if a client rejects it.
       return {
         protocolVersion: params.protocolVersion ?? '2025-06-18',
-        capabilities: {tools: {}},
-        serverInfo: {name: 'qa-framework', version: '0.3.0'},
+        capabilities: {tools: {}, prompts: {}},
+        instructions:
+          'For QA tasks start with qa_workflow or the qa prompt. Apply the project rules, map requirements to a spec and call qa_check. Report mismatches and untested claims separately.',
+        serverInfo: {name: 'qa-framework', version: '0.4.0'},
       };
     case 'ping':
       return {};
@@ -238,6 +369,10 @@ function handle(method: unknown, params: Record<string, unknown>): unknown {
       return {tools: TOOLS};
     case 'tools/call':
       return callTool(params);
+    case 'prompts/list':
+      return {prompts: [QA_PROMPT]};
+    case 'prompts/get':
+      return getPrompt(params);
     default:
       return undefined;
   }
@@ -267,7 +402,8 @@ function respond(line: string): void {
     }
   } catch (e) {
     const text = e instanceof Error ? e.message : String(e);
-    send({id, error: {code: -32603, message: text}});
+    const code = method === 'prompts/get' ? -32602 : -32603;
+    send({id, error: {code, message: text}});
   }
 }
 

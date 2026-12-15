@@ -20,7 +20,9 @@ Input: a local repo path. `<project>` is its folder name in kebab-case.
 
 ### 1. Inventory
 
-Search the repo with glob and grep. For a large repo, give the search to a read-only explore subagent (`Explore` in Claude Code), and ask for `file:line` evidence. Signals:
+First follow **Target repo instructions** in `generating-test-cases`. Read the root and scoped `AGENTS.md` files, project guides, test conventions and CI workflows. Record the applicable procedures in `components.md` with their scope and `file:line`. Keep them separate from the requirement claims.
+
+Search the repo with glob and grep. For a large repo, use a read-only explore subagent if available. Require `file:line` evidence.
 
 | Look in | For |
 | --- | --- |
@@ -33,7 +35,7 @@ Search the repo with glob and grep. For a large repo, give the search to a read-
 | OpenAPI or Swagger | endpoints, field types, `minLength`/`maxLength`, `enum`, required |
 | DB migrations, schemas | column types, lengths, scale, `NOT NULL`, `CHECK`, unique keys, other readers of a column |
 
-Prefer OpenAPI and migrations to prose, because they map directly to partitions.
+Use OpenAPI and migrations to identify partitions. Cite any conflict with the requirement and mark unresolved outcomes as gaps.
 
 Write `generated/<project>/components.md`. Start with a stack table: role, product, version and evidence `file:line`. Then write a section for each component:
 
@@ -60,7 +62,7 @@ Drop each Dimension, Failure mode or Question that has no source. If normal traf
 
 ### 3. Design tests for each component
 
-Start one `test-case-designer` for each component. Give it the full component section as its step 1 context, and the feature `<project>/<component>`. Its output goes to `generated/<project>/<component>/`. It follows `generating-test-cases` with no change. Tell it which patterns apply:
+Start one `test-case-designer` for each component. Give it the component section, applicable procedures and the feature `<project>/<component>`. Without subagents, follow `generating-test-cases` yourself for each component in turn. Put each result in `generated/<project>/<component>/`. Select the applicable patterns:
 
 1. **Scenario parameters as inputs**: a fixed script ("write, wait `d` ms, read from a replica") is one case, and its parameters are the inputs. Open-ended sequences are gaps.
 2. **Fix one side of a comparison** ("age vs TTL"): use the constant from `components.md` as an assumption. Model the other side as bands at TTL-1, TTL and TTL+1. Another configuration is another spec.
@@ -74,11 +76,11 @@ The engine limits are the limits of the skill. `when` is equality for each field
 
 ### 4. Review
 
-Run `test-spec-reviewer` on each spec, with the component section as the requirement and the context. On `revise`, fix the spec and generate again.
+Run `test-spec-reviewer` on each spec with the requirement and component context. Without subagents, use `.cursor/agents/test-spec-reviewer.md` and label the result `self-review`. On `revise`, fix the spec and generate again.
 
 ### 5. Report
 
-Give one summary line: the components, the cases for each component and the open confirmations. Then give:
+Give the findings from step 6 of `generating-test-cases` across all components, by severity. Identify each affected claim, component and case. State that system execution was `not run` in this read-only review. Include these items:
 
 - the stack table and the `components.md` path
 - for each component, the cases (as in step 6 of the skill) and the paths

@@ -70,7 +70,12 @@ export function outcomeOf(spec: Spec | undefined, row: Row): Outcome {
 
 /** Rules that no row matches first. */
 export function uncoveredRules(spec: Spec, rows: Row[]): Rule[] {
-  const hit = new Set(rows.map(row => matchRule(spec, row)));
+  const hit = new Set<Rule>();
+  for (const row of rows) {
+    if (hit.size === spec.rules.length) return [];
+    const rule = matchRule(spec, row);
+    if (rule) hit.add(rule);
+  }
   return spec.rules.filter(rule => !hit.has(rule));
 }
 
@@ -124,17 +129,15 @@ function escapeEarlierRules(
       name !== fixed &&
       (!(name in rule.when) || rule.when[name].length > 1),
   );
+  const samples = free.map(name =>
+    partitionSamples(spec, domains, name, rule.when[name]),
+  );
   const candidate = {...row};
   const search = (depth: number): boolean => {
     if (depth === free.length) return !captured(candidate);
     const name = free[depth];
-    for (const value of partitionSamples(
-      spec,
-      domains,
-      name,
-      rule.when[name],
-    )) {
-      candidate[free[depth]] = value;
+    for (const value of samples[depth]) {
+      candidate[name] = value;
       if (search(depth + 1)) return true;
     }
     return false;
@@ -188,7 +191,9 @@ function rowForRule(spec: Spec, domains: Domains, rule: Rule): Row {
  * Rows already in `rows` are skipped.
  */
 export function rowsForRules(spec: Spec, domains: Domains, rows: Row[]): Row[] {
-  const seen = new Set(rows.map(row => JSON.stringify(row)));
+  if (!spec.rules.length) return [];
+  const seen = new Set<string>();
+  for (const row of rows) seen.add(JSON.stringify(row));
   const extra: Row[] = [];
   const add = (row: Row) => {
     const key = JSON.stringify(row);
@@ -201,6 +206,7 @@ export function rowsForRules(spec: Spec, domains: Domains, rows: Row[]): Row[] {
     add(base);
     for (const name of Object.keys(rule.when)) {
       for (const value of domains[name]) {
+        if (value === base[name]) continue;
         const moved = {...base, [name]: value};
         add(escapeEarlierRules(spec, domains, rule, moved, name) ?? moved);
       }

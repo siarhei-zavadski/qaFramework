@@ -4,11 +4,18 @@ A TypeScript CLI with zero dependencies. It turns a requirement into test cases 
 
 ## Routing
 
+For QA, read the applicable project instructions before you select checks.
+Use the rules for the target folders and record their sources. Keep project
+procedures separate from the requirements that define expected behavior.
+If the host has no subagents, apply the review checklists and label the result `self-review`.
+
 - **Design, generate or review test cases or test data** for a requirement (text, URL, ticket): follow `.cursor/skills/generating-test-cases/SKILL.md` from step 0. Never write cases by hand, and never invent a spec format. If there are several requirements, start one `test-case-designer` subagent for each requirement. Run `test-spec-reviewer` before you show the cases.
 - **A local repo path, tests for that system or its infrastructure**: follow `.cursor/skills/analysing-system-repo/SKILL.md`.
 - **Validate, gate or score a change that an agent wrote** (diff, branch, PR), or test selection, mutation testing, prompt flakiness and trajectory checks: follow `.cursor/skills/validating-agent-changes/SKILL.md`. It runs the target code only with consent, and it ends with `change-judge`.
 
-Output goes to the `generated/` folder of the caller. Git ignores that folder, and its files are disposable. Old files in it can use old formats, so never copy them. The repo is project-agnostic: never write the names, hosts, tickets, config or notes of an analyzed system into tracked files. Reference spec: `fixtures/price-calculation.spec.json`.
+For an MCP client, start with the `qa` prompt or `qa_workflow`. With no file access, keep the context inline and give the spec to `qa_check`. Report findings with claim IDs, case IDs and evidence. Separate system observations from model coverage. List the checks that did not run.
+
+File output goes to the `generated/` folder of the caller. Git ignores that folder, and its files are disposable. Old files in it can use old formats, so never copy them. The repo is project-agnostic: never write the names, hosts, tickets, config or notes of an analyzed system into tracked files. Reference spec: `fixtures/price-calculation.spec.json`.
 
 ## Layout
 
@@ -17,9 +24,11 @@ Output goes to the `generated/` folder of the caller. Git ignores that folder, a
 | `src/spec.ts` | Spec model, JSON validation, `FIELD_TYPES`, CLI helpers |
 | `src/bva.ts`, `src/ep.ts` | Value techniques, one CLI for each |
 | `src/pairwise.ts` | t-wise generation, negative cases, `--verify`, `--adapter`. `--adapter` is for the CLI only, because it imports local JS. Never add it to `src/mcp.ts`. |
+| `src/tuples.ts` | Tuple index, field combinations, positive rows and coverage reports |
 | `src/rules.ts` | Decision-table outcomes and rule coverage |
 | `src/formula.ts` | `=` formulas, without eval |
-| `src/mcp.ts` | Stdio MCP server (`bva`, `ep`, `pairwise`). Tool paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
+| `src/mcp.ts` | Stdio MCP server with the `qa` prompt, `qa_workflow`, `qa_check`, `bva`, `ep` and `pairwise`. File paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
+| `src/guide.ts`, `src/workflow.ts` | Portable skills and review checklists, inline checks and observed results |
 | `src/check.ts` | Self-check (`npm test`) |
 | `fixtures/` | Tracked acceptance data: test-design.org exercises and adapter examples |
 | `spec.example.json` | Minimal spec for the self-check |
@@ -29,7 +38,7 @@ Output goes to the `generated/` folder of the caller. Git ignores that folder, a
 | `.cursor-plugin/plugin.json`, `mcp.json` | Cursor plugin manifest |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skills, agents by file, inline MCP server) and its marketplace with one plugin |
 | `.claude/skills`, `.claude/agents` | Symlinks to `.cursor/` for Claude Code use in this repo |
-| `installer/` | `npx` installer for Claude Code and Cursor. `qa-framework.mjs` is the entry, and `setup.mjs` has the logic. Use plain `.mjs`, never `.ts`, because `npx` runs it from `node_modules`, where Node refuses type stripping. |
+| `installer/` | `qa-framework.mjs` selects `setup.mjs` for installation or `portable.mjs` for `mcp`, `guide` and `check`. Keep the runtime file list current. Use plain `.mjs` because Node refuses type stripping under `node_modules`. |
 
 ## Commands
 
@@ -37,7 +46,7 @@ Run `npm run format`, then `npm test`, `npm run typecheck` and `npm run format:c
 
 Write docs in STE. See `.cursor/rules/writing-ste.mdc`.
 
-Add each new agent to `agents` in `.claude-plugin/plugin.json`, or the self-check fails. Keep `name` and `description` the same in the two `plugin.json` files and in the `marketplace.json` entry. `version` is only in the two `plugin.json` files, never in the marketplace entry, and it matches `serverInfo` in `src/mcp.ts`. Increase it for each release, because GitHub installs keep the cached copy until it changes. The marketplace name is `siarhei-zavadski`, and the install ID is `qa-framework@siarhei-zavadski`.
+Add each new agent to `agents` in `.claude-plugin/plugin.json`, or the self-check fails. Keep `name` and `description` the same in the two `plugin.json` files and in the `marketplace.json` entry. Match the version in both plugin manifests, `package.json` and `serverInfo` in `src/mcp.ts`. Never add a version to the marketplace entry. Increase it for each release, because GitHub installs keep the cached copy until it changes. The marketplace name is `siarhei-zavadski`, and the install ID is `qa-framework@siarhei-zavadski`.
 
 Never add these items:
 
@@ -57,5 +66,5 @@ The `generating-test-cases` skill gives the modeling limits: relations, state, f
 - Not supported at all: generated event sequences, timing and races. An expected trace for a sequence needs a second implementation. List them as gaps.
 - 12 significant digits: a result that is short of a half step by less than the 12th digit still rounds up. This occurs in 4,744 of 5,315,415,000 annuity rows.
 - Regulated use: cases have no requirement IDs. Trace them through the requirement-to-spec mapping of the designer. The tool is not qualified or validated for any standard.
-- At most 1,000,000 t-tuples. If there are more, the tool fails fast. 20 fields of 10 values take about 1 s at strength 2 and go over the budget at strength 3. Strength 3 at about 455,000 tuples takes 40 to 50 s.
+- The tool accepts up to 1,000,000 tuples before it applies `exclude`. For 20 fields with 10 values each, strength 2 gives 19,000 tuples. Strength 3 gives 1,140,000 tuples and exceeds the limit.
 - A very large `maxLength` (1048576) gives megabytes of JSON, so pass `out`. MCP stdout and stderr each stop at 100,000 characters. Runs over 120 s are stopped.

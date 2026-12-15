@@ -1,11 +1,105 @@
 # qaFramework
 
-Give a requirement to an AI agent. The agent models the requirement as a spec
-and generates test cases with the CLI of this repo. The CLI uses boundary
-value analysis, equivalence partitioning, pairwise or t-wise combination and
-decision-table rules.
+Give your AI agent a requirement, a repo or a change. The agent reads the
+project rules and maps each claim to a check or a gap.
+The framework generates cases and compares the results you supply.
+The agent reports issues first, with evidence, impact and the next check.
 
-## Setup
+## Connect your agent
+
+Install Node 22.18 or later and Git. Choose one connection per client.
+
+- [Install in VS Code](https://insiders.vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522qa-framework%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522--yes%2522%252C%2522github%253Asiarhei-zavadski%252FqaFramework%2522%252C%2522mcp%2522%255D%257D). Review the command in the editor and approve it.
+- For Codex, run `codex mcp add qa-framework -- npx --yes github:siarhei-zavadski/qaFramework mcp`.
+- For Claude Code or Cursor, use the [plugin installer](#install-in-other-projects) for native skills and subagents.
+- For other clients with local MCP support, start a stdio server with the command below.
+
+```bash
+npx --yes github:siarhei-zavadski/qaFramework mcp
+```
+
+If your client uses `mcpServers`, add this entry to its configuration.
+The command starts the server without a checkout or a separate API key.
+
+```json
+{
+  "mcpServers": {
+    "qa-framework": {
+      "command": "npx",
+      "args": ["--yes", "github:siarhei-zavadski/qaFramework", "mcp"]
+    }
+  }
+}
+```
+
+### Start a QA review
+
+Select the `qa` prompt and supply the requirement. If the client only supports
+tools, give the agent this instruction.
+
+> Use qa_workflow for this requirement. Apply the project rules. Generate
+> checks with qa_check. Report issues, evidence and untested claims first.
+
+| Mode | The agent starts with | Review |
+| --- | --- | --- |
+| `design` (default) | Requirement text, ticket or contract | Boundaries, partitions, interactions and outcomes |
+| `repo` | Project instructions, schemas, tests and CI | Component risks, evidence and gaps |
+| `change` | Requirement, base contracts and a diff | Selected checks, behavior changes and a verdict |
+
+The host model reads the sources it can access. It uses the skills and review
+checklists from `qa_workflow`. It selects boundary value analysis (BVA),
+equivalence partitioning (EP), pairwise or t-wise combinations and decision
+tables.
+
+It calls `qa_check` with an inline spec. This works without project
+file access. In that case, supply the relevant contracts and rules in the
+conversation. Remove secrets and personal data first.
+
+### Use a prompt or a pipeline without MCP
+
+Send the output of `guide` and your requirement to the model. Ask it for
+a JSON request with a `spec` field. Pass that request to `check` on stdin.
+Send the result back to the model for review.
+
+```bash
+npx --yes github:siarhei-zavadski/qaFramework guide design
+npx --yes github:siarhei-zavadski/qaFramework check < request.json
+```
+
+For example, the free plan must give basic access. The pro plan must give
+premium access. This example includes one incorrect observation.
+
+```json
+{
+  "spec": {
+    "fields": [
+      {"name": "plan", "type": "enum", "values": ["free", "pro"], "invalid": ["?"]}
+    ],
+    "rules": [
+      {"when": {"plan": "pro"}, "expected": "premium"},
+      {"expected": "basic"}
+    ]
+  },
+  "actual": {"TC-001": "premium", "TC-003": "invalid"}
+}
+```
+
+The report shows one mismatch for `TC-001`, one match and one gap for
+`TC-002`. Inspect `summary`, `findings`, `coverage` and `cases`.
+A valid request exits with code 0 even if a result differs.
+For a pipeline, check `summary.mismatches` and `summary.unobserved` separately.
+A malformed request or an unknown ID fails with code 1.
+
+Omit `actual` on the first run. Run the cases with your own test harness.
+Keep the same spec and map each observed scalar to the matching ID.
+The comparison checks the type and value. The framework never runs your
+system in `check`. Full model coverage alone gives no evidence that your
+system passed.
+
+If the MCP response exceeds 100,000 characters, `qa_check` can return
+`omittedCases` with the findings. Use the CLI for the full result.
+
+## Use a local checkout
 
 Install Node 22.18 or later. Node runs `.ts` files directly, so there is no
 build step. Then run:
@@ -40,7 +134,7 @@ symlinks to `.cursor/`.
 
 ## What to give the agent
 
-The requirement alone is sufficient. Each item below lets the model find
+You can start with the requirement alone. Each item below lets the model find
 more failure domains:
 
 - related requirements that set the same values
@@ -62,8 +156,8 @@ ratio, or one step of a state machine. Then the spec replaces one input, and
 the agent also writes `adapter.mjs` and `cases.system.json`. That file has
 the same cases with the real inputs of your system, and your tests read it.
 
-If there are several requirements, each requirement gets one
-`test-case-designer` subagent. All output stays under `generated/` in your
+If the host supports subagents, use one `test-case-designer` per requirement.
+Otherwise, apply the checklists and label the result `self-review`. All output stays under `generated/` in your
 workspace. This repo keeps no data about the systems that you test.
 
 You get back a table of cases with expected results. You also get the paths
@@ -84,7 +178,9 @@ The spec format and the full workflow are in
 ## Install in other projects
 
 The repo is a Claude Code and Cursor plugin. It has the three skills, the
-three subagents and the `qa-framework` MCP server (`bva`, `ep`, `pairwise`).
+three subagents and the `qa-framework` MCP server. The server has the `qa` prompt and five tools.
+Use `qa_workflow` and `qa_check` for inline work. For local files, use `bva`, `ep` and `pairwise`.
+
 The MCP server runs the CLI in your project. The plugin needs Node 22.18 or
 later and `git` on `PATH`. It does not need `npm ci`.
 
