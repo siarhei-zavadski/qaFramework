@@ -37,7 +37,7 @@ export const PLUGIN_ID = `${PLUGIN}@${MARKETPLACE}`;
 const OWN_REPO = 'siarhei-zavadski/qaFramework';
 const MIN_CLAUDE = '2.1.292';
 const MIN_AGENT = '2026.08.11';
-const TOOLS = ['bva', 'ep', 'pairwise'];
+const TOOLS = ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check'];
 const COMMANDS = ['install', 'update', 'uninstall', 'doctor', 'help'];
 const SCOPES = ['user', 'local', 'project'];
 const CURSOR_MODES = ['config', 'plugin'];
@@ -46,6 +46,9 @@ const WINDOWS = process.platform === 'win32';
 export const USAGE = `Usage: npx github:siarhei-zavadski/qaFramework [command] [options]
 
 Commands:
+  mcp        Start the MCP server on stdin and stdout
+  guide      Print instructions for any LLM. Use guide [design|repo|change]
+  check      Read a JSON request from stdin and write the JSON result to stdout
   install    Install for Claude Code, Cursor or both (default)
   update     Update what is installed
   uninstall  Remove the installation
@@ -65,7 +68,7 @@ Options:
   --dry-run              Print the steps and do not run them
   --smoke                With doctor: one real Claude Code prompt that calls bva
 
-Without --claude or --cursor, it asks which tools to set up.`;
+For installation, omit --claude and --cursor to choose the tools interactively.`;
 
 /**
  * @typedef {'install' | 'update' | 'uninstall' | 'doctor' | 'help'} Command
@@ -1697,7 +1700,7 @@ function readLocalPluginPolicy() {
 }
 
 /**
- * Lists the server's tools; ok when bva, ep and pairwise answer.
+ * Lists the server's tools; verify the file and inline tools.
  * @param {McpServer} server
  * @returns {Result}
  */

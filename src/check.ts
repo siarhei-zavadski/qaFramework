@@ -28,6 +28,7 @@ import {
   validDomains,
   type Case,
 } from './pairwise.ts';
+import {check} from './workflow.ts';
 import {parseFormula} from './formula.ts';
 import {matchRule, rowsForRules, uncoveredRules} from './rules.ts';
 import {isRecord, parseSpec, readJson, type Spec} from './spec.ts';
@@ -250,6 +251,20 @@ rejects(
   /no rule matches x=b/,
 );
 
+// Each early rule covers all later fields. The only gap is the all-b row.
+const flags = Array.from({length: 28}, (_, index) => ({
+  name: `flag${index}`,
+  type: 'enum',
+  values: ['a', 'b'],
+}));
+rejects(
+  {
+    fields: flags,
+    rules: flags.map(({name}) => ({when: {[name]: 'a'}, expected: 'matched'})),
+  },
+  /no rule matches flag0=b, flag1=b, .*flag27=b/,
+);
+
 // A complete decision table needs no catch-all.
 const complete = parseSpec({
   fields: [{name: 'plan', type: 'enum', values: ['basic', 'pro']}],
@@ -332,6 +347,53 @@ assert.ok(smallRows.length < 18, `3x3x2 took ${smallRows.length} cases`);
 const dash = {op: ['+', '-'], mode: ['a', 'b']};
 assert.deepEqual(report(dash, coveringRows(dash, 2), 2).uncovered, []);
 
+// Keep the greedy row order and distinguish 1 from '1' after sorting by size.
+const mixedDomains = {
+  z: [null, false],
+  a: [true, 1, '1'],
+  b: ['', 'x'],
+  c: [1, 0],
+};
+const mixedRows = coveringRows(mixedDomains, 2);
+assert.deepEqual(mixedRows, [
+  {z: null, a: true, b: '', c: 1},
+  {z: false, a: true, b: 'x', c: 0},
+  {z: null, a: 1, b: 'x', c: 1},
+  {z: false, a: 1, b: '', c: 0},
+  {z: null, a: '1', b: '', c: 0},
+  {z: false, a: '1', b: 'x', c: 1},
+]);
+// A partial row with an unknown value still covers its known pair, once.
+const partialRows = [
+  ...mixedRows.slice(0, -1),
+  {a: '1', c: 1, b: '?'},
+  {a: '1', c: 1},
+];
+assert.deepEqual(report(mixedDomains, partialRows, 2), {
+  strength: 2,
+  totalTuples: 30,
+  excludedTuples: 0,
+  newTuplesPerCase: [6, 6, 5, 5, 4, 1, 0],
+  lowerBound: 6,
+  uncovered: ['a="1" & z=false', 'a="1" & b="x"', 'c=1 & z=false'],
+});
+
+// Direct callers can supply duplicates. The first field in the sort order
+// need not have the most distinct values. Formulas can see the sign of zero.
+const repeated = {a: [-0, -0, -0], b: [2, 3], c: [4, 5]};
+assert.deepEqual(coveringRows(repeated, 1), [
+  {a: -0, b: 2, c: 4},
+  {a: -0, b: 3, c: 5},
+]);
+const repeatedRows = coveringRows(repeated, 2);
+assert.equal(repeatedRows.length, 4);
+const zeros = {value: [0, -0]};
+const skipPositiveZero = (row: {value?: unknown}) => Object.is(row.value, 0);
+const signedRows = coveringRows(zeros, 1, skipPositiveZero);
+assert.deepEqual(signedRows, [{value: -0}]);
+assert.equal(report(zeros, signedRows, 1, skipPositiveZero).totalTuples, 1);
+assert.deepEqual(report(repeated, repeatedRows, 2).uncovered, []);
+
 // 3-wise: every triple of a 3x2x2x2 domain.
 const triple = {a: [1, 2, 3], b: [1, 2], c: [1, 2], d: [1, 2]};
 const tripleRows = coveringRows(triple, 3);
@@ -348,6 +410,14 @@ assert.throws(
   () => coveringRows(wide, 4),
   /lower the strength or use fewer values/,
 );
+// A high strength can have few tuples. Do not visit all smaller subsets.
+const singletons = Object.fromEntries(
+  Array.from({length: 32}, (_, index) => [`f${index}`, [index]]),
+);
+const nearlyFull = coveringRows(singletons, 31);
+assert.equal(nearlyFull.length, 1);
+assert.deepEqual(report(singletons, nearlyFull, 31).newTuplesPerCase, [32]);
+assert.deepEqual(coveringRows(singletons, 33), nearlyFull);
 
 // Negative cases: exactly one invalid value each, one per invalid value.
 const example = valuesOf(load('spec.example.json'));
@@ -898,7 +968,7 @@ const [
 assert.equal(init.result.serverInfo.name, 'qa-framework');
 assert.deepEqual(
   list.result.tools.map((t: {name: string}) => t.name),
-  ['bva', 'ep', 'pairwise'],
+  ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check'],
 );
 assert.equal(call.result.isError, false, call.result.content[0].text);
 assert.match(call.result.content[0].text, /"cases"/);
@@ -990,6 +1060,7 @@ assert.deepEqual(record(cursorMcp['qa-framework']).args, [
 // the step planner against fake machines.
 assert.ok(!existsSync('bin'), 'a top-level bin/ goes on the Bash PATH');
 const pkg = record(readJson('package.json'));
+assert.equal(pkg.version, claudePlugin.version);
 const scripts = record(pkg.scripts);
 for (const hook of [
   'build',
@@ -1014,6 +1085,132 @@ for (const harness of ['claude', 'cursor'] as const) {
   const shake = handshake(process.cwd(), harness);
   assert.ok(shake.ok, `${harness}: ${shake.message}`);
 }
+
+// Portable hosts can use a prompt or a tool without a workspace. The same
+// request works from stdin. Only supplied observations count as comparisons.
+const inlineSpec = {
+  fields: [
+    {name: 'plan', type: 'enum', values: ['free', 'pro'], invalid: ['?']},
+  ],
+  rules: [{when: {plan: 'pro'}, expected: 'premium'}, {expected: 'basic'}],
+};
+const inlineRequest = {
+  spec: inlineSpec,
+  actual: {'TC-001': null, 'TC-003': 'invalid'},
+};
+const designed = check({spec: inlineSpec});
+assert.deepEqual(designed.negativeBase, {
+  input: {plan: 'free'},
+  expected: 'basic',
+});
+assert.equal(designed.summary.observed, 0);
+assert.equal(designed.summary.unobserved, 3);
+assert.deepEqual(designed.coverage.uncovered, []);
+assert.deepEqual(designed.coverage.uncoveredRules, []);
+assert.deepEqual(
+  designed.cases.map(test => test.expected),
+  ['basic', 'premium', 'invalid'],
+);
+const checked = check(inlineRequest);
+assert.deepEqual(checked.summary, {
+  positive: 2,
+  negative: 1,
+  observed: 2,
+  matched: 1,
+  mismatches: 1,
+  unobserved: 1,
+});
+assert.equal(checked.findings[0].severity, 'error');
+assert.equal(checked.findings[0].id, 'TC-001');
+assert.equal(checked.findings[0].expected, 'basic');
+assert.equal(checked.findings[0].actual, null);
+assert.equal(checked.findings[1].severity, 'gap');
+assert.throws(
+  () => check({spec: inlineSpec, actual: {unknown: true}}),
+  /unknown case/,
+);
+assert.throws(
+  () => check({spec: inlineSpec, adapter: 'x.mjs'}),
+  /unknown argument/,
+);
+assert.throws(
+  () => check({spec: inlineSpec, actual: {'TC-001': []}}),
+  /JSON scalar/,
+);
+const inlineCli = spawnSync(process.execPath, [entry, 'check'], {
+  input: JSON.stringify(inlineRequest),
+  encoding: 'utf8',
+});
+assert.equal(inlineCli.status, 0, inlineCli.stderr);
+assert.deepEqual(JSON.parse(inlineCli.stdout), checked);
+const portable = spawnSync(process.execPath, [entry, 'mcp'], {
+  encoding: 'utf8',
+  input: [
+    rpc(1, 'initialize', {}),
+    rpc(2, 'prompts/list', {}),
+    rpc(3, 'prompts/get', {
+      name: 'qa',
+      arguments: {requirement: 'Check the plan'},
+    }),
+    rpc(4, 'tools/call', {name: 'qa_workflow', arguments: {mode: 'change'}}),
+    rpc(5, 'tools/call', {name: 'qa_check', arguments: inlineRequest}),
+    rpc(6, 'tools/call', {
+      name: 'qa_check',
+      arguments: {...inlineRequest, out: 'generated/x.json'},
+    }),
+    rpc(7, 'tools/call', {
+      name: 'qa_workflow',
+      arguments: {mode: '../package.json'},
+    }),
+    rpc(8, 'prompts/get', {name: 'qa', arguments: {mode: 'unknown'}}),
+    rpc(9, 'tools/call', {
+      name: 'qa_check',
+      arguments: {
+        spec: {
+          fields: [
+            // The full result would exceed the 64 MiB child process buffer.
+            {name: 'text', type: 'string', minLength: 1, maxLength: 1048576},
+            {
+              name: 'tier',
+              type: 'enum',
+              values: Array.from({length: 80}, (_, index) => index),
+            },
+          ],
+        },
+      },
+    }),
+  ].join('\n'),
+});
+assert.equal(portable.status, 0, portable.stderr);
+const [
+  ready,
+  prompts,
+  design,
+  change,
+  comparison,
+  badOut,
+  badMode,
+  badPrompt,
+  large,
+] = portable.stdout
+  .trim()
+  .split('\n')
+  .map(line => JSON.parse(line));
+assert.ok(ready.result.capabilities.prompts);
+assert.equal(prompts.result.prompts[0].name, 'qa');
+const guide = design.result.messages[0].content.text;
+assert.match(guide, /Target repo instructions/);
+assert.match(guide, /test-spec-reviewer.md/);
+assert.match(guide, /qa_check/);
+assert.match(design.result.messages[1].content.text, /Check the plan/);
+assert.match(change.result.content[0].text, /analysing-system-repo/);
+assert.match(change.result.content[0].text, /change-judge.md/);
+assert.equal(comparison.result.isError, false);
+assert.deepEqual(JSON.parse(comparison.result.content[0].text), checked);
+assert.equal(badOut.result.isError, true);
+assert.equal(badMode.result.isError, true);
+assert.equal(badPrompt.error.code, -32602);
+assert.ok(JSON.parse(large.result.content[0].text).omittedCases > 0);
 
 const repo = process.cwd();
 const home = '/home/u/.cursor';

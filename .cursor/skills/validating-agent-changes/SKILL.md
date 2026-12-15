@@ -28,11 +28,14 @@ Inputs:
 
 - Run step 1 of `analysing-system-repo` on `<base>` into `generated/<change>/components.md`. Reuse it for the same base. Record the languages, test framework, linters, type checkers, coverage and mutation tools and CI config, each with `file:line`.
 - Run `git -C <repo> diff --name-only <base>...<head>`. Group the files: source, tests, build or CI config, dependency manifests, and generated or lock files.
-- Ask for execution consent now, one time. Default: no.
+- Apply **Target repo instructions** from `generating-test-cases` to the affected paths and tests at base. Read scoped `AGENTS.md`, test guides and CI workflows. Record each required check and its source. Flag changes to these procedures at head in the diff gate.
+- Use the execution consent already given for this repo and task. Without it, continue with read-only checks. Do not run project tools for test selection without consent.
 
 ### 2. Build the oracle
 
-Run `generating-test-cases` with the feature `<change>/oracle`. If there are several requirements, use one `test-case-designer` for each requirement. Its context comes from `components.md` and the base files: `oracle/context.md` cites no line that exists only at head. Its review step applies. `oracle/cases.json` is the expected behavior, and its open questions are the gate's. CLI gaps (sequences, timing) make those requirement lines `untested`, unless repo tests cover them.
+Run `generating-test-cases` with the feature `<change>/oracle`. For several requirements, use one `test-case-designer` per requirement or process each in turn. Give each a separate folder. Its context comes from `components.md` and the base files. The oracle must cite no line that exists only at head. Apply the review step.
+
+Use the cases as expected behavior. Track open questions in the gate. If the CLI cannot model a claim, mark it `untested` unless an executed test covers it.
 
 ### 3. Diff gate and static analysis
 
@@ -49,7 +52,7 @@ This step runs nothing and works for any language. Read `git diff -U0 <base>...<
 | out of scope: files no requirement line or intent claim explains | warning. The judge decides. |
 | hygiene: `--check` output, debug prints | info |
 
-With consent, run the repo's own linters and type checkers on the changed files. Use the commands its config or CI defines, and cite them. Only findings new at head count. If a changed language has no checker, write `add` in the platform table.
+With consent, run the applicable checks in the disposable copies from step 5. Cite the commands and their sources. Compare both revisions and label earlier findings `pre-existing`. If a changed language has no checker, write `add` in the platform table.
 
 ### 4. Select tests
 
@@ -69,7 +72,7 @@ Run `git clone --local <repo> generated/<change>/base` and `.../head`, and check
 - **Oracle**: add one table-driven test to head, in the repo's framework. It gives the `input` of each case to the unit and asserts `expected` plus the model's output invariants (`reported == before - after`, nothing written on refusal).
   - Take the cases from each spec's `.system.json` file with an adapter, else from its cases file.
   - For `outside the model` items (multi-pass sequences, non-happy terminal states, rendering or infra), add a small companion test or probe.
-  - If the entry point is not obvious, ask. Also run the test at base. A test that fails at base and passes at head shows what the change delivers.
+  - If the entry point is unclear, record the gap and continue with other tests. Otherwise run the same test at base and head. For each case, record the claim ID, case ID, expected result and actual result at each revision.
 - **Mutants** on the changed lines only. Use the repo's mutation tool (Stryker, PIT, mutmut, cargo-mutants), scoped to the changed files with its own option.
   - If there is no tool, make targeted mutants from the oracle spec for each boundary and rule that the change implements. Flip the comparison (`>`/`>=`, `<`/`<=`), move the constant one `step`, drop a rule condition, or swap two outcomes.
   - Make one mutant at a time, and revert it with `git checkout -- <file>`. Run it against the selection, then with the oracle test.
@@ -98,7 +101,7 @@ Agreement = runs matching the majority / K. A divergence usually marks an ambigu
 
 ### 7. Judge and report
 
-Give `change-judge` the requirement, the intent, the repo and refs, the evidence from steps 2 to 6 and the claims table. Never give it your reasoning or the authoring transcript. On `block` or doubt, rerun it in a fresh subagent. If verdicts differ, report both and ask the user. Without subagents, or as one, walk its rubric yourself (`.cursor/agents/change-judge.md`, or `qa-framework:change-judge` in a Claude Code plugin installation). Then say that the verdict is not independent.
+Give `change-judge` the requirement, intent, repo, refs, evidence from steps 1 to 6 and claims table. Never give it your reasoning or the authoring transcript. On `block` or doubt, use a fresh subagent if available. Report both verdicts if they differ. Without subagents, or as one, use `.cursor/agents/change-judge.md` yourself. Label the verdict `self-review` and state that it is not independent.
 
 Write and present `generated/<change>/gate.md`:
 
@@ -115,7 +118,9 @@ Write and present `generated/<change>/gate.md`:
 | trajectory | fail | "all tests pass" contradicted: exit 1, transcript line 214 | transcript |
 ```
 
-Use one row for each gate: diff gate, static analysis, selected tests, oracle, mutants, trajectory and flakiness. Write `not run` for a skipped gate. Then give the judge's findings by severity, and the tests to add: oracle cases and mutants killed only by the oracle. Offer the head copy's oracle test file. Then give the open questions and gaps.
+Use one row for each gate: diff gate, static analysis, selected tests, oracle, mutants, trajectory and flakiness. Include each required repo check. Write `not run` and the reason for a skipped gate.
+
+Give the **Findings** from step 6 of `generating-test-cases` in the report and the final answer. Include severity, affected claim and case IDs, expected and observed results at base and head, evidence and the next action. Separate design coverage from executed tests. List untested claims and tests to add, including cases that alone killed a mutant. If no target tests ran, state that system behavior remains unverified.
 
 End with a platform table, one row for each capability that the gates needed (`| Capability | Status | Detail |`):
 

@@ -1,7 +1,7 @@
 {
   "name": "qa-framework",
   "description": "Test case design with BVA, EP, pairwise or t-wise combination and decision-table rules, and a validation gate for changes that an agent wrote.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": {"name": "Siarhei Zavadski"},
   "license": "MIT",
   "keywords": ["testing", "test-design", "pairwise", "istqb"],

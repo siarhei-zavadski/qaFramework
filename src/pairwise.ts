@@ -27,18 +27,25 @@ import {
   parseResult,
   readJson,
   run,
-  sameValue,
   write,
   type Item,
   type Result,
   type Spec,
   type Value,
 } from './spec.ts';
+import {
+  cell,
+  coveringRows,
+  report,
+  type Excluded,
+  type Report,
+} from './tuples.ts';
+
+export {coveringRows, report, type Report};
 
 type Params = Record<string, Item[]>;
 type Domains = Record<string, Value[]>;
 type Row = Record<string, Value>;
-type Excluded = (row: Partial<Row>) => boolean;
 
 /** One generated test case. */
 export interface Case {
@@ -56,80 +63,24 @@ export interface Case {
   fault?: string;
 }
 
-/** Coverage of a set of rows against all t-tuples of the valid values. */
-export interface Report {
-  strength: number;
-  totalTuples: number;
-  /** Tuples left out because they match an `exclude` entry. */
-  excludedTuples: number;
-  newTuplesPerCase: number[];
-  lowerBound: number;
-  uncovered: string[];
-}
-
 /** Marks a cell as "any value" in a hand-written suite passed to --verify. */
 const DONT_CARE = '-';
-/** Candidate rows tried per generated row; more is smaller but slower. */
-const CANDIDATES = 8;
-/** Most t-tuples held in memory; larger inputs fail instead of crashing. */
-const MAX_TUPLES = 1_000_000;
-
-function cell(name: string, value: Value): string {
-  return `${name}=${JSON.stringify(value)}`;
-}
-
-function keyOfCells(cells: string[]): string {
-  return cells.sort().join(' & ');
-}
-
-function tupleKey(row: Row, names: string[]): string {
-  return keyOfCells(names.map(name => cell(name, row[name])));
-}
-
-function combinations<T>(items: T[], size: number): T[][] {
-  if (size === 0) return [[]];
-  return items.flatMap((item, i) =>
-    combinations(items.slice(i + 1), size - 1).map(rest => [item, ...rest]),
-  );
-}
-
-function namesBySizeDesc(domains: Domains): string[] {
-  return Object.keys(domains).sort(
-    (a, b) => domains[b].length - domains[a].length,
-  );
-}
-
-/** Deterministic PRNG (mulberry32) so the same spec yields the same cases. */
-function seededRandom(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function shuffle<T>(items: T[], random: () => number): T[] {
-  const result = [...items];
-  for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(random() * (i + 1));
-    [result[i], result[j]] = [result[j], result[i]];
-  }
-  return result;
-}
 
 /** Merges technique results per field, dropping duplicate values. */
 export function merge(results: Result[]): Params {
-  const params: Params = {};
+  const indexes = new Map<string, Map<Value, Item>>();
   for (const result of results) {
     for (const [name, items] of Object.entries(result.fields)) {
-      const list = (params[name] ??= []);
+      let byValue = indexes.get(name);
+      if (!byValue) {
+        byValue = new Map();
+        indexes.set(name, byValue);
+      }
       for (const item of items) {
         const label = `${result.technique} ${item.label}`;
-        const existing = list.find(x => sameValue(x.value, item.value));
+        const existing = byValue.get(item.value);
         if (!existing) {
-          list.push({...item, label});
+          byValue.set(item.value, {...item, label});
         } else if (existing.valid !== item.valid) {
           throw new Error(
             `${name}: ${JSON.stringify(item.value)} is valid in one of ` +
@@ -139,7 +90,9 @@ export function merge(results: Result[]): Params {
       }
     }
   }
-  return params;
+  return Object.fromEntries(
+    Array.from(indexes, ([name, byValue]) => [name, [...byValue.values()]]),
+  );
 }
 
 /** Valid values per field. */
@@ -153,215 +106,58 @@ export function validDomains(params: Params): Domains {
   return domains;
 }
 
-/** Number of t-tuples of the domains, without building them. */
-function tupleCount(domains: Domains, strength: number): number {
-  // counts[size]: tuples over `size` of the fields seen so far.
-  const counts = [1, ...Array.from<number>({length: strength}).fill(0)];
-  for (const values of Object.values(domains)) {
-    for (let size = strength; size > 0; size--) {
-      counts[size] += counts[size - 1] * values.length;
-    }
-  }
-  return counts[strength];
-}
-
-/** All t-tuples of the domains that are not excluded, keyed by tupleKey. */
-function allTuples(
-  domains: Domains,
-  strength: number,
-  excluded: Excluded,
-): Map<string, Row> {
-  const count = tupleCount(domains, strength);
-  if (count > MAX_TUPLES) {
-    throw new Error(
-      `strength ${strength}: ${count} tuples exceed the ${MAX_TUPLES} budget, so lower the strength or use fewer values`,
-    );
-  }
-  const tuples = new Map<string, Row>();
-  for (const names of combinations(namesBySizeDesc(domains), strength)) {
-    const rows = names.reduce<Row[]>(
-      (partial, name) =>
-        partial.flatMap(row => domains[name].map(v => ({...row, [name]: v}))),
-      [{}],
-    );
-    for (const row of rows) {
-      if (!excluded(row)) tuples.set(tupleKey(row, names), row);
-    }
-  }
-  return tuples;
-}
-
-function rowTuples(
-  row: Partial<Row>,
-  names: string[],
-  strength: number,
-): string[] {
-  const known: Row = {};
-  for (const name of names) {
-    const value = row[name];
-    if (value !== undefined) known[name] = value;
-  }
-  return combinations(Object.keys(known), strength).map(combo =>
-    tupleKey(known, combo),
-  );
-}
-
-/**
- * One greedy candidate row: start from an uncovered tuple, then give each
- * remaining field the value that covers the most uncovered tuples, among the
- * values that leave the row a completion outside every exclude.
- */
-function candidateRow(
-  domains: Domains,
-  order: string[],
-  seed: Row,
-  uncovered: Map<string, Row>,
-  strength: number,
-  excluded: Excluded,
-): Row {
-  const row: Row = {...seed};
-  for (const name of order) {
-    if (name in row) continue;
-    const partnerCells = combinations(Object.keys(row), strength - 1).map(p =>
-      p.map(n => cell(n, row[n])),
-    );
-    let best = domains[name][0];
-    let bestScore = -1;
-    for (const value of domains[name]) {
-      if (excluded({...row, [name]: value})) continue;
-      const own = cell(name, value);
-      const score = partnerCells.filter(p =>
-        uncovered.has(keyOfCells([...p, own])),
-      ).length;
-      if (score > bestScore) {
-        best = value;
-        bestScore = score;
-      }
-    }
-    row[name] = best;
-  }
-  return row;
-}
-
 /**
  * The exclude test of a spec: true when every completion of the row, over the
  * fields that excludes name, matches an exclude. A partition sample stands for
  * its partition, because an exclude names labels. Nothing is excluded without
  * excludes.
  */
-function excludedBy(spec: Spec | undefined, domains: Domains): Excluded {
-  if (!spec?.exclude.length) return () => false;
+export function excludedBy(
+  spec: Spec | undefined,
+  domains: Domains,
+): Excluded | undefined {
+  if (!spec?.exclude.length) return undefined;
   const named = [
     ...new Set(spec.exclude.flatMap(when => Object.keys(when))),
   ].filter(name => name in domains);
-  const samples = new Map(
-    named.map(name => [name, partitionSamples(spec, domains, name)]),
-  );
-  const labelOf = (name: string, value: Value | undefined) => {
+  const columns = named.map(name => {
     const field = spec.fields.find(f => f.name === name);
-    return field && value !== undefined
-      ? partitionOf(field, value)?.label
-      : undefined;
-  };
+    const labels = new Map<Value, string | undefined>();
+    for (const value of domains[name]) {
+      labels.set(value, field && partitionOf(field, value)?.label);
+    }
+    return {name, labels, samples: partitionSamples(spec, domains, name)};
+  });
   // ponytail: backtracking over one sample per partition of the named fields,
   // memoized by their labels; exponential in the named field count, fine for
   // a handful of fields. Use a SAT solver if excludes get large.
   const known = new Map<string, boolean>();
   const blocked = (row: Partial<Row>): boolean => {
-    const key = JSON.stringify(named.map(name => labelOf(name, row[name])));
+    const key = JSON.stringify(
+      columns.map(({name, labels}) => {
+        const value = row[name];
+        return value === undefined ? null : labels.get(value);
+      }),
+    );
     const cached = known.get(key);
     if (cached !== undefined) return cached;
-    const open = named.find(name => row[name] === undefined);
+    const open = columns.find(({name}) => row[name] === undefined);
     const result =
       isExcluded(spec, row) ||
       (open !== undefined &&
-        (samples.get(open) ?? []).every(value =>
-          blocked({...row, [open]: value}),
-        ));
+        open.samples.every(value => blocked({...row, [open.name]: value})));
     known.set(key, result);
     return result;
   };
   return blocked;
 }
 
-/** Rows of valid values that cover every t-tuple at least once. */
-export function coveringRows(
-  domains: Domains,
-  strength: number,
-  excluded: Excluded = () => false,
-): Row[] {
-  // ponytail: greedy AETG, best of CANDIDATES random field orders per row;
-  // each row costs O(candidates * fields * values * C(fields, t-1)) key
-  // builds (20 fields x 10 values: ~1 s at t=2; 455k tuples at t=3: ~50 s),
-  // and every tuple is held in memory up to MAX_TUPLES. Switch to IPOG if
-  // suites get larger or need to be closer to the lower bound.
-  const names = namesBySizeDesc(domains);
-  const size = Math.min(strength, names.length);
-  if (size < 1) return [];
-  const uncovered = allTuples(domains, size, excluded);
-  const random = seededRandom(1);
-  const rows: Row[] = [];
-  for (const [, seed] of uncovered) {
-    let best: Row = seed;
-    let bestGain = -1;
-    for (let i = 0; i < CANDIDATES; i++) {
-      const order = i === 0 ? names : shuffle(names, random);
-      const row = candidateRow(domains, order, seed, uncovered, size, excluded);
-      const gain = rowTuples(row, names, size).filter(k =>
-        uncovered.has(k),
-      ).length;
-      if (gain > bestGain) {
-        best = row;
-        bestGain = gain;
-      }
-    }
-    for (const key of rowTuples(best, names, size)) uncovered.delete(key);
-    rows.push(Object.fromEntries(Object.keys(domains).map(n => [n, best[n]])));
-  }
-  return rows;
-}
-
-/** How well `rows` cover the t-tuples of `domains`. */
-export function report(
-  domains: Domains,
-  rows: Partial<Row>[],
-  strength: number,
-  excluded: Excluded = () => false,
-): Report {
-  const names = Object.keys(domains);
-  const size = Math.min(strength, names.length);
-  const all = allTuples(domains, size, excluded);
-  const seen = new Set<string>();
-  const newTuplesPerCase = rows.map(row => {
-    let fresh = 0;
-    for (const key of rowTuples(row, names, size)) {
-      if (all.has(key) && !seen.has(key)) {
-        seen.add(key);
-        fresh++;
-      }
-    }
-    return fresh;
-  });
-  const tuplesPerFields = new Map<string, number>();
-  for (const tuple of all.values()) {
-    const fields = Object.keys(tuple).join();
-    tuplesPerFields.set(fields, (tuplesPerFields.get(fields) ?? 0) + 1);
-  }
-  return {
-    strength: size,
-    totalTuples: all.size,
-    excludedTuples: tupleCount(domains, size) - all.size,
-    newTuplesPerCase,
-    lowerBound: Math.max(0, ...tuplesPerFields.values()),
-    uncovered: [...all.keys()].filter(k => !seen.has(k)),
-  };
-}
-
+/** Print coverage and return whether the suite covers all tuples and rules. */
 function printReport(
   coverage: Report,
   spec: Spec | undefined,
   rows: Row[],
-): void {
+): boolean {
   const {
     strength,
     totalTuples,
@@ -379,6 +175,7 @@ function printReport(
     `uncovered:${list(uncovered)}`,
   ];
   if (excludedTuples) lines.splice(1, 0, `excluded tuples: ${excludedTuples}`);
+  let complete = !uncovered.length;
   if (spec?.rules.length) {
     const missed = uncoveredRules(spec, rows).map(
       rule => `rule ${spec.rules.indexOf(rule) + 1} (${rule.expected})`,
@@ -387,15 +184,17 @@ function printReport(
       `rules covered: ${spec.rules.length - missed.length}/${spec.rules.length}`,
     );
     lines.push(`uncovered rules:${list(missed)}`);
+    if (missed.length) complete = false;
   }
   console.error(lines.join('\n'));
+  return complete;
 }
 
 /**
  * The row every negative case starts from: each field's EP value of its first
  * declared valid partition (ranges are sorted, so not values[0]).
  */
-function baseRow(domains: Domains, spec?: Spec): Row {
+export function baseRow(domains: Domains, spec?: Spec): Row {
   const base: Row = {};
   for (const [name, values] of Object.entries(domains)) {
     const field = spec?.fields.find(f => f.name === name);
@@ -538,7 +337,11 @@ function changedValues(
   cases: Case[],
   systemCases: {input: Record<string, unknown>}[],
 ): string[] {
-  const moved = new Map<string, string[]>();
+  interface ChangeSummary {
+    count: number;
+    ids: string[];
+  }
+  const moved = new Map<string, ChangeSummary>();
   const warnings: string[] = [];
   for (const [index, testCase] of cases.entries()) {
     const system = systemCases[index].input;
@@ -549,14 +352,20 @@ function changedValues(
           `warning: ${testCase.id}: toInput changes the faulty value ${name} from ${JSON.stringify(value)} to ${JSON.stringify(system[name])}`,
         );
       } else {
-        moved.set(name, [...(moved.get(name) ?? []), testCase.id]);
+        let summary = moved.get(name);
+        if (!summary) {
+          summary = {count: 0, ids: []};
+          moved.set(name, summary);
+        }
+        summary.count++;
+        if (summary.ids.length < 5) summary.ids.push(testCase.id);
       }
     }
   }
   return [
     ...[...moved].map(
-      ([name, ids]) =>
-        `toInput changes ${name} in ${ids.length} of ${cases.length} cases: ${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', ...' : ''}`,
+      ([name, {count, ids}]) =>
+        `toInput changes ${name} in ${count} of ${cases.length} cases: ${ids.join(', ')}${count > ids.length ? ', ...' : ''}`,
     ),
     ...warnings,
   ];
@@ -631,21 +440,18 @@ if (import.meta.main) {
     if (flags.verify) {
       if (flags.adapter) throw new Error('--verify does not take --adapter');
       const rows = parseSuite(readJson(flags.verify), flags.verify);
-      const known = new Set(
-        Object.entries(domains).flatMap(([name, values]) =>
-          values.map(value => cell(name, value)),
-        ),
+      const known = new Map(
+        Object.entries(domains).map(([name, values]) => [
+          name,
+          new Set(values),
+        ]),
       );
       const unknown = new Set<string>();
       for (const row of rows) {
         for (const [name, value] of Object.entries(row)) {
-          const key = cell(name, value);
-          if (
-            Object.hasOwn(domains, name) &&
-            value !== DONT_CARE &&
-            !known.has(key)
-          ) {
-            unknown.add(key);
+          const domain = known.get(name);
+          if (domain && value !== DONT_CARE && !domain.has(value)) {
+            unknown.add(cell(name, value));
           }
         }
       }
@@ -665,9 +471,7 @@ if (import.meta.main) {
         strength,
         excludedBy(spec, domains),
       );
-      printReport(coverage, spec, kept);
-      const missedRules = spec ? uncoveredRules(spec, kept).length : 0;
-      if (coverage.uncovered.length || missedRules) process.exitCode = 1;
+      if (!printReport(coverage, spec, kept)) process.exitCode = 1;
       return;
     }
 

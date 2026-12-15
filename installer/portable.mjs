@@ -1,0 +1,86 @@
+/**
+ * @fileoverview Run the portable commands in the caller's working directory.
+ * Node cannot strip TypeScript under node_modules, so npx needs a private
+ * copy of the runtime for the lifetime of the child process.
+ */
+
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {cpSync, lstatSync, mkdtempSync, rmSync} from 'node:fs';
+import {constants, tmpdir} from 'node:os';
+import {join, relative, resolve, sep} from 'node:path';
+
+const ROOT = resolve(import.meta.dirname, '..');
+const RUNTIME = [
+  'package.json',
+  'src/bva.ts',
+  'src/ep.ts',
+  'src/formula.ts',
+  'src/guide.ts',
+  'src/mcp.ts',
+  'src/pairwise.ts',
+  'src/rules.ts',
+  'src/spec.ts',
+  'src/tuples.ts',
+  'src/workflow.ts',
+  '.cursor/skills/analysing-system-repo/SKILL.md',
+  '.cursor/skills/generating-test-cases/SKILL.md',
+  '.cursor/skills/validating-agent-changes/SKILL.md',
+  '.cursor/agents/change-judge.md',
+  '.cursor/agents/test-case-designer.md',
+  '.cursor/agents/test-spec-reviewer.md',
+  'fixtures/circuit-breaker.spec.json',
+  'fixtures/config-testing.diffpair.json',
+  'fixtures/config-testing.reference.json',
+  'fixtures/config-testing.spec.json',
+  'fixtures/price-calculation.spec.json',
+  'fixtures/usage-limit.spec.json',
+];
+
+/** @param {string} source */
+function runtimeFile(source) {
+  const path = relative(ROOT, source).split(sep).join('/');
+  if (!path) return true;
+  const info = lstatSync(source);
+  if (info.isDirectory()) {
+    return RUNTIME.some(file => file.startsWith(`${path}/`));
+  }
+  return info.isFile() && RUNTIME.includes(path);
+}
+
+/** Run one portable command with inherited streams. @param {string[]} args */
+export async function main(args) {
+  let temp;
+  try {
+    const server = args[0] === 'mcp';
+    if (server && args.length > 1) throw new Error('mcp takes no arguments');
+    let root = ROOT;
+    if (ROOT.toLowerCase().split(sep).includes('node_modules')) {
+      temp = mkdtempSync(join(tmpdir(), 'qa-framework-'));
+      root = join(temp, 'runtime');
+      cpSync(ROOT, root, {recursive: true, filter: runtimeFile});
+    }
+    const entry = join(root, 'src', server ? 'mcp.ts' : 'workflow.ts');
+    const child = spawn(process.execPath, server ? [entry] : [entry, ...args], {
+      stdio: 'inherit',
+    });
+    /** @param {NodeJS.Signals} signal */
+    const forward = signal => child.kill(signal);
+    process.on('SIGINT', forward);
+    process.on('SIGTERM', forward);
+    try {
+      await once(child, 'close');
+      process.exitCode = child.signalCode
+        ? 128 + constants.signals[child.signalCode]
+        : (child.exitCode ?? 1);
+    } finally {
+      process.off('SIGINT', forward);
+      process.off('SIGTERM', forward);
+    }
+  } catch (error) {
+    console.error(`error: ${error instanceof Error ? error.message : error}`);
+    process.exitCode = 1;
+  } finally {
+    if (temp) rmSync(temp, {recursive: true, force: true});
+  }
+}

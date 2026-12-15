@@ -168,7 +168,7 @@ export function partitionOf(field: Field, value: Value): Partition | undefined {
 
 /** Value equality that tells 1 from '1'. */
 export function sameValue(a: Value, b: Value): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return a === b;
 }
 
 /** True for plain JSON objects. */
@@ -429,25 +429,32 @@ function parseField(raw: unknown): Field {
     })),
   ];
 
+  // Ranges (including automatic invalid ranges) take precedence over sets.
+  // Index set values as we go so a large enum needs only one pass.
+  const rangeField = ranges.length
+    ? {...field, partitions: field.partitions.filter(p => !p.values)}
+    : undefined;
   const labels = new Set<string>();
-  const seenValues = new Set<string>();
+  const owners = new Map<Value, Partition>();
   for (const p of field.partitions) {
     if (labels.has(p.label)) {
       throw new Error(`${name}: duplicate partition label ${p.label}`);
     }
     labels.add(p.label);
     for (const value of p.values ?? []) {
-      const key = JSON.stringify(value);
-      const owner = partitionOf(field, value);
-      if (owner !== p) {
+      const owner =
+        owners.get(value) ?? (rangeField && partitionOf(rangeField, value));
+      if (owner === p) {
         throw new Error(
-          `${name}: value ${key} is in more than one partition, ${owner?.label} and ${p.label}. Ranges and lengths match first, so keep set and invalid values outside them`,
+          `${name}: value ${JSON.stringify(value)} is listed twice in ${p.label}`,
         );
       }
-      if (seenValues.has(key)) {
-        throw new Error(`${name}: value ${key} is listed twice in ${p.label}`);
+      if (owner) {
+        throw new Error(
+          `${name}: value ${JSON.stringify(value)} is in more than one partition, ${owner.label} and ${p.label}. Ranges and lengths match first, so keep set and invalid values outside them`,
+        );
       }
-      seenValues.add(key);
+      owners.set(value, p);
     }
   }
   return field;
@@ -555,28 +562,35 @@ function unmatchedCombination(
   rules: Pick<Rule, 'when'>[],
   fields: Field[],
 ): string | undefined {
-  // ponytail: tries every combination of the fields the rules or excludes mention, about
-  // 7M to 21M per second depending on the rules (3^18 takes 18 to 52 s); it
-  // only runs for tables without a catch-all. Upgrade: skip a branch once a
-  // rule whose fields are all assigned matches it, or use a SAT solver.
+  // A match on a prefix covers all its completions. Only test each condition
+  // at the depth where its last field gets a label.
   const names = new Set(rules.flatMap(rule => Object.keys(rule.when)));
-  const mentioned = fields.filter(f => names.has(f.name));
+  const mentioned = fields
+    .filter(f => names.has(f.name))
+    .map(field => ({
+      name: field.name,
+      valid: field.partitions.filter(p => p.valid),
+      conditions: new Array<[string, string[]][]>(),
+    }));
+  for (const {when} of rules) {
+    const last = mentioned.findLast(field => Object.hasOwn(when, field.name));
+    if (!last) return undefined; // A catch-all covers every combination.
+    last.conditions.push(Object.entries(when));
+  }
   const combination: Record<string, string> = {};
   const search = (depth: number): string | undefined => {
     if (depth === mentioned.length) {
-      const hit = rules.some(rule =>
-        Object.entries(rule.when).every(([name, labels]) =>
-          labels.includes(combination[name]),
-        ),
-      );
-      if (hit) return undefined;
       return Object.entries(combination)
         .map(([name, label]) => `${name}=${label}`)
         .join(', ');
     }
-    const {name, partitions} = mentioned[depth];
-    for (const p of partitions.filter(p => p.valid)) {
-      combination[name] = p.label;
+    const {name, valid, conditions} = mentioned[depth];
+    for (const partition of valid) {
+      combination[name] = partition.label;
+      const covered = conditions.some(condition =>
+        condition.every(([key, labels]) => labels.includes(combination[key])),
+      );
+      if (covered) continue;
       const gap = search(depth + 1);
       if (gap) return gap;
     }
@@ -645,7 +659,8 @@ export function loadSpec(flags: SpecFlags): Spec {
 /** Reads and parses a JSON file; the result is untrusted. */
 export function readJson(file: string): unknown {
   try {
-    return JSON.parse(readFileSync(file, 'utf8'));
+    // On Linux a child process cannot reopen a socket-backed stdin by path.
+    return JSON.parse(readFileSync(file === '/dev/stdin' ? 0 : file, 'utf8'));
   } catch (e) {
     throw new Error(`${file}: ${e instanceof Error ? e.message : String(e)}`);
   }
