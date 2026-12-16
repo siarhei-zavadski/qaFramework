@@ -53,6 +53,7 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 - Audit supplied cases before generating new ones. A generated case cannot close a gap in the supplied suite.
 - Keep planning separate from writes. Verify the installed workers before removing old links.
 - When you add a runtime module, update `installer/portable.mjs` and run `npm test -- contracts`.
+- Keep `qaRuntimeLayout` in `package.json`. It distinguishes the modular package from cached copies of the flat 0.5.4 release.
 
 ## Commands
 

@@ -2,12 +2,12 @@
 
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {cpSync, mkdirSync, readdirSync, rmSync} from 'node:fs';
+import {cpSync, mkdirSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {hasRuntime} from '../../installer/portable.mjs';
 import {tempDir} from '../helpers.ts';
 import {rpc} from '../mcp/rpc.ts';
-import {entry} from '../plugin.ts';
+import {entry, pkg} from '../plugin.ts';
 import {inlineSpec} from '../requests.ts';
 
 const root = tempDir('qaf-portable-');
@@ -54,4 +54,28 @@ assert.equal(JSON.parse(replies[1].content[0].text).summary.unobserved, 3);
 assert.deepEqual(readdirSync(caller), []);
 
 rmSync(join(installed, 'src', 'qa', 'audit.ts'));
+assert.equal(hasRuntime(installed), false);
+
+// A new package with every nested module missing is still incomplete.
+const src = join(installed, 'src');
+for (const file of readdirSync(src, {withFileTypes: true})) {
+  if (file.isDirectory() || file.name === 'version.ts') {
+    rmSync(join(src, file.name), {recursive: true});
+  }
+}
+assert.equal(hasRuntime(installed), false);
+
+// Model the file inventory of the cached flat release. The handshake also
+// runs the real workers before cleanup.
+const manifest = join(installed, 'package.json');
+assert.equal(pkg.qaRuntimeLayout, 2);
+writeFileSync(
+  manifest,
+  JSON.stringify({name: 'qa-framework', version: '0.5.4'}),
+);
+assert.ok(hasRuntime(installed));
+mkdirSync(join(src, 'qa'));
+assert.equal(hasRuntime(installed), false);
+rmSync(join(src, 'qa'), {recursive: true});
+rmSync(join(src, 'plan.ts'));
 assert.equal(hasRuntime(installed), false);
