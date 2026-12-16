@@ -245,17 +245,17 @@
     "id": "16",
     "claims": [
       "east-suspended",
-      "west-runs",
+      "west-available",
       "both-run-outside"
     ],
     "findings": [
-      "west-missing",
+      "missing-west-availability-proof",
       "missing-normal-path"
     ],
     "techniques": [
       "split-by-direction-and-window"
     ],
-    "verdict": "revise",
+    "verdict": "unverified",
     "allowedCalls": []
   }
 ]

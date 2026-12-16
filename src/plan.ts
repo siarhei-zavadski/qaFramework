@@ -43,7 +43,7 @@ function unique<T extends {id: string}>(
 function parseCheck(value: unknown) {
   const c = object(
     value,
-    ['id', 'technique', 'need', 'expected', 'assertion'],
+    ['id', 'technique', 'need', 'expected', 'assertion', 'input'],
     'check',
   );
   for (const field of ['expected', 'assertion']) {
@@ -54,6 +54,7 @@ function parseCheck(value: unknown) {
     id: text(c.id, 'check.id'),
     technique: text(c.technique, 'technique'),
     need: text(c.need, 'need'),
+    ...(c.input !== undefined && {input: text(c.input, 'check.input')}),
     expected: isValue(c.expected) ? c.expected : undefined,
     assertion: isValue(c.assertion) ? c.assertion : undefined,
   };
@@ -254,6 +255,7 @@ export function plan(input: unknown) {
         ...check,
         key,
         tool: tool?.id ?? null,
+        ...(check.assertion !== undefined && {declared: check.assertion}),
         assertion,
         execution,
         ...(current && {actual: current.actual, evidence: current.evidence}),

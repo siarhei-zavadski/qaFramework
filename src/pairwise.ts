@@ -250,6 +250,24 @@ export function maskWarnings(spec: Spec, rows: Row[], base?: Row): string[] {
   return warnings;
 }
 
+/** Validate model samples separately. Never add them to the audited suite. */
+export function validateAuditModel(
+  spec: Spec,
+  domains: Domains,
+  strength = spec.strength,
+): void {
+  if (!spec.rules.some(rule => rule.formula))
+    return validateRules(spec, domains);
+  for (const input of positiveRows(domains, strength, spec))
+    outcomeOf(spec, input);
+}
+
+function positiveRows(domains: Domains, strength: number, spec?: Spec): Row[] {
+  const rows = coveringRows(domains, strength, excludedBy(spec, domains));
+  if (spec) rows.push(...rowsForRules(spec, domains, rows));
+  return rows;
+}
+
 /**
  * Positive cases cover every t-tuple and rule; each negative case has exactly
  * one invalid value so a first rejection can't mask a second fault.
@@ -260,8 +278,7 @@ export function generateCases(
   strength = spec?.strength ?? 2,
 ): Case[] {
   const domains = validDomains(params);
-  const rows = coveringRows(domains, strength, excludedBy(spec, domains));
-  if (spec) rows.push(...rowsForRules(spec, domains, rows));
+  const rows = positiveRows(domains, strength, spec);
   const positive = rows.map(input => ({
     valid: true,
     ...outcomeOf(spec, input),
@@ -451,7 +468,7 @@ if (import.meta.main) {
 
     if (flags.verify) {
       if (flags.adapter) throw new Error('--verify does not take --adapter');
-      if (spec) validateRules(spec, domains);
+      if (spec) validateAuditModel(spec, domains, strength);
       const rows = parseSuite(readJson(flags.verify), flags.verify);
       const known = new Map(
         Object.entries(domains).map(([name, values]) => [

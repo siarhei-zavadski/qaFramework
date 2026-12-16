@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1350,6 +1351,40 @@ for (const operation of [check, audit]) {
     ),
   );
 }
+// Only the audited interior input exposes this fault. It has no assertion.
+const interiorFault = {
+  fields: [{name: 'x', type: 'number', min: 0, max: 10}],
+  rules: [{expected: '=1/(x-3)'}],
+};
+assert.doesNotThrow(() => check({spec: interiorFault}));
+assert.throws(
+  () => audit({spec: interiorFault, verify: [{id: 'three', input: {x: 3}}]}),
+  /not a finite number/,
+);
+const badCalculation = {
+  fields: [{name: 'x', type: 'number', min: 0, max: 1}],
+  rules: [{expected: '=1/x'}],
+};
+assert.throws(() => check({spec: badCalculation}), /not a finite number/);
+assert.throws(
+  () =>
+    audit({
+      spec: badCalculation,
+      verify: [{id: 'one', input: {x: 1}, expected: 1}],
+    }),
+  /not a finite number/,
+);
+for (const verify of [
+  [],
+  [{id: 'C17', input: {plan: 'free'}, expected: 'basic'}],
+]) {
+  const partial = audit({spec: inlineSpec, verify});
+  assert.equal(partial.coverage.uncoveredCount, 2 - verify.length);
+  assert.equal(partial.coverage.uncoveredRules.length, 2 - verify.length);
+  assert.ok(
+    !partial.findings.some(f => f.message.includes('No positive case')),
+  );
+}
 const weakSuite = [
   {id: 'C17', input: {plan: 'free'}, expected: 'premium'},
   {id: 'C18', input: {plan: 'pro'}},
@@ -1372,9 +1407,12 @@ const zero = thresholdCases.find(c => c.input.quantity === 0);
 const eleven = thresholdCases.find(c => c.input.quantity === 11);
 assert.ok(zero && eleven);
 const quantityComparison = check({
+  revision: 'source-v1',
+  suiteId: check({spec: threshold, revision: 'source-v1'}).suiteId,
   spec: threshold,
   actual: {[zero.id]: 'accept', [eleven.id]: 'accept'},
 });
+assert.equal(quantityComparison.binding, 'matched');
 assert.equal(quantityComparison.summary.inconclusive, 1);
 assert.equal(quantityComparison.summary.mismatches, 1);
 assert.equal(
@@ -1473,6 +1511,17 @@ const results = [
   },
 ];
 const observedPlan = assess({...inventory, results});
+assert.equal(observedPlan.entries[0].checks[0].declared, 2);
+assert.equal(
+  assess({
+    ...inventory,
+    results,
+    claims: [
+      {...countClaim, checks: [{...countCheck, input: 'different event'}]},
+    ],
+  }).entries[0].checks[0].execution,
+  'stale',
+);
 const challenge = {
   id: 'C1',
   key: observedPlan.entries[0].reviewKey,
@@ -1645,6 +1694,11 @@ const seeded = {
   ),
 };
 const [exactScore, badScore] = score([trial, seeded]);
+const invented = score([
+  {...trial, results: [{...annotated[0], claims: ['invented-rule']}]},
+])[0];
+assert.equal(invented.totals.unsupportedClaims, 1);
+assert.equal(invented.totals.correct, 0);
 assert.ok(exactScore.passed && !badScore.passed);
 assert.equal(badScore.totals.falseApprovals, 1);
 assert.equal(badScore.totals.missedFindings, 2);
@@ -2080,9 +2134,23 @@ const oldSkills = [
 ];
 // Exercise detection, migration, MCP handshake and cleanup in an isolated HOME.
 if (process.platform !== 'win32') {
-  for (const kind of ['foreign-link', 'directory', 'clean']) {
+  for (const kind of ['foreign-link', 'directory', 'incomplete', 'clean']) {
     const tempHome = mkdtempSync(join(tmpdir(), 'qa-migration-'));
     try {
+      let installer = entry;
+      if (kind === 'incomplete') {
+        const copy = join(tempHome, 'incomplete');
+        for (const name of [
+          'installer',
+          '.claude-plugin',
+          '.cursor-plugin',
+          'package.json',
+          'src',
+        ]) {
+          cpSync(name, join(copy, name), {recursive: true});
+        }
+        installer = join(copy, 'installer', 'qa-framework.mjs');
+      }
       const cursor = join(tempHome, '.cursor');
       const skills = join(cursor, 'skills');
       mkdirSync(skills, {recursive: true});
@@ -2110,7 +2178,7 @@ if (process.platform !== 'win32') {
         const proc = spawnSync(
           process.execPath,
           [
-            entry,
+            installer,
             command,
             '--source',
             repo,
@@ -2136,6 +2204,8 @@ if (process.platform !== 'win32') {
         for (const command of ['install', 'update']) {
           setup(command, 1);
           assert.equal(readFileSync(config, 'utf8'), original);
+          if (kind === 'incomplete')
+            assert.ok(!readdirSync(skills).includes('qa'));
           for (const [i, path] of old.entries())
             assert.equal(
               readlinkSync(path),

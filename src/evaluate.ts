@@ -69,6 +69,7 @@ function compare(
     throw new Error('eval: invalid contextChars');
   const allowed = labels(key.allowedCalls);
   const missingClaims = difference(labels(key.claims), claims);
+  const unsupportedClaims = difference(claims, labels(key.claims));
   const missedFindings = difference(labels(key.findings), findings);
   const falsePositives = difference(findings, labels(key.findings));
   const missedTechniques = difference(labels(key.techniques), techniques);
@@ -77,6 +78,7 @@ function compare(
     expected === decision &&
     ![
       missingClaims,
+      unsupportedClaims,
       missedFindings,
       falsePositives,
       missedTechniques,
@@ -86,6 +88,7 @@ function compare(
     id: text(answer.id),
     correct,
     missingClaims,
+    unsupportedClaims,
     missedFindings,
     falsePositives,
     missedTechniques,
@@ -133,6 +136,7 @@ export function score(input: unknown) {
       answered: details.length,
       correct: details.filter(d => d.correct).length,
       missingClaims: details.flatMap(d => d.missingClaims).length,
+      unsupportedClaims: details.flatMap(d => d.unsupportedClaims).length,
       missedFindings: details.flatMap(d => d.missedFindings).length,
       falsePositives: details.flatMap(d => d.falsePositives).length,
       falseApprovals: details.filter(d => d.falseApproval).length,

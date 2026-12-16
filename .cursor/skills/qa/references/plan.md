@@ -23,7 +23,7 @@ The tool does not read sources, invoke tools, authenticate evidence or save stat
    Map equivalent evidence to the same exact label in `provides`. Omit unsafe choices.
    Matching prefers authorized read-only tools, then input order. A match never grants permission.
    Without a tool, inspect equivalent supplied evidence or report the missing observation.
-3. Give each check a unique ID. Compare the source `expected` with the test `assertion`, both JSON scalars.
+3. Give each check a unique ID. Include the input, preconditions or a stable case fingerprint as a string in `input` when they can vary. Compare the source `expected` with the test `assertion`, both JSON scalars.
    Omit missing values. Use separate checks for distinct effects. Do not copy an expectation into a missing test assertion.
    For complex evidence, state and evaluate a specific predicate and cite the underlying record.
 4. Work through open risks and prerequisites first. For each run retain its check `key`.
@@ -39,5 +39,6 @@ The tool does not read sources, invoke tools, authenticate evidence or save stat
 `revise` means a conflict, mismatch or challenge gap. `unverified` means evidence is incomplete.
 Limit `pass` to the submitted inventory. Check for source omissions separately.
 
+In each check, `declared` preserves the supplied assertion and `assertion` reports its status.
 Review counts for mapped checks, correct assertions, current results and verified claims separately.
 A current result can be wrong. For a truncated reply use CLI `plan` with the same input.

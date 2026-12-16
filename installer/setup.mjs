@@ -712,6 +712,10 @@ function planClaudeUpdate(options, env, steps) {
 
 /** @type {Planner} */
 function planCursorUpdate(_options, env, steps) {
+  if (!env.hasManifests) {
+    steps.push(stop('cursor', noManifests(env)));
+    return;
+  }
   const cursor = env.cursor;
   /** @type {Step[]} */
   const planned = [];
@@ -941,10 +945,7 @@ function needsGit(env, steps) {
 
 /** @param {Env} env */
 function noManifests(env) {
-  return env.mode === 'package'
-    ? 'the downloaded package has no plugin manifests (.claude-plugin/, ' +
-        '.cursor-plugin/)'
-    : `${env.root} has no .claude-plugin/ or .cursor-plugin/ manifests`;
+  return `Incomplete QA installation at ${env.root} or ${env.source}. Check the plugin manifests, src/mcp.ts and .cursor/skills/qa/SKILL.md.`;
 }
 
 /**
@@ -1291,6 +1292,16 @@ function exec(cmd, args, options = {}) {
   };
 }
 
+/** Read the entry even when directory discovery found no skills. @param {string} dir */
+function hasQaEntry(dir) {
+  try {
+    const body = readFileSync(join(dir, 'SKILL.md'), 'utf8');
+    return /^---\r?\nname: qa\r?\n[\s\S]+?\r?\n---\r?\n\s*\S/.test(body);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * @param {Options} options
  * @returns {Env}
@@ -1317,7 +1328,8 @@ export function detect(options) {
       dir =>
         existsSync(join(dir, '.claude-plugin', 'marketplace.json')) &&
         existsSync(join(dir, '.cursor-plugin', 'plugin.json')) &&
-        existsSync(join(dir, 'src', 'mcp.ts')),
+        existsSync(join(dir, 'src', 'mcp.ts')) &&
+        hasQaEntry(join(dir, '.cursor', 'skills', 'qa')),
     ),
     source,
     cloneUrl,
@@ -1728,11 +1740,18 @@ export function probe(server) {
       }),
       JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}),
       rpc(2, 'tools/list'),
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {name: 'qa_workflow', arguments: {}},
+      }),
     ].join('\n'),
   });
   if (child.error) return {ok: false, message: child.error.message};
   /** @type {string[]} */
   let names = [];
+  let hasGuide = false;
   for (const line of (child.stdout ?? '').split('\n')) {
     /** @type {unknown} */
     let message;
@@ -1743,12 +1762,29 @@ export function probe(server) {
     }
     const result =
       isRecord(message) && message.id === 2 ? message.result : undefined;
+    if (
+      isRecord(message) &&
+      message.id === 3 &&
+      isRecord(message.result) &&
+      !message.result.isError
+    ) {
+      const content = message.result.content;
+      hasGuide =
+        Array.isArray(content) &&
+        content.some(
+          c =>
+            isRecord(c) &&
+            typeof c.text === 'string' &&
+            c.text.includes('qa_check'),
+        );
+    }
     const tools = isRecord(result) ? result.tools : undefined;
     if (Array.isArray(tools)) {
       names = tools.map(t => (isRecord(t) ? String(t.name) : ''));
     }
   }
   const missing = TOOLS.filter(tool => !names.includes(tool));
+  if (!hasGuide) missing.push('QA guide');
   return missing.length
     ? {
         ok: false,
@@ -1943,6 +1979,10 @@ function verifyResult(step, env) {
       env.cursor.root,
       env.node,
     );
+    const qa = join(home, 'skills', 'qa');
+    if (classifyLink(qa, env.cursor.root).state !== 'ours' || !hasQaEntry(qa)) {
+      return {ok: false, message: `Missing or unrelated QA skill: ${qa}`};
+    }
     const broken = env.cursor.links.find(
       link =>
         classifyLink(link.path, env.cursor.root).state !== 'ours' ||

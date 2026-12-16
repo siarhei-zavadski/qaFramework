@@ -252,7 +252,23 @@ const TOOLS: Tool[] = [
               dependsOn: {type: 'array', items: {type: 'string'}},
               checks: {
                 type: 'array',
-                items: {type: 'object', required: ['id', 'technique', 'need']},
+                items: {
+                  type: 'object',
+                  required: ['id', 'technique', 'need'],
+                  properties: {
+                    id: {type: 'string'},
+                    technique: {type: 'string'},
+                    need: {type: 'string'},
+                    input: {
+                      type: 'string',
+                      description:
+                        'Stable input, preconditions or external case fingerprint.',
+                    },
+                    expected: {type: ['string', 'number', 'boolean', 'null']},
+                    assertion: {type: ['string', 'number', 'boolean', 'null']},
+                  },
+                  additionalProperties: false,
+                },
               },
             },
             additionalProperties: false,
@@ -472,7 +488,7 @@ function handle(method: unknown, params: Record<string, unknown>): unknown {
         capabilities: {tools: {}, prompts: {}},
         instructions:
           'For QA tasks start with the qa prompt or call qa_workflow without arguments. Follow its steps once. Reuse existing specs and report untested claims separately.',
-        serverInfo: {name: 'qa-framework', version: '0.5.1'},
+        serverInfo: {name: 'qa-framework', version: '0.5.2'},
       };
     case 'ping':
       return {};

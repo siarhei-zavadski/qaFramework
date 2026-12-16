@@ -127,7 +127,8 @@ Give `qa_check` or `check` a spec and a `verify` array of mapped cases.
 Keep the original case IDs. You can give each rule optional `claimIds` to trace outcomes to their source.
 The [audit example](.cursor/skills/qa/references/checks.md) shows a wrong assertion and a missing rule.
 Review `summary.conflicts`, skipped cases, missing assertions and uncovered rules separately.
-This audit never generates replacements or treats a case as a test run.
+
+For formulas, the tool checks model samples and supplied inputs. It never credits samples as original cases or treats an audit as execution.
 
 ### Follow each requirement through review
 

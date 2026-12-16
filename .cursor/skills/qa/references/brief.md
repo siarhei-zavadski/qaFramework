@@ -10,9 +10,10 @@ Run target code only with explicit consent. Apply relevant project rules if avai
 2. For each claim name the costliest credible failure and what would reveal it.
    Try adjacent values at a threshold, one representative per class or a decision table for interacting conditions.
    For history test transitions and retries. For transformations compare by identity and reconcile totals.
-   For unfamiliar work derive a check from the local rule and the final observable effect.
+   For unfamiliar work check the local rule at the final effect.
 3. Choose the simplest available, authorized reader that can observe that effect. Reuse matching evidence.
    Inspect supplied cases before adding checks. Separate wrong or absent assertions from missing inputs.
+   Distinguish allowed, required and attempted actions. Zero events alone cannot prove an outage or ban. Seek an eligible attempt or effective state.
    Record the exact input, expected effect and actual evidence or `not run`.
    Without tools, give proposed checks and gaps. Never claim generation, execution or measured coverage.
 4. Find an incorrect result that could still pass. Recheck affected claims when evidence changes.

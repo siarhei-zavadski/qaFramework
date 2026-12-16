@@ -18,14 +18,9 @@ import {
   merge,
   report,
   validDomains,
+  validateAuditModel,
 } from './pairwise.ts';
-import {
-  isExcluded,
-  matchRule,
-  outcomeOf,
-  uncoveredRules,
-  validateRules,
-} from './rules.ts';
+import {isExcluded, matchRule, outcomeOf, uncoveredRules} from './rules.ts';
 import {
   isRecord,
   isValue,
@@ -92,7 +87,7 @@ export function audit(request: Record<string, unknown>, limit?: number) {
   const domains = validDomains(
     merge([analyzePartitions(spec), analyzeBoundaries(spec)]),
   );
-  validateRules(spec, domains);
+  validateAuditModel(spec, domains);
   const asserted = new Set<Rule>();
   const samples = new Map(
     Object.entries(domains).map(([name, values]) => [name, new Set(values)]),
@@ -154,6 +149,8 @@ export function audit(request: Record<string, unknown>, limit?: number) {
     }
     const rule = matchRule(spec, input);
     if (rule?.claimIds) trace.push({id, claimIds: rule.claimIds});
+    // A non-sample input can expose a formula error even without an assertion.
+    const {expected} = outcomeOf(spec, input);
     if (declared === undefined || !rule) {
       findings.push({
         severity: 'gap',
@@ -178,7 +175,6 @@ export function audit(request: Record<string, unknown>, limit?: number) {
       continue;
     }
     compared++;
-    const {expected} = outcomeOf(spec, input);
     if (expected === declared) asserted.add(rule);
     else {
       conflicts++;
@@ -248,7 +244,7 @@ export function check(input: unknown, limit?: number) {
   )
     throw new Error('revision: expected a non-empty string');
   const suiteId = createHash('sha256')
-    .update(JSON.stringify(['0.5.1', input.revision, input.spec]))
+    .update(JSON.stringify(['0.5.2', input.revision, input.spec]))
     .digest('hex');
   if (input.suiteId !== undefined && input.suiteId !== suiteId)
     throw new Error(

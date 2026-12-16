@@ -40,6 +40,8 @@ Keep other checks in the same report. Never turn arbitrary objects into enum val
    Check its inputs, permissions, side effects, scope and output. Prefer read-only methods.
    Use only the necessary data. Never make external changes as part of this review.
 3. Check what the result actually shows. A screenshot shows appearance. An interaction trace can show which action produced a change.
+   Distinguish permission, obligation, attempt and outcome. Zero completed actions alone cannot establish that the action was unavailable.
+   Check demand, a scheduled event, an eligible attempt or the effective policy before claiming failure.
    A plan describes intent. A snapshot can show effective state. A summary can hide a skipped step.
 4. If the tool is missing, find equivalent evidence or state exactly which observation is missing.
    A weaker check supports a narrower conclusion. Record the source, version and limits.
