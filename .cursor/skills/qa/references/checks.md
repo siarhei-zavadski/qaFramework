@@ -27,7 +27,7 @@ Use file `pairwise --verify` for input coverage alone. For assertions, map the o
 - Inspect `summary`, `trace`, `findings` and `coverage`. Here `C17` conflicts with `R2` and no case exercises `R1`.
   Input hits include wrong and missing assertions. Inspect `assertions.rulesWithoutCorrectAssertions`, conflicts and unresolved assertions separately.
   A conflict needs a source check of both the model and the case. Fix unreachable rules first. An empty positive domain cannot demonstrate coverage.
-  Formula validation evaluates the generator samples separately. It adds no coverage and cannot prove correctness for all input values.
+  Formula validation checks the generator samples and any negative base row separately. It adds no coverage and cannot prove correctness for all input values.
   No system execution is implied. Only exact sample values count toward tuples.
 - Report skipped inputs, missing assertions and unmapped steps separately. Review negative cases and non-scalar effects directly.
   If you add new cases, measure the original suite and the proposals separately.

@@ -1749,8 +1749,14 @@ export function probe(server) {
     ].join('\n'),
   });
   if (child.error) return {ok: false, message: child.error.message};
+  if (child.status !== 0)
+    return {
+      ok: false,
+      message: `MCP server exited with ${child.status ?? child.signal}`,
+    };
   /** @type {string[]} */
   let names = [];
+  let initialized = false;
   let hasGuide = false;
   for (const line of (child.stdout ?? '').split('\n')) {
     /** @type {unknown} */
@@ -1760,10 +1766,20 @@ export function probe(server) {
     } catch {
       continue;
     }
-    const result =
-      isRecord(message) && message.id === 2 ? message.result : undefined;
+    if (!isRecord(message) || message.jsonrpc !== '2.0') continue;
+    if (message.error !== undefined)
+      return {ok: false, message: `MCP error on request ${String(message.id)}`};
+    if (message.id === 1 && isRecord(message.result)) {
+      const ready = message.result;
+      initialized =
+        ready.protocolVersion === '2025-06-18' &&
+        isRecord(ready.capabilities) &&
+        isRecord(ready.capabilities.tools) &&
+        isRecord(ready.serverInfo) &&
+        ready.serverInfo.name === PLUGIN;
+    }
+    const result = message.id === 2 ? message.result : undefined;
     if (
-      isRecord(message) &&
       message.id === 3 &&
       isRecord(message.result) &&
       !message.result.isError
@@ -1784,6 +1800,7 @@ export function probe(server) {
     }
   }
   const missing = TOOLS.filter(tool => !names.includes(tool));
+  if (!initialized) missing.push('MCP initialization');
   if (!hasGuide) missing.push('QA guide');
   return missing.length
     ? {

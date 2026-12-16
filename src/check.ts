@@ -1361,6 +1361,45 @@ assert.throws(
   () => audit({spec: interiorFault, verify: [{id: 'three', input: {x: 3}}]}),
   /not a finite number/,
 );
+// Strength one covers (0,0) and (1,1). The first declared EPs give
+// the distinct negative base (1,0) where this formula is undefined.
+const baseFault = {
+  strength: 1,
+  fields: [
+    {
+      name: 'x',
+      type: 'number',
+      partitions: [
+        {label: 'high', min: 1, max: 1},
+        {label: 'low', min: 0, max: 0},
+      ],
+    },
+    {name: 'y', type: 'enum', values: [0, 1]},
+  ],
+  rules: [{expected: '=1/(1-x+y)'}],
+};
+const baseSuite = [0, 1].map(n => ({
+  id: 'B' + n,
+  input: {x: n, y: n},
+  expected: 1,
+}));
+assert.throws(() => check({spec: baseFault}), /not a finite number/);
+assert.throws(
+  () => audit({spec: baseFault, verify: baseSuite}),
+  /not a finite number/,
+);
+const withoutFaults = {
+  ...baseFault,
+  fields: baseFault.fields.map(field => ({
+    ...field,
+    invalid: [],
+    autoInvalid: false,
+  })),
+};
+assert.equal(
+  audit({spec: withoutFaults, verify: baseSuite}).coverage.uncoveredCount,
+  0,
+);
 const badCalculation = {
   fields: [{name: 'x', type: 'number', min: 0, max: 1}],
   rules: [{expected: '=1/x'}],
@@ -2134,6 +2173,90 @@ const oldSkills = [
 ];
 // Exercise detection, migration, MCP handshake and cleanup in an isolated HOME.
 if (process.platform !== 'win32') {
+  for (const failure of ['init', 'exit']) {
+    const home = mkdtempSync(join(tmpdir(), 'qa-mcp-failure-'));
+    try {
+      const source = join(home, 'source');
+      for (const path of ['.cursor', '.claude-plugin', '.cursor-plugin'])
+        cpSync(path, join(source, path), {recursive: true});
+      const skills = join(home, '.cursor', 'skills');
+      mkdirSync(skills, {recursive: true});
+      for (const skill of oldSkills)
+        symlinkSync(
+          join(source, '.cursor', 'skills', skill),
+          join(skills, skill),
+        );
+      // The server can list tools and a guide even after an initialization
+      // error, or it can fail as it exits. Neither permits link cleanup.
+      const replies = [
+        {
+          id: 1,
+          ...(failure === 'init'
+            ? {error: {code: -32603, message: 'init failed'}}
+            : {
+                result: {
+                  protocolVersion: '2025-06-18',
+                  capabilities: {tools: {}},
+                  serverInfo: {name: 'qa-framework', version: 'test'},
+                },
+              }),
+        },
+        {
+          id: 2,
+          result: {
+            tools: [
+              'bva',
+              'ep',
+              'pairwise',
+              'qa_check',
+              'qa_workflow',
+              'qa_plan',
+            ].map(name => ({name})),
+          },
+        },
+        {id: 3, result: {content: [{type: 'text', text: 'qa_check'}]}},
+      ]
+        .map(response => JSON.stringify({jsonrpc: '2.0', ...response}))
+        .join('\n');
+      mkdirSync(join(source, 'src'));
+      const server = join(source, 'src', 'mcp.ts');
+      writeFileSync(
+        server,
+        `process.stdin.resume();console.log(${JSON.stringify(replies)});process.exitCode=${failure === 'exit' ? 1 : 0}`,
+      );
+      const file = join(home, '.cursor', 'mcp.json');
+      const original = JSON.stringify({
+        mcpServers: {
+          'qa-framework': {command: process.execPath, args: [server]},
+        },
+      });
+      writeFileSync(file, original);
+      const result = spawnSync(
+        process.execPath,
+        [entry, 'update', '--cursor', '--source', source, '--yes'],
+        {
+          env: {HOME: home, USERPROFILE: home, PATH: home},
+          encoding: 'utf8',
+          timeout: 20000,
+        },
+      );
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.match(
+        result.stdout + result.stderr,
+        failure === 'init'
+          ? /MCP error on request 1/
+          : /MCP server exited with 1/,
+      );
+      assert.equal(readFileSync(file, 'utf8'), original);
+      for (const skill of oldSkills)
+        assert.equal(
+          readlinkSync(join(skills, skill)),
+          join(source, '.cursor', 'skills', skill),
+        );
+    } finally {
+      rmSync(home, {recursive: true, force: true});
+    }
+  }
   for (const kind of ['foreign-link', 'directory', 'incomplete', 'clean']) {
     const tempHome = mkdtempSync(join(tmpdir(), 'qa-migration-'));
     try {

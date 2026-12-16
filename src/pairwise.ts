@@ -254,12 +254,28 @@ export function maskWarnings(spec: Spec, rows: Row[], base?: Row): string[] {
 export function validateAuditModel(
   spec: Spec,
   domains: Domains,
+  params: Params,
   strength = spec.strength,
 ): void {
-  if (!spec.rules.some(rule => rule.formula))
-    return validateRules(spec, domains);
-  for (const input of positiveRows(domains, strength, spec))
-    outcomeOf(spec, input);
+  if (spec.rules.some(rule => rule.formula)) {
+    for (const input of positiveRows(domains, strength, spec))
+      outcomeOf(spec, input);
+  } else {
+    validateRules(spec, domains);
+  }
+  if (Object.values(params).some(items => items.some(item => !item.valid))) {
+    validateNegativeBase(spec, baseRow(domains, spec));
+  }
+}
+
+function validateNegativeBase(spec: Spec, base: Row): void {
+  if (isExcluded(spec, base)) {
+    throw new Error(
+      `negative base row ${JSON.stringify(base)} is excluded, so declare first a partition that can occur`,
+    );
+  }
+  // With reduced strength, this EP row need not be a positive sample.
+  outcomeOf(spec, base);
 }
 
 function positiveRows(domains: Domains, strength: number, spec?: Spec): Row[] {
@@ -301,11 +317,7 @@ export function generateCases(
         fault: `${name}: ${i.label}`,
       })),
   );
-  if (negative.length && spec && isExcluded(spec, base)) {
-    throw new Error(
-      `negative base row ${JSON.stringify(base)} is excluded, so declare first a partition that can occur`,
-    );
-  }
+  if (negative.length && spec) validateNegativeBase(spec, base);
   return [...positive, ...negative].map((c, i) => ({
     id: `TC-${String(i + 1).padStart(3, '0')}`,
     ...c,
@@ -468,7 +480,7 @@ if (import.meta.main) {
 
     if (flags.verify) {
       if (flags.adapter) throw new Error('--verify does not take --adapter');
-      if (spec) validateAuditModel(spec, domains, strength);
+      if (spec) validateAuditModel(spec, domains, params, strength);
       const rows = parseSuite(readJson(flags.verify), flags.verify);
       const known = new Map(
         Object.entries(domains).map(([name, values]) => [

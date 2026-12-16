@@ -84,10 +84,9 @@ export function audit(request: Record<string, unknown>, limit?: number) {
   const spec = parseSpec(request.spec);
   if (!Array.isArray(request.verify))
     throw new Error('verify: expected an array of cases');
-  const domains = validDomains(
-    merge([analyzePartitions(spec), analyzeBoundaries(spec)]),
-  );
-  validateAuditModel(spec, domains);
+  const params = merge([analyzePartitions(spec), analyzeBoundaries(spec)]);
+  const domains = validDomains(params);
+  validateAuditModel(spec, domains, params);
   const asserted = new Set<Rule>();
   const samples = new Map(
     Object.entries(domains).map(([name, values]) => [name, new Set(values)]),
@@ -244,7 +243,7 @@ export function check(input: unknown, limit?: number) {
   )
     throw new Error('revision: expected a non-empty string');
   const suiteId = createHash('sha256')
-    .update(JSON.stringify(['0.5.2', input.revision, input.spec]))
+    .update(JSON.stringify(['0.5.3', input.revision, input.spec]))
     .digest('hex');
   if (input.suiteId !== undefined && input.suiteId !== suiteId)
     throw new Error(
