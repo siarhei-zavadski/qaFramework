@@ -13,6 +13,22 @@ import {
 } from '../requests.ts';
 import {entry} from '../plugin.ts';
 
+// Observations are keyed by ID. The representative must precede the edges.
+const ordered = check({
+  spec: {fields: [{name: 'quantity', type: 'number', min: 1, max: 5}]},
+});
+assert.deepEqual(
+  ordered.cases
+    .filter(test => test.valid)
+    .map(test => [test.id, test.input.quantity]),
+  [
+    ['TC-001', 3],
+    ['TC-002', 1],
+    ['TC-003', 5],
+  ],
+);
+assert.deepEqual(ordered.negativeBase?.input, {quantity: 3});
+
 // Portable hosts can use a prompt or a tool without a workspace. The same
 // request works from stdin. Only supplied observations count as comparisons.
 const designed = check({spec: inlineSpec});

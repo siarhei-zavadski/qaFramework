@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-
 import {cli, tempDir} from '../helpers.ts';
 
 // --adapter writes <out>.system.json through toInput, nested values included,

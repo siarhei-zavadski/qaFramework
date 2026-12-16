@@ -13,6 +13,7 @@ export const countCheck = {
   expected: 2,
   assertion: 2,
 };
+
 export const countClaim = {
   id: primary.id,
   source: primary.source,
@@ -21,6 +22,7 @@ export const countClaim = {
   risk: 'high',
   checks: [countCheck],
 };
+
 export const inventory = {...planExample, claims: [countClaim]};
 export const results = [
   {
@@ -30,6 +32,7 @@ export const results = [
     evidence: 'batch 42, event 3',
   },
 ];
+
 export const observedPlan = assess({...inventory, results});
 export const challenge = {
   id: 'C1',
@@ -38,4 +41,5 @@ export const challenge = {
   outcome: 'clear',
   evidence: 'trace v1, second reviewer',
 };
+
 export const reviewed = {...inventory, results, challenges: [challenge]};

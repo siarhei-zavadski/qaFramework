@@ -12,7 +12,6 @@ export {
   maskWarnings,
   validateAuditModel,
   generateCases,
-  generateSuite,
   type Case,
 } from './design/generate.ts';
 

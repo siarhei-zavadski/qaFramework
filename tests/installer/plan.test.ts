@@ -12,7 +12,6 @@ import {
   resolveSource,
   type Env,
 } from '../../installer/setup.mjs';
-
 import {oldSkills} from './legacy.ts';
 
 const repo = process.cwd();

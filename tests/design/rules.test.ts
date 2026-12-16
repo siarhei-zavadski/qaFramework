@@ -46,6 +46,7 @@ assert.deepEqual(
   uncoveredRules(priceCalc, [{price: 150, weight: '-', card: false}]),
   priceCalc.rules.slice(0, -1),
 );
+
 interface PriceLogic {
   high: (price: number) => boolean;
   cheap: (price: number) => boolean;
@@ -60,6 +61,7 @@ const correct: PriceLogic = {
   r5High: p => p >= 200,
   r5Light: w => w < 5,
 };
+
 function pricePaid(
   logic: PriceLogic,
   price: number,

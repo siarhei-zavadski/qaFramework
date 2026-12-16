@@ -43,6 +43,7 @@ export function parseResult(stdout) {
     typeof parsed.failureCode === 'string' ? ` (${parsed.failureCode})` : '';
   return {ok: parsed.outcome === 'ok', message: `${parsed.message}${code}`};
 }
+
 /**
  * @param {Step[]} steps
  * @param {Options} options
@@ -181,6 +182,7 @@ function verify(step, dryRun, env) {
   print(result.ok ? '✔' : '✖', step.harness, result.message);
   return result.ok;
 }
+
 /**
  * @param {string} mark
  * @param {Harness} harness

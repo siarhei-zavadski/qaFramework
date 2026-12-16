@@ -2,7 +2,6 @@
 
 import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
-
 import {sectionNames, workflowGuide} from '../../src/guide.ts';
 import {qaRoot, refFiles} from '../plugin.ts';
 

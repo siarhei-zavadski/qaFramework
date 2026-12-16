@@ -37,6 +37,7 @@ for (const {id, valid, expected, input} of fixtureCases('usage-limit')) {
     assert.ok(badQuota !== badUsed || (badQuota && used === 0), id);
   }
 }
+
 function breaker(events: string[]) {
   let state = 'CLOSED';
   let fails = 0;

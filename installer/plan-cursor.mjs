@@ -15,6 +15,7 @@ import {needsGit, noManifests, note, skip, stop} from './steps.mjs';
 export function cursorMode(options, env) {
   return options.cursorMode ?? (env.cursor.localPlugins ? 'plugin' : 'config');
 }
+
 /** @type {Planner} */
 export function planCursorInstall(options, env, steps) {
   const cursor = env.cursor;
@@ -169,6 +170,7 @@ function removeObsoleteLinks(cursor, planned) {
     }
   }
 }
+
 /** @type {Planner} */
 export function planCursorUpdate(_options, env, steps) {
   if (!env.hasManifests) {
@@ -225,6 +227,7 @@ export function planCursorUpdate(_options, env, steps) {
     note('cursor', 'Run "Developer: Reload Window" in Cursor.'),
   );
 }
+
 /** @type {Planner} */
 export function planCursorUninstall(_options, env, steps) {
   const cursor = env.cursor;
@@ -301,6 +304,7 @@ export function planCursorUninstall(_options, env, steps) {
     note('cursor', 'Run "Developer: Reload Window" in Cursor.'),
   );
 }
+
 /** @param {CursorEnv} cursor */
 export function invalidMcp(cursor) {
   return (
@@ -345,6 +349,7 @@ function linkStep(link) {
     target: link.target,
   };
 }
+
 /**
  * @param {Env} env
  * @param {Clone} clone

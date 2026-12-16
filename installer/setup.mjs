@@ -3,7 +3,6 @@
 import {createInterface} from 'node:readline/promises';
 import {isRemote, normalizeSource} from './source.mjs';
 import {planSteps} from './plan.mjs';
-
 import {detect} from './detect.mjs';
 import {runSteps, describe} from './execute.mjs';
 import {doctor} from './doctor.mjs';
@@ -47,6 +46,7 @@ const OWN_REPO = 'siarhei-zavadski/qaFramework';
 const COMMANDS = ['install', 'update', 'uninstall', 'doctor', 'help'];
 const SCOPES = ['user', 'local', 'project'];
 const CURSOR_MODES = ['config', 'plugin'];
+
 export const USAGE = `Usage: npx github:siarhei-zavadski/qaFramework [command] [options]
 
 Commands:
@@ -75,6 +75,7 @@ Options:
   --smoke                With doctor: one real Claude Code prompt that calls bva
 
 For installation, omit --claude and --cursor to choose the tools interactively.`;
+
 /**
  * @param {string[]} argv
  * @returns {Options}
@@ -157,6 +158,7 @@ function isScope(value) {
 function isCursorMode(value) {
   return CURSOR_MODES.includes(value);
 }
+
 /**
  * @param {Options} options
  * @param {Env} env

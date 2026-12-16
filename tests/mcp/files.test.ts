@@ -10,7 +10,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {join, resolve} from 'node:path';
-
 import {readJson} from '../../src/spec.ts';
 import {tempDir} from '../helpers.ts';
 import {record} from '../plugin.ts';

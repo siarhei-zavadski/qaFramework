@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import {prompts as promptsForEval, score} from '../../src/evaluate.ts';
 import {readJson} from '../../src/spec.ts';
-
 import {record} from '../plugin.ts';
 
 // The blind request feed has no keys. Score annotated trials, including errors.

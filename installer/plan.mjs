@@ -53,6 +53,7 @@ export function planSteps(options, env) {
   }
   return steps;
 }
+
 /** @type {Record<string, Record<Harness, Planner>>} */
 const PLANNERS = {
   install: {claude: planClaudeInstall, cursor: planCursorInstall},

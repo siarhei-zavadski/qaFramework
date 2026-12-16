@@ -20,7 +20,6 @@ import {
   otherRootHint,
   cursorWarnings,
 } from './plan-cursor.mjs';
-
 import {TOOLS, probe, handshake} from './verify.mjs';
 
 /** @import {Harness, Options, ClaudePlugin, Clone, Env, Result, Check} from './types.mjs' */

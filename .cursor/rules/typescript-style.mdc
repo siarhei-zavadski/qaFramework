@@ -22,5 +22,5 @@ Follow https://google.github.io/styleguide/tsguide.html. Prettier (`gts`, `.pret
 
 - Field type: add one `FIELD_TYPES` entry in `src/model/spec.ts` with `minKey`, `maxKey`, `floor`, `toValue`, `toPoint` and `defaultInvalid`. BVA, EP, pairwise and rules need no change.
 - Formula function: add one `FUNCTIONS` entry in `src/model/formula.ts`.
-- Technique: return a `Result` from `src/design/<technique>.ts`. Keep the CLI in `src/<technique>.ts`, as in `src/bva.ts`. Also add a `TOOLS` entry in `src/mcp.ts`.
+- Technique: return a `Result` from `src/design/<technique>.ts`. Keep the CLI in `src/<technique>.ts`, as in `src/bva.ts`. Also add a `TOOLS` entry in `src/mcp/tools.ts`.
 - Each new behavior: add a focused test in `tests/`, and update the spec docs of the skill in the same change.

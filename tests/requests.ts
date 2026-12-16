@@ -8,10 +8,12 @@ export const inlineSpec = {
   ],
   rules: [{when: {plan: 'pro'}, expected: 'premium'}, {expected: 'basic'}],
 };
+
 export const inlineRequest = {
   spec: inlineSpec,
   actual: {'TC-001': null, 'TC-003': 'invalid'},
 };
+
 export const mappedRequest = guideExample('checks');
 export const longAudit = {
   spec: {

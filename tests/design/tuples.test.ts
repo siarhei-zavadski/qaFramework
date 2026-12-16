@@ -2,7 +2,6 @@
 
 import assert from 'node:assert/strict';
 import {coveringRows, generateCases, report} from '../../src/pairwise.ts';
-
 import {load, valuesOf} from '../helpers.ts';
 
 // Pairwise: 3x3x2 fully covered in fewer cases than the 18-case product.

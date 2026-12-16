@@ -15,7 +15,6 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-
 import {entry, qaRoot} from '../plugin.ts';
 import {oldSkills} from './legacy.ts';
 
@@ -23,7 +22,15 @@ const repo = process.cwd();
 const native = readFileSync(`${qaRoot}/SKILL.md`, 'utf8');
 // Exercise detection, migration, MCP handshake and cleanup in an isolated HOME.
 if (process.platform !== 'win32') {
-  for (const failure of ['init', 'exit', 'worker', 'module', 'reference']) {
+  for (const failure of [
+    'init',
+    'exit',
+    'worker',
+    'nested-worker',
+    'module',
+    'nested',
+    'reference',
+  ]) {
     const home = mkdtempSync(join(tmpdir(), 'qa-mcp-failure-'));
     try {
       const source = join(home, 'source');
@@ -77,11 +84,13 @@ if (process.platform !== 'win32') {
         .join('\n');
       const server = join(source, 'src', 'mcp.ts');
       if (failure === 'module') rmSync(join(source, 'src', 'plan.ts'));
+      else if (failure === 'nested')
+        rmSync(join(source, 'src', 'qa', 'plan.ts'));
       else if (failure === 'reference')
         rmSync(join(source, '.cursor/skills/qa/references/plan.md'));
-      else if (failure === 'worker')
+      else if (failure === 'worker' || failure === 'nested-worker')
         writeFileSync(
-          join(source, 'src', 'plan.ts'),
+          join(source, 'src', failure === 'worker' ? '' : 'qa', 'plan.ts'),
           'throw new Error("worker fault");',
         );
       else
@@ -110,7 +119,7 @@ if (process.platform !== 'win32') {
       if (failure === 'init') assert.match(log, /MCP error on request 1/);
       else if (failure === 'exit')
         assert.match(log, /MCP server exited with 1/);
-      else if (failure === 'worker')
+      else if (failure === 'worker' || failure === 'nested-worker')
         assert.match(log, /qa_check response.*qa_plan response/);
       else {
         assert.match(log, /Incomplete QA installation/);

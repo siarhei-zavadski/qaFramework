@@ -32,6 +32,7 @@ export const TOOLS = [
   'qa_check',
   'qa_plan',
 ];
+
 /**
  * Exercise the guide and inline workers on synthetic data before cleanup.
  * @param {McpServer} server
@@ -207,6 +208,7 @@ export function handshake(root, harness) {
     args: server.args.map(expand),
   });
 }
+
 /**
  * @param {Extract<Step, {kind: 'verify'}>} step
  * @param {Env} env

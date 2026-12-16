@@ -16,6 +16,7 @@ export function needsGit(env, steps) {
 export function noManifests(env) {
   return `Incomplete QA installation at ${env.root} or ${env.source}. Check the plugin manifests, runtime files and QA skill references.`;
 }
+
 /**
  * @param {Harness} harness
  * @param {string} text

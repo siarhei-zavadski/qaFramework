@@ -97,6 +97,7 @@ export function planClaudeInstall(options, env, steps) {
     ),
   );
 }
+
 /** @type {Planner} */
 export function planClaudeUpdate(options, env, steps) {
   if (!claudeUsable(env, steps)) return;
@@ -147,6 +148,7 @@ export function planClaudeUpdate(options, env, steps) {
     ),
   );
 }
+
 /** @type {Planner} */
 export function planClaudeUninstall(options, env, steps) {
   if (!env.claude.version) {
@@ -203,6 +205,7 @@ export function planClaudeUninstall(options, env, steps) {
     );
   }
 }
+
 /**
  * @param {Env} env
  * @param {Step[]} steps
@@ -234,6 +237,7 @@ function claudeUsable(env, steps) {
   }
   return true;
 }
+
 /**
  * @param {Env} env
  * @param {Step[]} steps
@@ -252,6 +256,7 @@ function marketplaceFree(env, steps) {
   );
   return false;
 }
+
 /**
  * @param {Env} env
  * @param {string[]} args

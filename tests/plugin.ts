@@ -8,6 +8,7 @@ export const record = (x: unknown): Record<string, unknown> => {
   assert.ok(isRecord(x), JSON.stringify(x));
   return x;
 };
+
 export const pkg = record(readJson('package.json'));
 export const entry = String(record(pkg.bin)['qa-framework']);
 export const agentFiles = readdirSync('.cursor/agents')

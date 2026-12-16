@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {plan as assess} from '../../src/plan.ts';
-
 import {workflowGuide} from '../../src/guide.ts';
 import {
   openPlan,

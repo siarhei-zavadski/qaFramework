@@ -72,6 +72,7 @@ export function resolveSource(root, mode, flag, pkg) {
 export function pluginRoot(plugin) {
   return plugin.readFromFolder ?? plugin.installPath;
 }
+
 /**
  * Plugin installs Claude Code lists for this directory: local and project
  * entries of other projects are left alone.
@@ -106,6 +107,7 @@ export function ours(env, clone) {
     sameSource({origin: clone.origin}, env.cloneUrl)
   );
 }
+
 /**
  * @param {Record<string, unknown>} entry
  * @param {string} source
