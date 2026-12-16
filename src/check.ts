@@ -2155,14 +2155,19 @@ if (process.platform !== 'win32') {
       const skills = join(cursor, 'skills');
       mkdirSync(skills, {recursive: true});
       const config = join(cursor, 'mcp.json');
-      const original = JSON.stringify({
-        mcpServers: {
-          'qa-framework': {
-            command: process.execPath,
-            args: [resolve('src/mcp.ts')],
-          },
-        },
-      });
+      // An absent MCP entry distinguishes a preflight refusal from a late
+      // failure after an incomplete installer has already edited the file.
+      const original =
+        kind === 'incomplete'
+          ? '{"mcpServers":{}}'
+          : JSON.stringify({
+              mcpServers: {
+                'qa-framework': {
+                  command: process.execPath,
+                  args: [resolve('src/mcp.ts')],
+                },
+              },
+            });
       writeFileSync(config, original);
       const old = oldSkills.map(name => join(skills, name));
       for (const [i, path] of old.entries())
