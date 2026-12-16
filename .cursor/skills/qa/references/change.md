@@ -1,18 +1,15 @@
----
-name: validating-agent-changes
-description: Gates a code change written by an AI agent before merge. It builds an independent oracle from the requirement with generating-test-cases, runs a language-agnostic diff gate and the repo's own static analysis, and selects affected tests. It compares behavior at base and head, mutation-tests the changed lines, and checks the agent's claims against its transcript and its output across identical prompts. The read-only change-judge subagent then scores semantic correctness against the requirement, the stated intent and the observed behavior change. Use when the user asks to validate, gate, verify or score agent-generated code (a diff, branch or PR an agent wrote). Also use when the user asks for test selection, mutation testing, a static analysis gate, prompt flakiness or trajectory evaluation of an agent run.
----
+# Review a change
 
-# Validating agent-generated changes
+Use the requirement, base and head revisions, and the diff. Accept a local repo, patch, MR or PR link.
+For a link, follow [sources](sources.md) first. Reuse any evidence already in context.
+Record the stated intent and transcript if available. Skip agent signals without a transcript.
 
-Inputs:
+For a remote review, use equivalent read operations for the available files and revisions.
+Keep the evidence inline if files are unavailable. Skip steps that need a checkout.
+List any unavailable revisions, rules, files and checks. Never infer a pass from missing evidence.
+Without a requirement or base contract, limit the review to supported static findings.
 
-- the requirement (text, URL, ticket)
-- the target repo path
-- the change: `<base>...<head>`, a branch or a patch
-- if available, the agent's intent (PR description, commit message, final message) and its transcript
-
-`<change>` is kebab-case (branch or PR number). Output goes to `generated/<change>/`. It chains `analysing-system-repo` for the stack and tools, `generating-test-cases` with `test-spec-reviewer` for the oracle, and `change-judge` for the verdict. Elsewhere, `node src/*.ts` means the `qa-framework` MCP tools.
+`<change>` is kebab-case (branch or PR number). Output goes to `generated/<change>/`. It chains [repo](repo.md) for the stack and tools, [design](design.md) with `test-spec-reviewer` for the oracle, and `change-judge` for the verdict. Elsewhere, `node src/*.ts` means the `qa-framework` MCP tools.
 
 ## Rules
 
@@ -26,16 +23,18 @@ Inputs:
 
 ### 1. Scope the change
 
-- Run step 1 of `analysing-system-repo` on `<base>` into `generated/<change>/components.md`. Reuse it for the same base. Record the languages, test framework, linters, type checkers, coverage and mutation tools and CI config, each with `file:line`.
+- Run step 1 of [repo](repo.md) for the affected components at `<base>` into `generated/<change>/components.md`. Reuse it for the same base. Record the languages, test framework, linters, type checkers, coverage and mutation tools and CI config, each with `file:line`.
 - Run `git -C <repo> diff --name-only <base>...<head>`. Group the files: source, tests, build or CI config, dependency manifests, and generated or lock files.
-- Apply **Target repo instructions** from `generating-test-cases` to the affected paths and tests at base. Read scoped `AGENTS.md`, test guides and CI workflows. Record each required check and its source. Flag changes to these procedures at head in the diff gate.
+- Apply **Target repo instructions** from [design](design.md) to the affected paths and tests at base. Read scoped `AGENTS.md`, test guides and CI workflows. Record each required check and its source. Flag changes to these procedures at head in the diff gate.
 - Use the execution consent already given for this repo and task. Without it, continue with read-only checks. Do not run project tools for test selection without consent.
 
 ### 2. Build the oracle
 
-Run `generating-test-cases` with the feature `<change>/oracle`. For several requirements, use one `test-case-designer` per requirement or process each in turn. Give each a separate folder. Its context comes from `components.md` and the base files. The oracle must cite no line that exists only at head. Apply the review step.
+Apply [requirements](requirements.md) and [strategy](strategy.md) to the affected behavior.
 
-Use the cases as expected behavior. Track open questions in the gate. If the CLI cannot model a claim, mark it `untested` unless an executed test covers it.
+For input domains, run [design](design.md) with the feature `<change>/oracle`. For several requirements, use one `test-case-designer` per requirement or process each in turn. Give each a separate folder. Its context comes from `components.md` and the base files. The oracle must cite no line that exists only at head. Apply the review step.
+
+Use the cases as expected behavior. Track open questions in the gate. For claims outside the model, use direct evidence and record any gap in execution.
 
 ### 3. Diff gate and static analysis
 
@@ -101,7 +100,7 @@ Agreement = runs matching the majority / K. A divergence usually marks an ambigu
 
 ### 7. Judge and report
 
-Give `change-judge` the requirement, intent, repo, refs, evidence from steps 1 to 6 and claims table. Never give it your reasoning or the authoring transcript. On `block` or doubt, use a fresh subagent if available. Report both verdicts if they differ. Without subagents, or as one, use `.cursor/agents/change-judge.md` yourself. Label the verdict `self-review` and state that it is not independent.
+Give `change-judge` the requirement, intent, repo, refs, evidence from steps 1 to 6 and claims table. Never give it your reasoning or the authoring transcript. On `block` or doubt, use a fresh subagent if available. Report both verdicts if they differ. Without subagents, use `.cursor/agents/change-judge.md` or MCP section `judge` yourself. Label the verdict `self-review` and state that it is not independent.
 
 Write and present `generated/<change>/gate.md`:
 
@@ -120,7 +119,7 @@ Write and present `generated/<change>/gate.md`:
 
 Use one row for each gate: diff gate, static analysis, selected tests, oracle, mutants, trajectory and flakiness. Include each required repo check. Write `not run` and the reason for a skipped gate.
 
-Give the **Findings** from step 6 of `generating-test-cases` in the report and the final answer. Include severity, affected claim and case IDs, expected and observed results at base and head, evidence and the next action. Separate design coverage from executed tests. List untested claims and tests to add, including cases that alone killed a mutant. If no target tests ran, state that system behavior remains unverified.
+Give the **Findings** from step 6 of [checks](checks.md) in the report and the final answer. Include severity, affected claim and case IDs, expected and observed results at base and head, evidence and the next action. Separate design coverage from executed tests. List untested claims and tests to add, including cases that alone killed a mutant. If no target tests ran, state that system behavior remains unverified.
 
 End with a platform table, one row for each capability that the gates needed (`| Capability | Status | Detail |`):
 

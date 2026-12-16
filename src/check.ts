@@ -28,7 +28,8 @@ import {
   validDomains,
   type Case,
 } from './pairwise.ts';
-import {check} from './workflow.ts';
+import {audit, check} from './workflow.ts';
+import {sectionNames, workflowGuide} from './guide.ts';
 import {parseFormula} from './formula.ts';
 import {matchRule, rowsForRules, uncoveredRules} from './rules.ts';
 import {isRecord, parseSpec, readJson, type Spec} from './spec.ts';
@@ -1143,6 +1144,186 @@ const inlineCli = spawnSync(process.execPath, [entry, 'check'], {
 });
 assert.equal(inlineCli.status, 0, inlineCli.stderr);
 assert.deepEqual(JSON.parse(inlineCli.stdout), checked);
+// The single native skill and MCP entry share one source. A section cannot
+// select arbitrary files or include unrelated modeling instructions.
+const qaRoot = '.cursor/skills/qa';
+assert.deepEqual(
+  readdirSync('.cursor/skills').filter(name => !name.startsWith('.')),
+  ['qa'],
+);
+const native = readFileSync(`${qaRoot}/SKILL.md`, 'utf8');
+assert.match(native, /^---\r?\nname: qa\r?\n/);
+assert.equal(
+  workflowGuide(),
+  native.replace(/^---[\s\S]*?\n---\r?\n/, '').trim(),
+);
+const refFiles = readdirSync(`${qaRoot}/references`).filter(name =>
+  name.endsWith('.md'),
+);
+for (const file of refFiles) {
+  const section = file.slice(0, -3);
+  assert.ok(sectionNames.includes(section));
+  assert.ok(native.includes(`(references/${file})`));
+  assert.ok(
+    workflowGuide('auto', section).endsWith(
+      readFileSync(`${qaRoot}/references/${file}`, 'utf8').trim(),
+    ),
+  );
+}
+for (const name of ['../package.json', '__proto__', null, 2, '']) {
+  assert.throws(() => workflowGuide('auto', name), /section:/);
+}
+assert.throws(() => workflowGuide('repo', 'change'), /omit mode/);
+const designGuide = workflowGuide('design');
+assert.match(designGuide, /test-spec-reviewer\.md/);
+assert.match(designGuide, /price-calculation\.spec\.json/);
+assert.doesNotMatch(
+  designGuide,
+  /## \.cursor\/skills\/qa\/references\/(repo|change)\.md/,
+);
+assert.match(workflowGuide('repo'), /# Analyzing a system repository/);
+assert.match(workflowGuide('auto', 'review'), /ISTQB Advanced Test Analyst/);
+assert.doesNotMatch(workflowGuide(), /# Generate, verify, review and report/);
+assert.match(workflowGuide('auto', 'sources'), /TestRail/);
+assert.match(workflowGuide('auto', 'strategy'), /Choose tools by capability/);
+
+// Execute the examples that a model sees, including distinct sources for
+// assertions and observations. A generated suite cannot fill an audit gap.
+function guideExample(section: string) {
+  const found = workflowGuide('auto', section).match(
+    /```json\r?\n([\s\S]*?)\r?\n```/,
+  );
+  assert.ok(found);
+  const data: unknown = JSON.parse(found[1]);
+  assert.ok(isRecord(data));
+  return data;
+}
+const threshold = guideExample('requirements');
+const thresholdCases = check({spec: threshold}).cases;
+for (const quantity of [9, 10, 11]) {
+  const test = thresholdCases.find(test => test.input.quantity === quantity);
+  assert.ok(test);
+  assert.equal(test.expected, quantity > 10 ? 'reject' : 'accept');
+  assert.deepEqual(test.claimIds, quantity > 10 ? ['R2'] : ['R1']);
+  const mismatch = check({spec: threshold, actual: {[test.id]: 'other'}})
+    .findings[0];
+  assert.deepEqual(mismatch.claimIds, test.claimIds);
+}
+assert.ok(thresholdCases.some(test => !test.valid && !test.claimIds));
+const existing = audit({
+  spec: threshold,
+  verify: [{id: 'C8', input: {quantity: 8}, expected: 'accept'}],
+});
+assert.deepEqual(existing.trace, [{id: 'C8', claimIds: ['R1']}]);
+assert.deepEqual(existing.coverage.uncoveredRules, [2]);
+assert.ok(existing.coverage.uncovered.includes('quantity=11'));
+assert.ok(
+  existing.findings.some(f => f.severity === 'warning' && f.id === 'C8'),
+);
+const mappedRequest = guideExample('checks');
+const mapped = audit(mappedRequest);
+assert.deepEqual(mapped.summary, {
+  supplied: 1,
+  included: 1,
+  skipped: 0,
+  compared: 1,
+  conflicts: 1,
+});
+assert.deepEqual(mapped.trace, [{id: 'C17', claimIds: ['R2']}]);
+assert.deepEqual(mapped.coverage.uncoveredRules, [1]);
+assert.equal(mapped.findings[0].declared, 'premium');
+assert.equal(mapped.findings[0].expected, 'basic');
+assert.equal(mapped.findings[0].id, 'C17');
+assert.ok(!('actual' in mapped.findings[0]) && !('cases' in mapped));
+assert.throws(() => audit({...mappedRequest, actual: {}}), /cannot combine/);
+const caseRow = {id: 'C20', input: {plan: 'free'}};
+for (const verify of [
+  null,
+  'suite.json',
+  [{}],
+  [caseRow, caseRow],
+  [{...caseRow, input: {plan: []}}],
+  [{...caseRow, actual: 'wrong'}],
+  [{...caseRow, expected: {}}],
+  [{...caseRow, input: {typo: true}}],
+]) {
+  assert.throws(() => audit({spec: inlineSpec, verify}), /verify/);
+}
+const incomplete = audit({
+  spec: inlineSpec,
+  verify: [caseRow, {id: 'C21', input: {}}, {id: 'C22', input: {plan: '?'}}],
+});
+assert.deepEqual(incomplete.summary, {
+  supplied: 3,
+  included: 1,
+  skipped: 2,
+  compared: 0,
+  conflicts: 0,
+});
+assert.deepEqual(incomplete.coverage.uncoveredRules, [1]);
+assert.deepEqual(
+  audit({spec: inlineSpec, verify: []}).coverage.uncoveredRules,
+  [1, 2],
+);
+const combinations = {
+  fields: [
+    {name: 'branch', type: 'enum', values: ['main', 'feature']},
+    {name: 'kind', type: 'enum', values: ['push', 'review']},
+  ],
+  exclude: [{branch: 'main', kind: 'review'}],
+  rules: [
+    {
+      when: {branch: 'main', kind: 'push'},
+      expected: 'publish',
+      claimIds: ['R1', 'R2'],
+    },
+    {expected: 'skip', claimIds: ['R3']},
+  ],
+};
+const forbidden = audit({
+  spec: combinations,
+  verify: [{id: 'P1', input: {branch: 'main', kind: 'review'}}],
+});
+assert.equal(forbidden.summary.skipped, 1);
+assert.deepEqual(forbidden.coverage.uncoveredRules, [1, 2]);
+assert.deepEqual(
+  check({spec: combinations}).cases.find(test => test.expected === 'publish')
+    ?.claimIds,
+  ['R1', 'R2'],
+);
+for (const claimIds of [
+  null,
+  [],
+  [''],
+  ['  '],
+  [' R1'],
+  [3],
+  ['R1', 'R1'],
+  'R1',
+]) {
+  assert.throws(
+    () => parseSpec({...inlineSpec, rules: [{expected: 'basic', claimIds}]}),
+    /claimIds/,
+  );
+}
+const formulaAudit = audit({
+  spec: {
+    fields: [{name: 'quantity', type: 'number', min: 1, max: 10}],
+    rules: [{expected: '=quantity * 2', claimIds: ['R1']}],
+  },
+  verify: [{id: 'C2', input: {quantity: 2}, expected: '4'}],
+});
+assert.equal(
+  formulaAudit.findings.find(f => f.severity === 'error')?.expected,
+  4,
+);
+const auditCli = spawnSync(process.execPath, [entry, 'check'], {
+  input: JSON.stringify(mappedRequest),
+  encoding: 'utf8',
+});
+assert.equal(auditCli.status, 0, auditCli.stderr);
+assert.deepEqual(JSON.parse(auditCli.stdout), mapped);
+
 const portable = spawnSync(process.execPath, [entry, 'mcp'], {
   encoding: 'utf8',
   input: [
@@ -1150,7 +1331,7 @@ const portable = spawnSync(process.execPath, [entry, 'mcp'], {
     rpc(2, 'prompts/list', {}),
     rpc(3, 'prompts/get', {
       name: 'qa',
-      arguments: {requirement: 'Check the plan'},
+      arguments: {requirement: 'Check the plan in Jira, TestRail and MR !7'},
     }),
     rpc(4, 'tools/call', {name: 'qa_workflow', arguments: {mode: 'change'}}),
     rpc(5, 'tools/call', {name: 'qa_check', arguments: inlineRequest}),
@@ -1179,6 +1360,15 @@ const portable = spawnSync(process.execPath, [entry, 'mcp'], {
         },
       },
     }),
+    rpc(10, 'tools/call', {name: 'qa_workflow'}),
+    rpc(11, 'tools/call', {
+      name: 'qa_workflow',
+      arguments: {section: '../package.json'},
+    }),
+    rpc(12, 'tools/call', {name: 'qa_check', arguments: mappedRequest}),
+    ...sectionNames.map((section, i) =>
+      rpc(13 + i, 'tools/call', {name: 'qa_workflow', arguments: {section}}),
+    ),
   ].join('\n'),
 });
 assert.equal(portable.status, 0, portable.stderr);
@@ -1192,6 +1382,10 @@ const [
   badMode,
   badPrompt,
   large,
+  autoEntry,
+  badSection,
+  auditReply,
+  ...sections
 ] = portable.stdout
   .trim()
   .split('\n')
@@ -1200,10 +1394,21 @@ assert.ok(ready.result.capabilities.prompts);
 assert.equal(prompts.result.prompts[0].name, 'qa');
 const guide = design.result.messages[0].content.text;
 assert.match(guide, /Target repo instructions/);
-assert.match(guide, /test-spec-reviewer.md/);
+assert.equal(guide, workflowGuide());
+assert.equal(autoEntry.result.content[0].text, guide);
+assert.equal(badSection.result.isError, true);
+assert.deepEqual(JSON.parse(auditReply.result.content[0].text), mapped);
+assert.equal(sections.length, sectionNames.length);
+for (const [index, section] of sectionNames.entries()) {
+  assert.equal(
+    sections[index].result.content[0].text,
+    workflowGuide('auto', section),
+  );
+}
 assert.match(guide, /qa_check/);
 assert.match(design.result.messages[1].content.text, /Check the plan/);
-assert.match(change.result.content[0].text, /analysing-system-repo/);
+assert.match(change.result.content[0].text, /references\/repo\.md/);
+assert.equal(change.result.content[0].text, workflowGuide('change'));
 assert.match(change.result.content[0].text, /change-judge.md/);
 assert.equal(comparison.result.isError, false);
 assert.deepEqual(JSON.parse(comparison.result.content[0].text), checked);
@@ -1225,8 +1430,8 @@ const absent = (path: string) => ({
 type LinkState = Env['cursor']['links'][number]['state'];
 const links = (root: string, state: LinkState = 'missing') => [
   {
-    path: `${home}/skills/generating-test-cases`,
-    target: `${root}/.cursor/skills/generating-test-cases`,
+    path: `${home}/skills/qa`,
+    target: `${root}/.cursor/skills/qa`,
     state,
     otherRoot: state === 'other-root' ? '/old/qaFramework' : undefined,
   },
@@ -1311,7 +1516,7 @@ assert.deepEqual(runs(both), [
 ]);
 assert.deepEqual(edits(both), [
   `mcp /usr/bin/node ${repo}/src/mcp.ts`,
-  `link ${home}/skills/generating-test-cases ${repo}/.cursor/skills/generating-test-cases`,
+  `link ${home}/skills/qa ${repo}/.cursor/skills/qa`,
   `link ${home}/agents/change-judge.md ${repo}/.cursor/agents/change-judge.md`,
 ]);
 // Local plugins allowed: the plugin clone instead.
@@ -1447,7 +1652,7 @@ const configured = withCursor({
 assert.deepEqual(edits(plan(['--cursor'], configured)), []);
 assert.deepEqual(edits(plan(['uninstall', '--cursor'], configured)), [
   'mcp-remove',
-  `unlink ${home}/skills/generating-test-cases`,
+  `unlink ${home}/skills/qa`,
   `unlink ${home}/agents/change-judge.md`,
 ]);
 // A Node upgrade left a dead command: install and update rewrite it.
@@ -1470,14 +1675,14 @@ const moved = withCursor({
 });
 assert.deepEqual(edits(plan(['--cursor'], moved)), [
   `mcp /usr/bin/node ${repo}/src/mcp.ts`,
-  `unlink ${home}/skills/generating-test-cases`,
-  `link ${home}/skills/generating-test-cases ${repo}/.cursor/skills/generating-test-cases`,
+  `unlink ${home}/skills/qa`,
+  `link ${home}/skills/qa ${repo}/.cursor/skills/qa`,
   `unlink ${home}/agents/change-judge.md`,
   `link ${home}/agents/change-judge.md ${repo}/.cursor/agents/change-judge.md`,
 ]);
 assert.deepEqual(edits(plan(['uninstall', '--cursor'], moved)), [
   'mcp-remove',
-  `unlink ${home}/skills/generating-test-cases`,
+  `unlink ${home}/skills/qa`,
   `unlink ${home}/agents/change-judge.md`,
 ]);
 // Installed from another live checkout: install stops naming its --source.
@@ -1508,6 +1713,32 @@ const otherRootOk = doctor(parseArgs(['doctor', '--cursor']), {
 console.log = log;
 assert.ok(otherRootOk, doctorLines.join('\n'));
 assert.equal(doctorLines.filter(line => line.includes('--source')).length, 1);
+// The Cursor upgrade replaces only links managed by this installation.
+const oldSkills = [
+  'generating-test-cases',
+  'analysing-system-repo',
+  'validating-agent-changes',
+];
+const upgrading = withCursor({
+  mcpState: 'ours',
+  mcpServer: ourServer,
+  links: [links(repo)[0], links(repo, 'ours')[1]],
+  extraLinks: oldSkills.map(name => ({
+    path: `${home}/skills/${name}`,
+    target: `${repo}/.cursor/skills/${name}`,
+    state: 'ours',
+    otherRoot: undefined,
+  })),
+});
+assert.deepEqual(edits(plan(['update', '--cursor'], upgrading)), [
+  `link ${home}/skills/qa ${repo}/.cursor/skills/qa`,
+  ...oldSkills.map(name => `unlink ${home}/skills/${name}`),
+]);
+assert.ok(
+  stops(
+    plan(['install', '--cursor'], withCursor({links: links(repo, 'foreign')})),
+  ) > 0,
+);
 // Update adds links for new skills and drops links for removed ones.
 const grown = withCursor({
   mcpState: 'ours',
@@ -1576,10 +1807,7 @@ assert.deepEqual(
       withCursor({mcpState: 'invalid', links: links(repo, 'ours')}),
     ),
   ),
-  [
-    `unlink ${home}/skills/generating-test-cases`,
-    `unlink ${home}/agents/change-judge.md`,
-  ],
+  [`unlink ${home}/skills/qa`, `unlink ${home}/agents/change-judge.md`],
 );
 assert.equal(
   stops(plan(['--cursor'], withCursor({links: links(repo, 'foreign')}))),
@@ -1984,9 +2212,11 @@ rmSync(fixtureDir, {recursive: true});
 const steFiles = [
   'README.md',
   'AGENTS.md',
+  'evals/qa.md',
   ...readdirSync('.cursor/skills')
     .filter(skill => !skill.startsWith('.'))
     .map(skill => `.cursor/skills/${skill}/SKILL.md`),
+  ...refFiles.map(file => `${qaRoot}/references/${file}`),
   ...agentFiles,
   ...readdirSync('.cursor/rules')
     .filter(file => file.endsWith('.mdc'))

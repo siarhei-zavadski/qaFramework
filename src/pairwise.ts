@@ -58,6 +58,8 @@ export interface Case {
   expected: string | number;
   /** The formula a numeric `expected` was computed from. */
   formula?: string;
+  /** Source claims of the matching decision rule, if supplied. */
+  claimIds?: string[];
   input: Row;
   /** The single invalid value of a negative case. */
   fault?: string;
@@ -284,7 +286,8 @@ export function generateCases(
   }));
 }
 
-function isRow(x: unknown): x is Row {
+/** True for a record of scalar inputs to one test case. */
+export function isRow(x: unknown): x is Row {
   return isRecord(x) && Object.values(x).every(isValue);
 }
 

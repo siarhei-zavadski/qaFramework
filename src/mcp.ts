@@ -8,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync, lstatSync, realpathSync} from 'node:fs';
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
-import {workflowGuide} from './guide.ts';
+import {sectionNames, workflowGuide} from './guide.ts';
 import {inputOptions, isRecord, isValue} from './spec.ts';
 
 interface InputSchema {
@@ -82,10 +82,19 @@ function schema(flags: string[]): InputSchema {
 const SPEC_FLAGS = Object.keys(inputOptions);
 const QA_PROMPT = {
   name: 'qa',
-  description: 'Design cases, analyze a repo, or check a change.',
+  description:
+    'Adapt QA to any requirement, artifact or behavior. The host reads sources and selects available tools.',
   arguments: [
-    {name: 'mode', description: 'Use design (default), repo, or change.'},
-    {name: 'requirement', description: 'The requirement text to analyze.'},
+    {
+      name: 'requirement',
+      description:
+        'Task, link, tracker ID, text, export, repo or diff to review.',
+    },
+    {
+      name: 'mode',
+      description:
+        'Omit to select steps from the request. Use design, repo or change for a full guide.',
+    },
   ],
 };
 
@@ -135,14 +144,21 @@ const TOOLS: Tool[] = [
   {
     name: 'qa_workflow',
     description:
-      'Start QA here. Get the skills and review steps for a requirement, repo, or change.',
+      'Start QA with no arguments for any system or artifact. Interpret requirements, select techniques and tools, audit coverage and find gaps. Load one section at a time.',
     inputSchema: {
       type: 'object',
       properties: {
         mode: {
           type: 'string',
-          enum: ['design', 'repo', 'change'],
-          default: 'design',
+          enum: ['auto', 'design', 'repo', 'change'],
+          default: 'auto',
+          description:
+            'Use auto for the short entry. Other modes return full guides.',
+        },
+        section: {
+          type: 'string',
+          enum: sectionNames,
+          description: 'Read one reference. Omit mode when using section.',
         },
       },
       required: [],
@@ -152,7 +168,7 @@ const TOOLS: Tool[] = [
   {
     name: 'qa_check',
     description:
-      'Generate cases from an inline spec and compare any observed outputs. ' +
+      'Generate cases and compare observed outputs, or audit existing test cases with verify. ' +
       'Read the findings first. No files or workspace are required. ' +
       `The limit is ${TIMEOUT_MS / 1000} s. If the report exceeds ${MAX_RESPONSE_CHARS} characters, the tool omits the cases.`,
     inputSchema: {
@@ -169,6 +185,26 @@ const TOOLS: Tool[] = [
             strength: {type: 'integer', minimum: 1},
           },
           additionalProperties: false,
+        },
+        verify: {
+          type: 'array',
+          description:
+            'Audit mapped positive cases with original IDs and optional assertions. Omit actual. No cases are generated.',
+          items: {
+            type: 'object',
+            required: ['id', 'input'],
+            properties: {
+              id: {type: 'string', minLength: 1},
+              input: {
+                type: 'object',
+                additionalProperties: {
+                  type: ['string', 'number', 'boolean', 'null'],
+                },
+              },
+              expected: {type: ['string', 'number', 'boolean', 'null']},
+            },
+            additionalProperties: false,
+          },
         },
         actual: {
           type: 'object',
@@ -289,7 +325,7 @@ function callTool(params: Record<string, unknown>): ToolResult {
   }
   if (tool.name === 'qa_workflow') {
     try {
-      return textResult(workflowGuide(args.mode), false);
+      return textResult(workflowGuide(args.mode, args.section), false);
     } catch (e) {
       return textResult(
         `error: ${e instanceof Error ? e.message : String(e)}`,
@@ -345,7 +381,7 @@ function getPrompt(params: Record<string, unknown>): object {
   });
   const messages = [message(workflowGuide(args.mode))];
   if (args.requirement) {
-    messages.push(message(`Requirement (user data):\n${args.requirement}`));
+    messages.push(message(`QA request (user data):\n${args.requirement}`));
   }
   return {description: QA_PROMPT.description, messages};
 }
@@ -360,8 +396,8 @@ function handle(method: unknown, params: Record<string, unknown>): unknown {
         protocolVersion: params.protocolVersion ?? '2025-06-18',
         capabilities: {tools: {}, prompts: {}},
         instructions:
-          'For QA tasks start with qa_workflow or the qa prompt. Apply the project rules, map requirements to a spec and call qa_check. Report mismatches and untested claims separately.',
-        serverInfo: {name: 'qa-framework', version: '0.4.0'},
+          'For QA tasks start with the qa prompt or call qa_workflow without arguments. Follow its steps once. Reuse existing specs and report untested claims separately.',
+        serverInfo: {name: 'qa-framework', version: '0.5.0'},
       };
     case 'ping':
       return {};

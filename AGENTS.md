@@ -4,16 +4,15 @@ A TypeScript CLI with zero dependencies. It turns a requirement into test cases 
 
 ## Routing
 
-For QA, read the applicable project instructions before you select checks.
-Use the rules for the target folders and record their sources. Keep project
-procedures separate from the requirements that define expected behavior.
-If the host has no subagents, apply the review checklists and label the result `self-review`.
+For QA, use the single [qa skill](.cursor/skills/qa/SKILL.md).
+For MCP, use the `qa` prompt or call `qa_workflow` without arguments.
+Load each reference only when needed. Start from the user's evidence, with or without a repo.
+Apply scoped project procedures and identify the source of each requirement.
+Choose tools by the behavior and the evidence they can provide.
 
-- **Design, generate or review test cases or test data** for a requirement (text, URL, ticket): follow `.cursor/skills/generating-test-cases/SKILL.md` from step 0. Never write cases by hand, and never invent a spec format. If there are several requirements, start one `test-case-designer` subagent for each requirement. Run `test-spec-reviewer` before you show the cases.
-- **A local repo path, tests for that system or its infrastructure**: follow `.cursor/skills/analysing-system-repo/SKILL.md`.
-- **Validate, gate or score a change that an agent wrote** (diff, branch, PR), or test selection, mutation testing, prompt flakiness and trajectory checks: follow `.cursor/skills/validating-agent-changes/SKILL.md`. It runs the target code only with consent, and it ends with `change-judge`.
-
-For an MCP client, start with the `qa` prompt or `qa_workflow`. With no file access, keep the context inline and give the spec to `qa_check`. Report findings with claim IDs, case IDs and evidence. Separate system observations from model coverage. List the checks that did not run.
+Never invent a spec format, cases or observations. Use `qa_check` or the trusted CLI for input domains.
+Use direct checks for other behavior. Run target code only with consent.
+Report findings, untested claims and gaps with evidence. Without subagents, label checklist results `self-review`.
 
 File output goes to the `generated/` folder of the caller. Git ignores that folder, and its files are disposable. Old files in it can use old formats, so never copy them. The repo is project-agnostic: never write the names, hosts, tickets, config or notes of an analyzed system into tracked files. Reference spec: `fixtures/price-calculation.spec.json`.
 
@@ -28,15 +27,15 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 | `src/rules.ts` | Decision-table outcomes and rule coverage |
 | `src/formula.ts` | `=` formulas, without eval |
 | `src/mcp.ts` | Stdio MCP server with the `qa` prompt, `qa_workflow`, `qa_check`, `bva`, `ep` and `pairwise`. File paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
-| `src/guide.ts`, `src/workflow.ts` | Portable skills and review checklists, inline checks and observed results |
+| `src/guide.ts`, `src/workflow.ts` | The QA guide, reference sections, inline audits and comparisons |
 | `src/check.ts` | Self-check (`npm test`) |
 | `fixtures/` | Tracked acceptance data: test-design.org exercises and adapter examples |
 | `spec.example.json` | Minimal spec for the self-check |
-| `.cursor/skills/`, `.cursor/agents/` | The three skills above, and the agents `test-case-designer`, `test-spec-reviewer` and `change-judge` |
+| `.cursor/skills/`, `.cursor/agents/` | The single qa skill, its references and the agents `test-case-designer`, `test-spec-reviewer` and `change-judge` |
 | `.cursor/rules/typescript-style.mdc` | Code style for `src/**/*.ts` and `installer/*.mjs` |
 | `.cursor/rules/writing-ste.mdc` | STE rules and glossary for the docs, skills, agents and rules |
 | `.cursor-plugin/plugin.json`, `mcp.json` | Cursor plugin manifest |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skills, agents by file, inline MCP server) and its marketplace with one plugin |
+| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skill, agents by file, inline MCP server) and its marketplace with one plugin |
 | `.claude/skills`, `.claude/agents` | Symlinks to `.cursor/` for Claude Code use in this repo |
 | `installer/` | `qa-framework.mjs` selects `setup.mjs` for installation or `portable.mjs` for `mcp`, `guide` and `check`. Keep the runtime file list current. Use plain `.mjs` because Node refuses type stripping under `node_modules`. |
 
@@ -61,10 +60,10 @@ In Claude Code, only `disallowedTools: Write, Edit, NotebookEdit` and their inst
 
 ## Known limits
 
-The `generating-test-cases` skill gives the modeling limits: relations, state, formulas, string lengths and negative masking. Other limits:
+The `design` and `relations` references give the limits for relations, state, formulas, string lengths and negative masking. Other limits:
 
 - Not supported at all: generated event sequences, timing and races. An expected trace for a sequence needs a second implementation. List them as gaps.
 - 12 significant digits: a result that is short of a half step by less than the 12th digit still rounds up. This occurs in 4,744 of 5,315,415,000 annuity rows.
-- Regulated use: cases have no requirement IDs. Trace them through the requirement-to-spec mapping of the designer. The tool is not qualified or validated for any standard.
+- Use optional `claimIds` on decision rules and keep the full mapping for claims outside the rules. The tool is not qualified or validated for any standard.
 - The tool accepts up to 1,000,000 tuples before it applies `exclude`. For 20 fields with 10 values each, strength 2 gives 19,000 tuples. Strength 3 gives 1,140,000 tuples and exceeds the limit.
 - A very large `maxLength` (1048576) gives megabytes of JSON, so pass `out`. MCP stdout and stderr each stop at 100,000 characters. Runs over 120 s are stopped.

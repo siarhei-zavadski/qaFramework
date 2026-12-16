@@ -47,7 +47,7 @@ export const USAGE = `Usage: npx github:siarhei-zavadski/qaFramework [command] [
 
 Commands:
   mcp        Start the MCP server on stdin and stdout
-  guide      Print instructions for any LLM. Use guide [design|repo|change]
+  guide      Print instructions for any LLM. Use guide [auto|design|repo|change]
   check      Read a JSON request from stdin and write the JSON result to stdout
   install    Install for Claude Code, Cursor or both (default)
   update     Update what is installed
@@ -59,7 +59,7 @@ Options:
   --claude               Claude Code
   --cursor               Cursor (desktop and the agent CLI)
   --scope <scope>        Claude Code scope: user (default), local or project
-  --cursor-mode <mode>   config: ~/.cursor/mcp.json and links to the skills
+  --cursor-mode <mode>   config: ~/.cursor/mcp.json and links to the skill
                          and agents. plugin: a local plugin. If you do not
                          set it, the installer uses plugin when your Cursor
                          admin permits local plugins, and config if not.
@@ -2029,9 +2029,9 @@ function claudeChecks(options, env) {
   const skills = count('Skills');
   const servers = count('MCP servers');
   checks.push({
-    status: skills === 3 && servers === 1 ? 'ok' : 'fail',
+    status: skills === 1 && servers === 1 ? 'ok' : 'fail',
     harness: 'claude',
-    text: `${skills} skills, ${servers} MCP server (expected 3, 1)`,
+    text: `${skills} skill, ${servers} MCP server (expected 1, 1)`,
   });
   for (const plugin of plugins) {
     const root = pluginRoot(plugin);

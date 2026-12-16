@@ -58,14 +58,20 @@ export function matchRule(spec: Spec, row: Row): Rule | undefined {
 export interface Outcome {
   expected: string | number;
   formula?: string;
+  claimIds?: string[];
 }
 
 /** Outcome of the first matching rule; 'valid' when there are no rules. */
 export function outcomeOf(spec: Spec | undefined, row: Row): Outcome {
   const rule = spec && matchRule(spec, row);
   if (!rule) return {expected: 'valid'};
-  if (!rule.formula) return {expected: rule.expected};
-  return {expected: rule.formula.evaluate(row), formula: rule.formula.text};
+  const trace = rule.claimIds ? {claimIds: rule.claimIds} : {};
+  if (!rule.formula) return {expected: rule.expected, ...trace};
+  return {
+    expected: rule.formula.evaluate(row),
+    formula: rule.formula.text,
+    ...trace,
+  };
 }
 
 /** Rules that no row matches first. */

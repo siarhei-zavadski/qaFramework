@@ -43,6 +43,8 @@ export interface Rule {
   when: Record<string, string[]>;
   /** Literal outcome, or `=` followed by a formula. */
   expected: string;
+  /** Source claims that define this rule's outcome. */
+  claimIds?: string[];
   formula?: Formula;
 }
 
@@ -527,9 +529,25 @@ function parseRules(
     ) {
       throw new Error(`${where}: needs an expected string`);
     }
-    rejectUnknownKeys(rule, ['when', 'expected'], where);
+    rejectUnknownKeys(rule, ['when', 'expected', 'claimIds'], where);
     const when = parseWhen(rule.when ?? {}, fields, where);
     const parsed: Rule = {when, expected: rule.expected};
+    const ids = rule.claimIds;
+    if (ids !== undefined) {
+      if (
+        !Array.isArray(ids) ||
+        !ids.length ||
+        !ids.every(
+          id => typeof id === 'string' && id.trim() && id === id.trim(),
+        ) ||
+        new Set(ids).size !== ids.length
+      ) {
+        throw new Error(
+          `${where}: claimIds must be distinct non-empty strings without outer spaces`,
+        );
+      }
+      parsed.claimIds = [...ids];
+    }
     if (rule.expected.startsWith('=')) {
       parsed.formula = parseFormula(
         rule.expected.slice(1).trim(),
