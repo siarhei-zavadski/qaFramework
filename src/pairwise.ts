@@ -17,6 +17,7 @@ import {
   partitionSamples,
   rowsForRules,
   uncoveredRules,
+  validateRules,
 } from './rules.ts';
 import {
   inputOptions,
@@ -28,6 +29,7 @@ import {
   readJson,
   run,
   write,
+  type Confidence,
   type Item,
   type Result,
   type Spec,
@@ -58,6 +60,9 @@ export interface Case {
   expected: string | number;
   /** The formula a numeric `expected` was computed from. */
   formula?: string;
+  /** Source claims of the matching decision rule, if supplied. */
+  claimIds?: string[];
+  confidence?: Confidence;
   input: Row;
   /** The single invalid value of a negative case. */
   fault?: string;
@@ -198,10 +203,11 @@ export function baseRow(domains: Domains, spec?: Spec): Row {
   const base: Row = {};
   for (const [name, values] of Object.entries(domains)) {
     const field = spec?.fields.find(f => f.name === name);
-    base[name] =
-      (field &&
-        values.find(v => partitionOf(field, v)?.label === field.firstValid)) ??
-      values[0];
+    // null may be the representative of an explicitly valid partition.
+    const first =
+      field &&
+      values.find(v => partitionOf(field, v)?.label === field.firstValid);
+    base[name] = first === undefined ? values[0] : first;
   }
   return base;
 }
@@ -245,6 +251,40 @@ export function maskWarnings(spec: Spec, rows: Row[], base?: Row): string[] {
   return warnings;
 }
 
+/** Validate model samples separately. Never add them to the audited suite. */
+export function validateAuditModel(
+  spec: Spec,
+  domains: Domains,
+  params: Params,
+  strength = spec.strength,
+): void {
+  if (spec.rules.some(rule => rule.formula)) {
+    for (const input of positiveRows(domains, strength, spec))
+      outcomeOf(spec, input);
+  } else {
+    validateRules(spec, domains);
+  }
+  if (Object.values(params).some(items => items.some(item => !item.valid))) {
+    validateNegativeBase(spec, baseRow(domains, spec));
+  }
+}
+
+function validateNegativeBase(spec: Spec, base: Row): void {
+  if (isExcluded(spec, base)) {
+    throw new Error(
+      `negative base row ${JSON.stringify(base)} is excluded, so declare first a partition that can occur`,
+    );
+  }
+  // With reduced strength, this EP row need not be a positive sample.
+  outcomeOf(spec, base);
+}
+
+function positiveRows(domains: Domains, strength: number, spec?: Spec): Row[] {
+  const rows = coveringRows(domains, strength, excludedBy(spec, domains));
+  if (spec) rows.push(...rowsForRules(spec, domains, rows));
+  return rows;
+}
+
 /**
  * Positive cases cover every t-tuple and rule; each negative case has exactly
  * one invalid value so a first rejection can't mask a second fault.
@@ -255,36 +295,38 @@ export function generateCases(
   strength = spec?.strength ?? 2,
 ): Case[] {
   const domains = validDomains(params);
-  const rows = coveringRows(domains, strength, excludedBy(spec, domains));
-  if (spec) rows.push(...rowsForRules(spec, domains, rows));
+  const rows = positiveRows(domains, strength, spec);
   const positive = rows.map(input => ({
     valid: true,
     ...outcomeOf(spec, input),
     input,
   }));
   const base = baseRow(domains, spec);
+  const fields = new Map(spec?.fields.map(field => [field.name, field]));
   const negative = Object.entries(params).flatMap(([name, items]) =>
     items
       .filter(i => !i.valid)
       .map(i => ({
         valid: false,
         expected: 'invalid',
+        confidence:
+          fields.get(name)?.invalidConfidence ??
+          (fields.get(name)?.explicitInvalid?.has(i.value)
+            ? 'confirmed'
+            : 'unknown'),
         input: {...base, [name]: i.value},
         fault: `${name}: ${i.label}`,
       })),
   );
-  if (negative.length && spec && isExcluded(spec, base)) {
-    throw new Error(
-      `negative base row ${JSON.stringify(base)} is excluded, so declare first a partition that can occur`,
-    );
-  }
+  if (negative.length && spec) validateNegativeBase(spec, base);
   return [...positive, ...negative].map((c, i) => ({
     id: `TC-${String(i + 1).padStart(3, '0')}`,
     ...c,
   }));
 }
 
-function isRow(x: unknown): x is Row {
+/** True for a record of scalar inputs to one test case. */
+export function isRow(x: unknown): x is Row {
   return isRecord(x) && Object.values(x).every(isValue);
 }
 
@@ -439,6 +481,7 @@ if (import.meta.main) {
 
     if (flags.verify) {
       if (flags.adapter) throw new Error('--verify does not take --adapter');
+      if (spec) validateAuditModel(spec, domains, params, strength);
       const rows = parseSuite(readJson(flags.verify), flags.verify);
       const known = new Map(
         Object.entries(domains).map(([name, values]) => [
@@ -471,6 +514,10 @@ if (import.meta.main) {
         strength,
         excludedBy(spec, domains),
       );
+      if (!coverage.totalTuples)
+        console.error(
+          'warning: No positive case is possible. Review the exclusions.',
+        );
       if (!printReport(coverage, spec, kept)) process.exitCode = 1;
       return;
     }

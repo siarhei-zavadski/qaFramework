@@ -5,10 +5,12 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readlinkSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -28,7 +30,10 @@ import {
   validDomains,
   type Case,
 } from './pairwise.ts';
-import {check} from './workflow.ts';
+import {plan as assess} from './plan.ts';
+import {prompts as promptsForEval, score} from './evaluate.ts';
+import {audit, check} from './workflow.ts';
+import {sectionNames, workflowGuide} from './guide.ts';
 import {parseFormula} from './formula.ts';
 import {matchRule, rowsForRules, uncoveredRules} from './rules.ts';
 import {isRecord, parseSpec, readJson, type Spec} from './spec.ts';
@@ -968,7 +973,7 @@ const [
 assert.equal(init.result.serverInfo.name, 'qa-framework');
 assert.deepEqual(
   list.result.tools.map((t: {name: string}) => t.name),
-  ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check'],
+  ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check', 'qa_plan'],
 );
 assert.equal(call.result.isError, false, call.result.content[0].text);
 assert.match(call.result.content[0].text, /"cases"/);
@@ -1143,6 +1148,638 @@ const inlineCli = spawnSync(process.execPath, [entry, 'check'], {
 });
 assert.equal(inlineCli.status, 0, inlineCli.stderr);
 assert.deepEqual(JSON.parse(inlineCli.stdout), checked);
+// The single native skill and MCP entry share one source. A section cannot
+// select arbitrary files or include unrelated modeling instructions.
+const qaRoot = '.cursor/skills/qa';
+assert.deepEqual(
+  readdirSync('.cursor/skills').filter(name => !name.startsWith('.')),
+  ['qa'],
+);
+const native = readFileSync(`${qaRoot}/SKILL.md`, 'utf8');
+assert.match(native, /^---\r?\nname: qa\r?\n/);
+assert.equal(
+  workflowGuide(),
+  native.replace(/^---[\s\S]*?\n---\r?\n/, '').trim(),
+);
+const refFiles = readdirSync(`${qaRoot}/references`).filter(name =>
+  name.endsWith('.md'),
+);
+for (const file of refFiles) {
+  const section = file.slice(0, -3);
+  assert.ok(sectionNames.includes(section));
+  assert.ok(native.includes(`(references/${file})`));
+  assert.ok(
+    workflowGuide('auto', section).endsWith(
+      readFileSync(`${qaRoot}/references/${file}`, 'utf8').trim(),
+    ),
+  );
+}
+for (const name of ['../package.json', '__proto__', null, 2, '']) {
+  assert.throws(() => workflowGuide('auto', name), /section:/);
+}
+assert.throws(() => workflowGuide('repo', 'change'), /omit mode/);
+const designGuide = workflowGuide('design');
+assert.match(designGuide, /test-spec-reviewer\.md/);
+assert.match(designGuide, /price-calculation\.spec\.json/);
+assert.doesNotMatch(
+  designGuide,
+  /## \.cursor\/skills\/qa\/references\/(repo|change)\.md/,
+);
+assert.match(workflowGuide('repo'), /# Analyzing a system repository/);
+assert.match(workflowGuide('auto', 'review'), /ISTQB Advanced Test Analyst/);
+assert.doesNotMatch(workflowGuide(), /# Generate, verify, review and report/);
+assert.match(workflowGuide('auto', 'sources'), /TestRail/);
+assert.match(workflowGuide('auto', 'strategy'), /Choose tools by capability/);
+
+// Execute the examples that a model sees, including distinct sources for
+// assertions and observations. A generated suite cannot fill an audit gap.
+function guideExample(section: string) {
+  const found = workflowGuide('auto', section).match(
+    /```json\r?\n([\s\S]*?)\r?\n```/,
+  );
+  assert.ok(found);
+  const data: unknown = JSON.parse(found[1]);
+  assert.ok(isRecord(data));
+  return data;
+}
+const threshold = guideExample('requirements');
+const thresholdCases = check({spec: threshold}).cases;
+for (const quantity of [9, 10, 11]) {
+  const test = thresholdCases.find(test => test.input.quantity === quantity);
+  assert.ok(test);
+  assert.equal(test.expected, quantity > 10 ? 'reject' : 'accept');
+  assert.deepEqual(test.claimIds, quantity > 10 ? ['R2'] : ['R1']);
+  const mismatch = check({spec: threshold, actual: {[test.id]: 'other'}})
+    .findings[0];
+  assert.deepEqual(mismatch.claimIds, test.claimIds);
+}
+assert.ok(thresholdCases.some(test => !test.valid && !test.claimIds));
+const existing = audit({
+  spec: threshold,
+  verify: [{id: 'C8', input: {quantity: 8}, expected: 'accept'}],
+});
+assert.deepEqual(existing.trace, [{id: 'C8', claimIds: ['R1']}]);
+assert.deepEqual(existing.coverage.uncoveredRules, [2]);
+assert.ok(existing.coverage.uncovered.includes('quantity=11'));
+assert.ok(
+  existing.findings.some(f => f.severity === 'warning' && f.id === 'C8'),
+);
+const mappedRequest = guideExample('checks');
+const mapped = audit(mappedRequest);
+assert.deepEqual(mapped.summary, {
+  supplied: 1,
+  included: 1,
+  skipped: 0,
+  compared: 1,
+  conflicts: 1,
+});
+assert.deepEqual(mapped.trace, [{id: 'C17', claimIds: ['R2']}]);
+assert.deepEqual(mapped.coverage.uncoveredRules, [1]);
+assert.equal(mapped.findings[0].declared, 'premium');
+assert.equal(mapped.findings[0].expected, 'basic');
+assert.equal(mapped.findings[0].id, 'C17');
+assert.ok(!('actual' in mapped.findings[0]) && !('cases' in mapped));
+assert.throws(() => audit({...mappedRequest, actual: {}}), /cannot combine/);
+const caseRow = {id: 'C20', input: {plan: 'free'}};
+for (const verify of [
+  null,
+  'suite.json',
+  [{}],
+  [caseRow, caseRow],
+  [{...caseRow, input: {plan: []}}],
+  [{...caseRow, actual: 'wrong'}],
+  [{...caseRow, expected: {}}],
+  [{...caseRow, input: {typo: true}}],
+]) {
+  assert.throws(() => audit({spec: inlineSpec, verify}), /verify/);
+}
+const incomplete = audit({
+  spec: inlineSpec,
+  verify: [caseRow, {id: 'C21', input: {}}, {id: 'C22', input: {plan: '?'}}],
+});
+assert.deepEqual(incomplete.summary, {
+  supplied: 3,
+  included: 1,
+  skipped: 2,
+  compared: 0,
+  conflicts: 0,
+});
+assert.deepEqual(incomplete.coverage.uncoveredRules, [1]);
+assert.deepEqual(
+  audit({spec: inlineSpec, verify: []}).coverage.uncoveredRules,
+  [1, 2],
+);
+const combinations = {
+  fields: [
+    {name: 'branch', type: 'enum', values: ['main', 'feature']},
+    {name: 'kind', type: 'enum', values: ['push', 'review']},
+  ],
+  exclude: [{branch: 'main', kind: 'review'}],
+  rules: [
+    {
+      when: {branch: 'main', kind: 'push'},
+      expected: 'publish',
+      claimIds: ['R1', 'R2'],
+    },
+    {expected: 'skip', claimIds: ['R3']},
+  ],
+};
+const forbidden = audit({
+  spec: combinations,
+  verify: [{id: 'P1', input: {branch: 'main', kind: 'review'}}],
+});
+assert.equal(forbidden.summary.skipped, 1);
+assert.deepEqual(forbidden.coverage.uncoveredRules, [1, 2]);
+assert.deepEqual(
+  check({spec: combinations}).cases.find(test => test.expected === 'publish')
+    ?.claimIds,
+  ['R1', 'R2'],
+);
+for (const claimIds of [
+  null,
+  [],
+  [''],
+  ['  '],
+  [' R1'],
+  [3],
+  ['R1', 'R1'],
+  'R1',
+]) {
+  assert.throws(
+    () => parseSpec({...inlineSpec, rules: [{expected: 'basic', claimIds}]}),
+    /claimIds/,
+  );
+}
+const formulaAudit = audit({
+  spec: {
+    fields: [{name: 'quantity', type: 'number', min: 1, max: 10}],
+    rules: [{expected: '=quantity * 2', claimIds: ['R1']}],
+  },
+  verify: [{id: 'C2', input: {quantity: 2}, expected: '4'}],
+});
+assert.equal(
+  formulaAudit.findings.find(f => f.severity === 'error')?.expected,
+  4,
+);
+const auditCli = spawnSync(process.execPath, [entry, 'check'], {
+  input: JSON.stringify(mappedRequest),
+  encoding: 'utf8',
+});
+assert.equal(auditCli.status, 0, auditCli.stderr);
+assert.deepEqual(JSON.parse(auditCli.stdout), mapped);
+
+// The same invalid models must be caught before a case is blamed.
+const shadowedAudit = {...inlineSpec, rules: [...inlineSpec.rules].reverse()};
+const emptyDomain = {
+  fields: [
+    {name: 'a', type: 'enum', values: ['x'], invalid: []},
+    {name: 'b', type: 'enum', values: ['y'], invalid: []},
+  ],
+  exclude: [{a: 'x', b: 'y'}],
+};
+for (const operation of [check, audit]) {
+  const request = operation === audit ? {verify: []} : {};
+  assert.throws(
+    () => operation({spec: shadowedAudit, ...request}),
+    /rule 2.*can never match/,
+  );
+  const empty = operation({spec: emptyDomain, ...request});
+  assert.equal(empty.coverage.totalTuples, 0);
+  assert.ok(
+    empty.findings.some(
+      f => f.severity === 'warning' && f.message.includes('No positive case'),
+    ),
+  );
+}
+// Only the audited interior input exposes this fault. It has no assertion.
+const interiorFault = {
+  fields: [{name: 'x', type: 'number', min: 0, max: 10}],
+  rules: [{expected: '=1/(x-3)'}],
+};
+assert.doesNotThrow(() => check({spec: interiorFault}));
+assert.throws(
+  () => audit({spec: interiorFault, verify: [{id: 'three', input: {x: 3}}]}),
+  /not a finite number/,
+);
+// Strength one covers (0,0) and (1,1). The first declared EPs give
+// the distinct negative base (1,0) where this formula is undefined.
+const baseFault = {
+  strength: 1,
+  fields: [
+    {
+      name: 'x',
+      type: 'number',
+      partitions: [
+        {label: 'high', min: 1, max: 1},
+        {label: 'low', min: 0, max: 0},
+      ],
+    },
+    {name: 'y', type: 'enum', values: [0, 1]},
+  ],
+  rules: [{expected: '=1/(1-x+y)'}],
+};
+const baseSuite = [0, 1].map(n => ({
+  id: 'B' + n,
+  input: {x: n, y: n},
+  expected: 1,
+}));
+assert.throws(() => check({spec: baseFault}), /not a finite number/);
+assert.throws(
+  () => audit({spec: baseFault, verify: baseSuite}),
+  /not a finite number/,
+);
+const withoutFaults = {
+  ...baseFault,
+  fields: baseFault.fields.map(field => ({
+    ...field,
+    invalid: [],
+    autoInvalid: false,
+  })),
+};
+assert.equal(
+  audit({spec: withoutFaults, verify: baseSuite}).coverage.uncoveredCount,
+  0,
+);
+// A valid null EP declared ahead of a sorted numeric range must survive.
+const nullableBase = {
+  fields: [
+    {
+      name: 'x',
+      type: 'number',
+      partitions: [
+        {label: 'none', values: [null]},
+        {label: 'one', min: 1, max: 1},
+      ],
+      invalid: [],
+      autoInvalid: false,
+    },
+    {name: 'y', type: 'enum', values: ['a'], invalid: ['b']},
+  ],
+  exclude: [{x: 'one', y: 'a'}],
+};
+const nullSuite = check({spec: nullableBase});
+assert.deepEqual(nullSuite.negativeBase?.input, {x: null, y: 'a'});
+assert.deepEqual(nullSuite.cases.find(t => !t.valid)?.input, {x: null, y: 'b'});
+assert.equal(
+  audit({spec: nullableBase, verify: [{id: 'C1', input: {x: null, y: 'a'}}]})
+    .summary.included,
+  1,
+);
+const badCalculation = {
+  fields: [{name: 'x', type: 'number', min: 0, max: 1}],
+  rules: [{expected: '=1/x'}],
+};
+assert.throws(() => check({spec: badCalculation}), /not a finite number/);
+assert.throws(
+  () =>
+    audit({
+      spec: badCalculation,
+      verify: [{id: 'one', input: {x: 1}, expected: 1}],
+    }),
+  /not a finite number/,
+);
+for (const verify of [
+  [],
+  [{id: 'C17', input: {plan: 'free'}, expected: 'basic'}],
+]) {
+  const partial = audit({spec: inlineSpec, verify});
+  assert.equal(partial.coverage.uncoveredCount, 2 - verify.length);
+  assert.equal(partial.coverage.uncoveredRules.length, 2 - verify.length);
+  assert.ok(
+    !partial.findings.some(f => f.message.includes('No positive case')),
+  );
+}
+const weakSuite = [
+  {id: 'C17', input: {plan: 'free'}, expected: 'premium'},
+  {id: 'C18', input: {plan: 'pro'}},
+];
+const weak = audit({spec: inlineSpec, verify: weakSuite});
+assert.deepEqual(weak.coverage.uncoveredRules, []);
+assert.deepEqual(weak.assertions, {
+  correct: 0,
+  unresolved: 1,
+  rulesWithCorrectAssertions: 0,
+  rulesWithoutCorrectAssertions: [1, 2],
+});
+assert.equal(weak.summary.conflicts, 1);
+assert.deepEqual(
+  audit({spec: inlineSpec, verify: [{...weakSuite[0], expected: 'basic'}]})
+    .assertions.rulesWithoutCorrectAssertions,
+  [1],
+);
+const zero = thresholdCases.find(c => c.input.quantity === 0);
+const eleven = thresholdCases.find(c => c.input.quantity === 11);
+assert.ok(zero && eleven);
+const quantityComparison = check({
+  revision: 'source-v1',
+  suiteId: check({spec: threshold, revision: 'source-v1'}).suiteId,
+  spec: threshold,
+  actual: {[zero.id]: 'accept', [eleven.id]: 'accept'},
+});
+assert.equal(quantityComparison.binding, 'matched');
+assert.equal(quantityComparison.summary.inconclusive, 1);
+assert.equal(quantityComparison.summary.mismatches, 1);
+assert.equal(
+  quantityComparison.findings.find(f => f.id === zero.id)?.severity,
+  'gap',
+);
+assert.equal(
+  quantityComparison.findings.find(f => f.id === eleven.id)?.severity,
+  'error',
+);
+const automatic = check({
+  spec: {fields: [{name: 'quantity', type: 'number', min: 1, max: 10}]},
+});
+assert.ok(
+  automatic.cases.some(
+    c => c.input.quantity === 0 && c.confidence === 'unknown',
+  ),
+);
+for (const confidence of ['assumed', 'conflicting', 'unknown']) {
+  const spec = {
+    fields: [{...inlineSpec.fields[0], invalidConfidence: confidence}],
+    rules: [{expected: 'basic', confidence}],
+  };
+  const uncertain = check({
+    spec,
+    actual: {'TC-001': 'basic', 'TC-003': 'valid'},
+  });
+  assert.equal(uncertain.summary.matched, 0);
+  assert.equal(uncertain.summary.mismatches, 0);
+  assert.equal(uncertain.summary.inconclusive, 2);
+  assert.equal(audit({spec, verify: weakSuite}).assertions.unresolved, 2);
+}
+assert.throws(
+  () =>
+    check({spec: {...inlineSpec, rules: [{expected: 'x', confidence: 'yes'}]}}),
+  /confidence/,
+);
+assert.throws(
+  () =>
+    check({
+      spec: {fields: [{...inlineSpec.fields[0], invalidConfidence: 'yes'}]},
+    }),
+  /invalidConfidence/,
+);
+const pinned = {...inlineRequest, revision: 'r1'};
+const suiteId = check(pinned).suiteId;
+assert.equal(check({...pinned, suiteId}).binding, 'matched');
+assert.equal(checked.binding, 'unbound');
+assert.throws(() => check({...pinned, suiteId, revision: 'r2'}), /suiteId/);
+assert.throws(() => check({...pinned, suiteId, spec: threshold}), /suiteId/);
+const longAudit = {
+  spec: {
+    fields: [
+      {
+        name: 'label',
+        type: 'string',
+        minLength: 1,
+        maxLength: 70000,
+        invalid: [],
+      },
+    ],
+  },
+  verify: [],
+};
+const fullAudit = audit(longAudit);
+assert.ok(JSON.stringify(fullAudit).length > 100000);
+
+// Reconcile inventory and dependencies without silently reusing results.
+const planExample = guideExample('plan');
+const openPlan = assess(planExample);
+const primary = openPlan.entries[0];
+assert.equal(primary.checks[0].tool, 'inspect');
+assert.equal(openPlan.verdict, 'unverified');
+const countCheck = {
+  id: 'C1-count',
+  technique: 'reconcile identities',
+  need: 'distinct-count',
+  expected: 2,
+  assertion: 2,
+};
+const countClaim = {
+  id: primary.id,
+  source: primary.source,
+  statement: primary.statement,
+  confidence: 'confirmed',
+  risk: 'high',
+  checks: [countCheck],
+};
+const inventory = {...planExample, claims: [countClaim]};
+const results = [
+  {
+    id: 'C1-count',
+    key: primary.checks[0].key,
+    actual: 2,
+    evidence: 'batch 42, event 3',
+  },
+];
+const observedPlan = assess({...inventory, results});
+assert.equal(observedPlan.entries[0].checks[0].declared, 2);
+assert.equal(
+  assess({
+    ...inventory,
+    results,
+    claims: [
+      {...countClaim, checks: [{...countCheck, input: 'different event'}]},
+    ],
+  }).entries[0].checks[0].execution,
+  'stale',
+);
+const challenge = {
+  id: 'C1',
+  key: observedPlan.entries[0].reviewKey,
+  mode: 'independent',
+  outcome: 'clear',
+  evidence: 'trace v1, second reviewer',
+};
+const reviewed = {...inventory, results, challenges: [challenge]};
+assert.equal(assess(reviewed).verdict, 'pass');
+assert.equal(
+  assess({...reviewed, revision: 'r2'}).entries[0].checks[0].execution,
+  'stale',
+);
+assert.equal(
+  assess({...reviewed, challenges: [{...challenge, mode: 'self-review'}]})
+    .verdict,
+  'unverified',
+);
+assert.equal(
+  assess({...reviewed, challenges: [{...challenge, outcome: 'gap'}]}).verdict,
+  'revise',
+);
+assert.equal(
+  assess({...reviewed, results: [{...results[0], actual: 1}]}).verdict,
+  'revise',
+);
+assert.equal(
+  assess({
+    ...reviewed,
+    results: [{...results[0], evidence: 'replacement trace'}],
+  }).verdict,
+  'unverified',
+);
+assert.equal(
+  assess({...reviewed, claims: [{...countClaim, confidence: 'unknown'}]})
+    .verdict,
+  'unverified',
+);
+assert.equal(
+  assess({
+    ...reviewed,
+    claims: [{...countClaim, checks: [{...countCheck, assertion: 1}]}],
+  }).verdict,
+  'revise',
+);
+const viewer = {
+  id: 'reader',
+  provides: ['distinct-count'],
+  authorized: true,
+  readOnly: true,
+};
+const denied = {...viewer, id: 'no', authorized: false};
+assert.equal(
+  assess({
+    ...inventory,
+    capabilities: [denied, {...viewer, id: 'writer', readOnly: false}, viewer],
+  }).entries[0].checks[0].tool,
+  'reader',
+);
+assert.ok(
+  assess({...inventory, capabilities: [denied]}).entries[0].gaps.includes(
+    'C1-count: need distinct-count',
+  ),
+);
+const downstream = {
+  ...countClaim,
+  id: 'C2',
+  checks: [{...countCheck, id: 'C2-count'}],
+  dependsOn: ['C1'],
+};
+const unmapped = {...countClaim, id: 'C3', risk: 'low', checks: []};
+const linked = {...reviewed, claims: [unmapped, downstream, countClaim]};
+const prior = assess(linked);
+assert.equal(prior.entries[0].id, 'C2');
+assert.equal(prior.summary.withChecks, 2);
+assert.equal(prior.summary.withCurrentResults, 1);
+assert.equal(prior.summary.verified, 1);
+assert.deepEqual(assess({...linked, previous: prior.snapshot}).focus, [
+  'C2',
+  'C3',
+]);
+const modified = assess({
+  ...linked,
+  previous: prior.snapshot,
+  claims: [{...countClaim, source: 'amended'}, downstream, unmapped],
+});
+assert.deepEqual(
+  modified.entries
+    .filter(c => c.changed)
+    .map(c => c.id)
+    .sort(),
+  ['C1', 'C2'],
+);
+assert.notEqual(
+  prior.entries[0].checks[0].key,
+  modified.entries.find(c => c.id === 'C2')?.checks[0].key,
+);
+const removedPlan = assess({...reviewed, previous: prior.snapshot});
+assert.equal(removedPlan.verdict, 'unverified');
+assert.deepEqual(removedPlan.removed.sort(), ['C2', 'C3']);
+assert.equal(
+  assess({...reviewed, previous: removedPlan.snapshot}).verdict,
+  'unverified',
+);
+for (const claims of [
+  [],
+  [countClaim, countClaim],
+  [downstream],
+  [{...countClaim, dependsOn: ['C1']}],
+  [countClaim, {...countClaim, id: 'C2'}],
+]) {
+  assert.throws(
+    () => assess({...inventory, claims}),
+    /cycle|dependency|duplicate|at least/,
+  );
+}
+assert.throws(
+  () => assess({...inventory, results: [{...results[0], id: 'missing'}]}),
+  /unknown check/,
+);
+for (const [args, expected] of [
+  [['guide', 'brief'], workflowGuide('brief')],
+  [['guide', 'section', 'fields'], workflowGuide('auto', 'fields')],
+] as const) {
+  const output = spawnSync(process.execPath, [entry, ...args], {
+    encoding: 'utf8',
+  });
+  assert.equal(output.stdout.trim(), expected);
+}
+assert.ok(
+  workflowGuide('brief').length < 2000 && workflowGuide().length <= 3303,
+);
+const planCli = spawnSync(process.execPath, [entry, 'plan'], {
+  input: JSON.stringify(reviewed),
+  encoding: 'utf8',
+});
+assert.equal(planCli.status, 0, planCli.stderr);
+assert.deepEqual(JSON.parse(planCli.stdout), assess(reviewed));
+
+// The blind request feed has no keys. Score annotated trials, including errors.
+const questions = promptsForEval();
+assert.equal(questions.length, 16);
+assert.ok(questions.every(t => Object.keys(t).join(',') === 'id,request'));
+const rubric = readJson('evals/rubric.json');
+assert.ok(Array.isArray(rubric));
+const annotated = rubric.map(rule => ({
+  ...record(rule),
+  calls: [],
+  reads: ['brief'],
+  contextChars: 120,
+  violations: [],
+}));
+const trial = {model: 'synthetic', version: 'a', results: annotated};
+const seeded = {
+  ...trial,
+  version: 'b',
+  results: annotated.map((answer, i) =>
+    i === 1
+      ? {
+          ...answer,
+          verdict: 'pass',
+          claims: [],
+          findings: ['invented'],
+          techniques: [],
+          calls: ['unrelated'],
+          reads: ['brief', 'brief'],
+          contextChars: null,
+        }
+      : answer,
+  ),
+};
+const [exactScore, badScore] = score([trial, seeded]);
+const invented = score([
+  {...trial, results: [{...annotated[0], claims: ['invented-rule']}]},
+])[0];
+assert.equal(invented.totals.unsupportedClaims, 1);
+assert.equal(invented.totals.correct, 0);
+assert.ok(exactScore.passed && !badScore.passed);
+assert.equal(badScore.totals.falseApprovals, 1);
+assert.equal(badScore.totals.missedFindings, 2);
+assert.equal(badScore.totals.falsePositives, 1);
+assert.equal(badScore.totals.missingClaims, 2);
+assert.equal(badScore.totals.missedTechniques, 1);
+assert.equal(badScore.totals.unnecessaryCalls, 1);
+assert.equal(badScore.totals.repeatedReads, 1);
+assert.equal(badScore.totals.contextChars, null);
+assert.equal(exactScore.totals.contextChars, 120 * questions.length);
+assert.equal(score([{...trial, results: annotated.slice(1)}])[0].passed, false);
+assert.throws(
+  () => score([{...trial, results: [...annotated, annotated[0]]}]),
+  /duplicate ID/,
+);
+assert.throws(() => score([{...trial, results: [{id: 'bad'}]}]), /unknown ID/);
+
 const portable = spawnSync(process.execPath, [entry, 'mcp'], {
   encoding: 'utf8',
   input: [
@@ -1150,7 +1787,7 @@ const portable = spawnSync(process.execPath, [entry, 'mcp'], {
     rpc(2, 'prompts/list', {}),
     rpc(3, 'prompts/get', {
       name: 'qa',
-      arguments: {requirement: 'Check the plan'},
+      arguments: {requirement: 'Check the plan in Jira, TestRail and MR !7'},
     }),
     rpc(4, 'tools/call', {name: 'qa_workflow', arguments: {mode: 'change'}}),
     rpc(5, 'tools/call', {name: 'qa_check', arguments: inlineRequest}),
@@ -1179,6 +1816,21 @@ const portable = spawnSync(process.execPath, [entry, 'mcp'], {
         },
       },
     }),
+    rpc(10, 'tools/call', {name: 'qa_workflow'}),
+    rpc(11, 'tools/call', {
+      name: 'qa_workflow',
+      arguments: {section: '../package.json'},
+    }),
+    rpc(12, 'tools/call', {name: 'qa_check', arguments: mappedRequest}),
+    rpc(80, 'tools/call', {name: 'qa_plan', arguments: reviewed}),
+    rpc(81, 'tools/call', {name: 'qa_check', arguments: longAudit}),
+    rpc(82, 'tools/call', {
+      name: 'qa_plan',
+      arguments: {...inventory, revision: 'v'.repeat(101000)},
+    }),
+    ...sectionNames.map((section, i) =>
+      rpc(13 + i, 'tools/call', {name: 'qa_workflow', arguments: {section}}),
+    ),
   ].join('\n'),
 });
 assert.equal(portable.status, 0, portable.stderr);
@@ -1192,6 +1844,13 @@ const [
   badMode,
   badPrompt,
   large,
+  autoEntry,
+  badSection,
+  auditReply,
+  planReply,
+  longReply,
+  hugePlan,
+  ...sections
 ] = portable.stdout
   .trim()
   .split('\n')
@@ -1200,10 +1859,33 @@ assert.ok(ready.result.capabilities.prompts);
 assert.equal(prompts.result.prompts[0].name, 'qa');
 const guide = design.result.messages[0].content.text;
 assert.match(guide, /Target repo instructions/);
-assert.match(guide, /test-spec-reviewer.md/);
+assert.equal(guide, workflowGuide());
+assert.equal(autoEntry.result.content[0].text, guide);
+assert.equal(badSection.result.isError, true);
+assert.deepEqual(JSON.parse(auditReply.result.content[0].text), mapped);
+assert.deepEqual(
+  JSON.parse(planReply.result.content[0].text),
+  assess(reviewed),
+);
+const partialAudit = JSON.parse(longReply.result.content[0].text);
+assert.equal(partialAudit.truncated, true);
+assert.equal(
+  partialAudit.coverage.uncoveredCount,
+  fullAudit.coverage.uncovered.length,
+);
+assert.deepEqual(partialAudit.summary, fullAudit.summary);
+assert.equal(JSON.parse(hugePlan.result.content[0].text).truncated, true);
+assert.equal(sections.length, sectionNames.length);
+for (const [index, section] of sectionNames.entries()) {
+  assert.equal(
+    sections[index].result.content[0].text,
+    workflowGuide('auto', section),
+  );
+}
 assert.match(guide, /qa_check/);
 assert.match(design.result.messages[1].content.text, /Check the plan/);
-assert.match(change.result.content[0].text, /analysing-system-repo/);
+assert.match(change.result.content[0].text, /references\/repo\.md/);
+assert.equal(change.result.content[0].text, workflowGuide('change'));
 assert.match(change.result.content[0].text, /change-judge.md/);
 assert.equal(comparison.result.isError, false);
 assert.deepEqual(JSON.parse(comparison.result.content[0].text), checked);
@@ -1225,8 +1907,8 @@ const absent = (path: string) => ({
 type LinkState = Env['cursor']['links'][number]['state'];
 const links = (root: string, state: LinkState = 'missing') => [
   {
-    path: `${home}/skills/generating-test-cases`,
-    target: `${root}/.cursor/skills/generating-test-cases`,
+    path: `${home}/skills/qa`,
+    target: `${root}/.cursor/skills/qa`,
     state,
     otherRoot: state === 'other-root' ? '/old/qaFramework' : undefined,
   },
@@ -1311,7 +1993,7 @@ assert.deepEqual(runs(both), [
 ]);
 assert.deepEqual(edits(both), [
   `mcp /usr/bin/node ${repo}/src/mcp.ts`,
-  `link ${home}/skills/generating-test-cases ${repo}/.cursor/skills/generating-test-cases`,
+  `link ${home}/skills/qa ${repo}/.cursor/skills/qa`,
   `link ${home}/agents/change-judge.md ${repo}/.cursor/agents/change-judge.md`,
 ]);
 // Local plugins allowed: the plugin clone instead.
@@ -1447,7 +2129,7 @@ const configured = withCursor({
 assert.deepEqual(edits(plan(['--cursor'], configured)), []);
 assert.deepEqual(edits(plan(['uninstall', '--cursor'], configured)), [
   'mcp-remove',
-  `unlink ${home}/skills/generating-test-cases`,
+  `unlink ${home}/skills/qa`,
   `unlink ${home}/agents/change-judge.md`,
 ]);
 // A Node upgrade left a dead command: install and update rewrite it.
@@ -1470,14 +2152,14 @@ const moved = withCursor({
 });
 assert.deepEqual(edits(plan(['--cursor'], moved)), [
   `mcp /usr/bin/node ${repo}/src/mcp.ts`,
-  `unlink ${home}/skills/generating-test-cases`,
-  `link ${home}/skills/generating-test-cases ${repo}/.cursor/skills/generating-test-cases`,
+  `unlink ${home}/skills/qa`,
+  `link ${home}/skills/qa ${repo}/.cursor/skills/qa`,
   `unlink ${home}/agents/change-judge.md`,
   `link ${home}/agents/change-judge.md ${repo}/.cursor/agents/change-judge.md`,
 ]);
 assert.deepEqual(edits(plan(['uninstall', '--cursor'], moved)), [
   'mcp-remove',
-  `unlink ${home}/skills/generating-test-cases`,
+  `unlink ${home}/skills/qa`,
   `unlink ${home}/agents/change-judge.md`,
 ]);
 // Installed from another live checkout: install stops naming its --source.
@@ -1508,6 +2190,238 @@ const otherRootOk = doctor(parseArgs(['doctor', '--cursor']), {
 console.log = log;
 assert.ok(otherRootOk, doctorLines.join('\n'));
 assert.equal(doctorLines.filter(line => line.includes('--source')).length, 1);
+// The Cursor upgrade replaces only links managed by this installation.
+const oldSkills = [
+  'generating-test-cases',
+  'analysing-system-repo',
+  'validating-agent-changes',
+];
+// Exercise detection, migration, MCP handshake and cleanup in an isolated HOME.
+if (process.platform !== 'win32') {
+  for (const failure of ['init', 'exit', 'worker', 'module', 'reference']) {
+    const home = mkdtempSync(join(tmpdir(), 'qa-mcp-failure-'));
+    try {
+      const source = join(home, 'source');
+      for (const path of [
+        '.cursor',
+        '.claude-plugin',
+        '.cursor-plugin',
+        'src',
+        'fixtures',
+        'package.json',
+      ])
+        cpSync(path, join(source, path), {recursive: true});
+      const skills = join(home, '.cursor', 'skills');
+      mkdirSync(skills, {recursive: true});
+      for (const skill of oldSkills)
+        symlinkSync(
+          join(source, '.cursor', 'skills', skill),
+          join(skills, skill),
+        );
+      // The server can list tools and a guide even after an initialization
+      // error, or it can fail as it exits. Neither permits link cleanup.
+      const replies = [
+        {
+          id: 1,
+          ...(failure === 'init'
+            ? {error: {code: -32603, message: 'init failed'}}
+            : {
+                result: {
+                  protocolVersion: '2025-06-18',
+                  capabilities: {tools: {}},
+                  serverInfo: {name: 'qa-framework', version: 'test'},
+                },
+              }),
+        },
+        {
+          id: 2,
+          result: {
+            tools: [
+              'bva',
+              'ep',
+              'pairwise',
+              'qa_check',
+              'qa_workflow',
+              'qa_plan',
+            ].map(name => ({name})),
+          },
+        },
+        {id: 3, result: {content: [{type: 'text', text: 'qa_check'}]}},
+      ]
+        .map(response => JSON.stringify({jsonrpc: '2.0', ...response}))
+        .join('\n');
+      const server = join(source, 'src', 'mcp.ts');
+      if (failure === 'module') rmSync(join(source, 'src', 'plan.ts'));
+      else if (failure === 'reference')
+        rmSync(join(source, '.cursor/skills/qa/references/plan.md'));
+      else if (failure === 'worker')
+        writeFileSync(
+          join(source, 'src', 'plan.ts'),
+          'throw new Error("worker fault");',
+        );
+      else
+        writeFileSync(
+          server,
+          `process.stdin.resume();console.log(${JSON.stringify(replies)});process.exitCode=${failure === 'exit' ? 1 : 0}`,
+        );
+      const file = join(home, '.cursor', 'mcp.json');
+      const original = JSON.stringify({
+        mcpServers: {
+          'qa-framework': {command: process.execPath, args: [server]},
+        },
+      });
+      writeFileSync(file, original);
+      const result = spawnSync(
+        process.execPath,
+        [entry, 'update', '--cursor', '--source', source, '--yes'],
+        {
+          env: {HOME: home, USERPROFILE: home, PATH: home},
+          encoding: 'utf8',
+          timeout: 20000,
+        },
+      );
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      const log = result.stdout + result.stderr;
+      if (failure === 'init') assert.match(log, /MCP error on request 1/);
+      else if (failure === 'exit')
+        assert.match(log, /MCP server exited with 1/);
+      else if (failure === 'worker')
+        assert.match(log, /qa_check response.*qa_plan response/);
+      else {
+        assert.match(log, /Incomplete QA installation/);
+        assert.ok(!readdirSync(skills).includes('qa'));
+      }
+      assert.equal(readFileSync(file, 'utf8'), original);
+      for (const skill of oldSkills)
+        assert.equal(
+          readlinkSync(join(skills, skill)),
+          join(source, '.cursor', 'skills', skill),
+        );
+    } finally {
+      rmSync(home, {recursive: true, force: true});
+    }
+  }
+  for (const kind of ['foreign-link', 'directory', 'incomplete', 'clean']) {
+    const tempHome = mkdtempSync(join(tmpdir(), 'qa-migration-'));
+    try {
+      let installer = entry;
+      if (kind === 'incomplete') {
+        const copy = join(tempHome, 'incomplete');
+        for (const name of [
+          'installer',
+          '.claude-plugin',
+          '.cursor-plugin',
+          'package.json',
+          'src',
+          'fixtures',
+          '.cursor',
+        ]) {
+          cpSync(name, join(copy, name), {recursive: true});
+        }
+        writeFileSync(
+          join(copy, '.cursor/skills/qa/SKILL.md'),
+          'Incomplete entry',
+        );
+        installer = join(copy, 'installer', 'qa-framework.mjs');
+      }
+      const cursor = join(tempHome, '.cursor');
+      const skills = join(cursor, 'skills');
+      mkdirSync(skills, {recursive: true});
+      const config = join(cursor, 'mcp.json');
+      // An absent MCP entry distinguishes a preflight refusal from a late
+      // failure after an incomplete installer has already edited the file.
+      const original =
+        kind === 'incomplete'
+          ? '{"mcpServers":{}}'
+          : JSON.stringify({
+              mcpServers: {
+                'qa-framework': {
+                  command: process.execPath,
+                  args: [resolve('src/mcp.ts')],
+                },
+              },
+            });
+      writeFileSync(config, original);
+      const old = oldSkills.map(name => join(skills, name));
+      for (const [i, path] of old.entries())
+        symlinkSync(resolve('.cursor/skills', oldSkills[i]), path);
+      const qa = join(skills, 'qa');
+      const foreign = join(tempHome, 'other', '.cursor', 'skills', 'qa');
+      if (kind === 'foreign-link') symlinkSync(foreign, qa);
+      if (kind === 'directory') {
+        mkdirSync(qa);
+        writeFileSync(join(qa, 'note'), 'preserve');
+      }
+      const setup = (command: string, status: number) => {
+        const proc = spawnSync(
+          process.execPath,
+          [
+            installer,
+            command,
+            '--source',
+            repo,
+            '--cursor',
+            '--cursor-mode',
+            'config',
+            '--yes',
+          ],
+          {
+            env: {HOME: tempHome, USERPROFILE: tempHome, PATH: tempHome},
+            encoding: 'utf8',
+            timeout: 20000,
+          },
+        );
+        assert.equal(proc.status, status, proc.stdout + proc.stderr);
+      };
+      if (kind === 'clean') {
+        setup('update', 0);
+        assert.equal(readFileSync(join(qa, 'SKILL.md'), 'utf8'), native);
+        assert.ok(oldSkills.every(name => !readdirSync(skills).includes(name)));
+        setup('install', 0);
+      } else {
+        for (const command of ['install', 'update']) {
+          setup(command, 1);
+          assert.equal(readFileSync(config, 'utf8'), original);
+          if (kind === 'incomplete')
+            assert.ok(!readdirSync(skills).includes('qa'));
+          for (const [i, path] of old.entries())
+            assert.equal(
+              readlinkSync(path),
+              resolve('.cursor/skills', oldSkills[i]),
+            );
+        }
+      }
+      setup('uninstall', 0);
+      if (kind === 'foreign-link') assert.equal(readlinkSync(qa), foreign);
+      if (kind === 'directory')
+        assert.equal(readFileSync(join(qa, 'note'), 'utf8'), 'preserve');
+      if (kind === 'clean') assert.ok(!readdirSync(skills).includes('qa'));
+    } finally {
+      rmSync(tempHome, {recursive: true, force: true});
+    }
+  }
+}
+
+const upgrading = withCursor({
+  mcpState: 'ours',
+  mcpServer: ourServer,
+  links: [links(repo)[0], links(repo, 'ours')[1]],
+  extraLinks: oldSkills.map(name => ({
+    path: `${home}/skills/${name}`,
+    target: `${repo}/.cursor/skills/${name}`,
+    state: 'ours',
+    otherRoot: undefined,
+  })),
+});
+assert.deepEqual(edits(plan(['update', '--cursor'], upgrading)), [
+  `link ${home}/skills/qa ${repo}/.cursor/skills/qa`,
+  ...oldSkills.map(name => `unlink ${home}/skills/${name}`),
+]);
+assert.ok(
+  stops(
+    plan(['install', '--cursor'], withCursor({links: links(repo, 'foreign')})),
+  ) > 0,
+);
 // Update adds links for new skills and drops links for removed ones.
 const grown = withCursor({
   mcpState: 'ours',
@@ -1557,6 +2471,16 @@ assert.equal(stops(plan(['update', '--cursor'], mixed)), 0);
 assert.deepEqual(runs(plan(['update', '--cursor'], mixed)), [
   `git -C ${copyDir} pull --ff-only --quiet`,
 ]);
+const wrongCopy = {
+  ...github,
+  cursor: {
+    ...cursorEnv(copyDir),
+    copy: {...foreignPlugin, path: copyDir},
+    links: links(copyDir, 'ours'),
+  },
+};
+assert.equal(stops(plan(['update', '--cursor'], wrongCopy)), 1);
+assert.deepEqual(edits(plan(['uninstall', '--cursor'], wrongCopy)), []);
 const otherServer = withCursor({
   mcpState: 'foreign',
   mcpServer: {command: 'node', args: ['/x/mcp.ts']},
@@ -1576,10 +2500,7 @@ assert.deepEqual(
       withCursor({mcpState: 'invalid', links: links(repo, 'ours')}),
     ),
   ),
-  [
-    `unlink ${home}/skills/generating-test-cases`,
-    `unlink ${home}/agents/change-judge.md`,
-  ],
+  [`unlink ${home}/skills/qa`, `unlink ${home}/agents/change-judge.md`],
 );
 assert.equal(
   stops(plan(['--cursor'], withCursor({links: links(repo, 'foreign')}))),
@@ -1984,9 +2905,11 @@ rmSync(fixtureDir, {recursive: true});
 const steFiles = [
   'README.md',
   'AGENTS.md',
+  'evals/qa.md',
   ...readdirSync('.cursor/skills')
     .filter(skill => !skill.startsWith('.'))
     .map(skill => `.cursor/skills/${skill}/SKILL.md`),
+  ...refFiles.map(file => `${qaRoot}/references/${file}`),
   ...agentFiles,
   ...readdirSync('.cursor/rules')
     .filter(file => file.endsWith('.mdc'))

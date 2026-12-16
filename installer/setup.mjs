@@ -30,6 +30,7 @@ import {
 } from 'node:path';
 import {createInterface} from 'node:readline/promises';
 import {fileURLToPath} from 'node:url';
+import {hasRuntime} from './portable.mjs';
 
 export const PLUGIN = 'qa-framework';
 export const MARKETPLACE = 'siarhei-zavadski';
@@ -37,7 +38,7 @@ export const PLUGIN_ID = `${PLUGIN}@${MARKETPLACE}`;
 const OWN_REPO = 'siarhei-zavadski/qaFramework';
 const MIN_CLAUDE = '2.1.292';
 const MIN_AGENT = '2026.08.11';
-const TOOLS = ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check'];
+const TOOLS = ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check', 'qa_plan'];
 const COMMANDS = ['install', 'update', 'uninstall', 'doctor', 'help'];
 const SCOPES = ['user', 'local', 'project'];
 const CURSOR_MODES = ['config', 'plugin'];
@@ -47,7 +48,9 @@ export const USAGE = `Usage: npx github:siarhei-zavadski/qaFramework [command] [
 
 Commands:
   mcp        Start the MCP server on stdin and stdout
-  guide      Print instructions for any LLM. Use guide [design|repo|change]
+  guide      Print instructions for any LLM. Use guide [auto|brief|design|repo|change]
+             or guide section <name> for one reference
+  plan       Rank claims and reconcile evidence from stdin
   check      Read a JSON request from stdin and write the JSON result to stdout
   install    Install for Claude Code, Cursor or both (default)
   update     Update what is installed
@@ -59,7 +62,7 @@ Options:
   --claude               Claude Code
   --cursor               Cursor (desktop and the agent CLI)
   --scope <scope>        Claude Code scope: user (default), local or project
-  --cursor-mode <mode>   config: ~/.cursor/mcp.json and links to the skills
+  --cursor-mode <mode>   config: ~/.cursor/mcp.json and links to the skill
                          and agents. plugin: a local plugin. If you do not
                          set it, the installer uses plugin when your Cursor
                          admin permits local plugins, and config if not.
@@ -576,13 +579,14 @@ function planConfigInstall(env, steps) {
       return;
     }
   }
-  if (!configRepairs(env, planned, steps, true)) return;
+  if (!configRepairs(env, planned, steps)) return;
   if (!planned.length) {
     steps.push(skip('cursor', `already set up from ${cursor.root}`));
   }
+  planned.push({kind: 'verify', harness: 'cursor', mode: 'config'});
+  removeObsoleteLinks(cursor, planned);
   steps.push(
     ...planned,
-    {kind: 'verify', harness: 'cursor', mode: 'config'},
     note(
       'cursor',
       `Cursor reads ${cursor.mcpFile}, ~/.cursor/skills and ~/.cursor/agents; ` +
@@ -593,25 +597,18 @@ function planConfigInstall(env, steps) {
 
 /**
  * Plans what brings the server entry and links in line with cursor.root.
- * Install stops on conflicts; update notes them and carries on.
+ * Stop before any changes if a path has another owner.
  * @param {Env} env
  * @param {Step[]} planned
  * @param {Step[]} steps
- * @param {boolean} strict
  * @returns {boolean} false when a stop was planned
  */
-function configRepairs(env, planned, steps, strict) {
+function configRepairs(env, planned, steps) {
   const cursor = env.cursor;
   /** @type {(text: string) => boolean} */
   const conflict = text => {
-    if (strict) {
-      steps.push(stop('cursor', text));
-      return false;
-    }
-    if (!planned.some(step => 'text' in step && step.text === text)) {
-      planned.push(note('cursor', text));
-    }
-    return true;
+    steps.push(stop('cursor', text));
+    return false;
   };
   const server = mcpServerFor(env);
   const state = cursor.mcpState;
@@ -620,7 +617,7 @@ function configRepairs(env, planned, steps, strict) {
   }
   if (state === 'missing' || state === 'stale-node' || state === 'dangling') {
     if (cursor.mcpComments) {
-      if (!conflict(byHand(cursor, server))) return false;
+      return conflict(byHand(cursor, server));
     } else {
       planned.push({
         kind: 'mcp-set',
@@ -630,16 +627,12 @@ function configRepairs(env, planned, steps, strict) {
       });
     }
   } else if (state === 'other-root') {
-    if (!conflict(otherRootHint(cursor.mcpOtherRoot))) return false;
+    return conflict(otherRootHint(cursor.mcpOtherRoot));
   } else if (state === 'foreign') {
     const args = cursor.mcpServer?.args.join(' ') ?? '';
-    if (
-      !conflict(
-        `${cursor.mcpFile} already has a ${PLUGIN} server (${args}): remove it first`,
-      )
-    ) {
-      return false;
-    }
+    return conflict(
+      `${cursor.mcpFile} already has a ${PLUGIN} server (${args}): remove it first`,
+    );
   }
   for (const link of cursor.links) {
     if (link.state === 'missing') {
@@ -650,18 +643,21 @@ function configRepairs(env, planned, steps, strict) {
         linkStep(link),
       );
     } else if (link.state === 'other-root') {
-      if (!conflict(otherRootHint(link.otherRoot))) return false;
+      return conflict(otherRootHint(link.otherRoot));
     } else if (link.state === 'foreign') {
-      if (!conflict(`${link.path} already exists: move it away first`))
-        return false;
+      return conflict(`${link.path} already exists: move it away first`);
     }
   }
+  return true;
+}
+
+/** @param {CursorEnv} cursor @param {Step[]} planned */
+function removeObsoleteLinks(cursor, planned) {
   for (const link of cursor.extraLinks) {
     if (link.state === 'ours' || link.state === 'dangling') {
       planned.push({kind: 'unlink', harness: 'cursor', path: link.path});
     }
   }
-  return true;
 }
 
 /** @type {Planner} */
@@ -717,6 +713,10 @@ function planClaudeUpdate(options, env, steps) {
 
 /** @type {Planner} */
 function planCursorUpdate(_options, env, steps) {
+  if (!env.hasManifests) {
+    steps.push(stop('cursor', noManifests(env)));
+    return;
+  }
   const cursor = env.cursor;
   /** @type {Step[]} */
   const planned = [];
@@ -735,9 +735,15 @@ function planCursorUpdate(_options, env, steps) {
   }
   const configured =
     ['ours', 'stale-node', 'dangling'].includes(cursor.mcpState) ||
-    cursor.links.some(link => link.state === 'ours');
+    [...cursor.links, ...cursor.extraLinks].some(
+      link => link.state === 'ours' || link.state === 'dangling',
+    );
   if (configured) {
-    configRepairs(env, planned, steps, false);
+    if (isRemote(env.source) && !ours(env, cursor.copy)) {
+      steps.push(notOurs(env, cursor.copy));
+      return;
+    }
+    if (!configRepairs(env, planned, steps)) return;
     if (!isRemote(env.source)) {
       planned.push(
         skip(
@@ -747,6 +753,7 @@ function planCursorUpdate(_options, env, steps) {
       );
     }
     planned.push({kind: 'verify', harness: 'cursor', mode: 'config'});
+    removeObsoleteLinks(cursor, planned);
   }
   if (ours(env, cursor.plugin)) {
     planned.push({kind: 'verify', harness: 'cursor', mode: 'plugin'});
@@ -835,6 +842,17 @@ function planCursorUninstall(_options, env, steps) {
     } else {
       planned.push({kind: 'remove', harness: 'cursor', path: clone.path});
     }
+  }
+  if (
+    isRemote(env.source) &&
+    cursor.copy.state !== 'absent' &&
+    !ours(env, cursor.copy)
+  ) {
+    steps.push(
+      ...planned,
+      note('cursor', 'Kept links and MCP config for an unrelated checkout.'),
+    );
+    return;
   }
   const state = cursor.mcpState;
   if (state === 'invalid') {
@@ -928,10 +946,7 @@ function needsGit(env, steps) {
 
 /** @param {Env} env */
 function noManifests(env) {
-  return env.mode === 'package'
-    ? 'the downloaded package has no plugin manifests (.claude-plugin/, ' +
-        '.cursor-plugin/)'
-    : `${env.root} has no .claude-plugin/ or .cursor-plugin/ manifests`;
+  return `Incomplete QA installation at ${env.root} or ${env.source}. Check the plugin manifests, runtime files and QA skill references.`;
 }
 
 /**
@@ -1278,6 +1293,16 @@ function exec(cmd, args, options = {}) {
   };
 }
 
+/** Read the entry even when directory discovery found no skills. @param {string} dir */
+function hasQaEntry(dir) {
+  try {
+    const body = readFileSync(join(dir, 'SKILL.md'), 'utf8');
+    return /^---\r?\nname: qa\r?\n[\s\S]+?\r?\n---\r?\n\s*\S/.test(body);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * @param {Options} options
  * @returns {Env}
@@ -1304,7 +1329,8 @@ export function detect(options) {
       dir =>
         existsSync(join(dir, '.claude-plugin', 'marketplace.json')) &&
         existsSync(join(dir, '.cursor-plugin', 'plugin.json')) &&
-        existsSync(join(dir, 'src', 'mcp.ts')),
+        hasRuntime(dir) &&
+        hasQaEntry(join(dir, '.cursor', 'skills', 'qa')),
     ),
     source,
     cloneUrl,
@@ -1400,14 +1426,11 @@ function detectCursor(root, source, git, node) {
     for (const name of listNames(join(root, '.cursor', kind), files)) {
       const path = join(home, kind, name);
       const target = join(cursorRoot, '.cursor', kind, name);
-      links.push({path, target, ...classifyLink(path, cursorRoot, undefined)});
+      links.push({path, target, ...classifyLink(path, cursorRoot)});
     }
   }
   const wanted = new Set(links.map(link => link.path));
   const mcp = readMcpFile(mcpFile, cursorRoot, node);
-  const mcpScript = mcp.mcpServer?.args[0];
-  const known = [cursorRoot, copy];
-  if (mcpScript) known.push(dirname(dirname(resolve(mcpScript))));
   /** @type {Link[]} */
   const extraLinks = [];
   for (const kind of ['skills', 'agents']) {
@@ -1416,7 +1439,7 @@ function detectCursor(root, source, git, node) {
     for (const name of readdirSync(dir)) {
       const path = join(dir, name);
       if (wanted.has(path)) continue;
-      const found = classifyLink(path, cursorRoot, known);
+      const found = classifyLink(path, cursorRoot);
       if (found.state !== 'foreign') {
         extraLinks.push({path, target: path, ...found});
       }
@@ -1446,14 +1469,12 @@ function detectCursor(root, source, git, node) {
  * A link is ours when it points at `<root>/.cursor/{skills,agents}/<its own
  * name>`; `dangling` when such a target is gone; `other-root` when it points
  * into another qaFramework tree.
- * A dangling link counts as ours only with one of this repo's names, or when
- * it points into a known qaFramework root (`known`).
+ * Never infer ownership from a name, even if the target is missing.
  * @param {string} path
  * @param {string} cursorRoot
- * @param {string[] | undefined} known
  * @returns {{state: EntryState, otherRoot: string | undefined}}
  */
-function classifyLink(path, cursorRoot, known) {
+function classifyLink(path, cursorRoot) {
   let current;
   try {
     if (!lstatSync(path).isSymbolicLink()) {
@@ -1466,17 +1487,14 @@ function classifyLink(path, cursorRoot, known) {
   const match = /^(.*)[/\\]\.cursor[/\\](skills|agents)[/\\]([^/\\]+)$/.exec(
     current,
   );
-  if (!match || match[3] !== basename(path)) {
-    return {state: 'foreign', otherRoot: undefined};
-  }
-  const root = match[1] ?? '';
   if (
-    known &&
-    !existsSync(current) &&
-    !known.some(dir => samePath(dir, root))
+    !match ||
+    match[3] !== basename(path) ||
+    match[2] !== basename(dirname(path))
   ) {
     return {state: 'foreign', otherRoot: undefined};
   }
+  const root = match[1] ?? '';
   return classifyRoot(root, current, cursorRoot);
 }
 
@@ -1487,8 +1505,12 @@ function classifyLink(path, cursorRoot, known) {
  * @returns {{state: EntryState, otherRoot: string | undefined}}
  */
 function classifyRoot(root, target, cursorRoot) {
-  if (!existsSync(target)) return {state: 'dangling', otherRoot: undefined};
-  if (samePath(root, cursorRoot)) return {state: 'ours', otherRoot: undefined};
+  if (samePath(root, cursorRoot)) {
+    return {
+      state: existsSync(target) ? 'ours' : 'dangling',
+      otherRoot: undefined,
+    };
+  }
   return existsSync(join(root, '.cursor-plugin', 'plugin.json'))
     ? {state: 'other-root', otherRoot: root}
     : {state: 'foreign', otherRoot: undefined};
@@ -1700,13 +1722,24 @@ function readLocalPluginPolicy() {
 }
 
 /**
- * Lists the server's tools; verify the file and inline tools.
+ * Exercise the guide and inline workers on synthetic data before cleanup.
  * @param {McpServer} server
  * @returns {Result}
  */
 export function probe(server) {
   const rpc = (/** @type {number} */ id, /** @type {string} */ method) =>
     JSON.stringify({jsonrpc: '2.0', id, method, params: {}});
+  const call = (
+    /** @type {number} */ id,
+    /** @type {string} */ name,
+    /** @type {object} */ args,
+  ) =>
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: {name, arguments: args},
+    });
   const child = spawnSync(server.command, server.args, {
     encoding: 'utf8',
     timeout: 30_000,
@@ -1719,11 +1752,38 @@ export function probe(server) {
       }),
       JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}),
       rpc(2, 'tools/list'),
+      call(3, 'qa_workflow', {}),
+      call(4, 'qa_check', {
+        spec: {
+          fields: [{name: 'sample', type: 'enum', values: ['ok'], invalid: []}],
+        },
+      }),
+      call(5, 'qa_plan', {
+        revision: 'probe',
+        claims: [
+          {
+            id: 'sample',
+            source: 'probe',
+            statement: 'Check availability',
+            confidence: 'unknown',
+            risk: 'low',
+          },
+        ],
+      }),
     ].join('\n'),
   });
   if (child.error) return {ok: false, message: child.error.message};
+  if (child.status !== 0)
+    return {
+      ok: false,
+      message: `MCP server exited with ${child.status ?? child.signal}`,
+    };
   /** @type {string[]} */
   let names = [];
+  let initialized = false;
+  let hasGuide = false;
+  let hasCheck = false;
+  let hasPlan = false;
   for (const line of (child.stdout ?? '').split('\n')) {
     /** @type {unknown} */
     let message;
@@ -1732,14 +1792,68 @@ export function probe(server) {
     } catch {
       continue;
     }
-    const result =
-      isRecord(message) && message.id === 2 ? message.result : undefined;
+    if (!isRecord(message) || message.jsonrpc !== '2.0') continue;
+    if (message.error !== undefined)
+      return {ok: false, message: `MCP error on request ${String(message.id)}`};
+    if (message.id === 1 && isRecord(message.result)) {
+      const ready = message.result;
+      initialized =
+        ready.protocolVersion === '2025-06-18' &&
+        isRecord(ready.capabilities) &&
+        isRecord(ready.capabilities.tools) &&
+        isRecord(ready.serverInfo) &&
+        ready.serverInfo.name === PLUGIN;
+    }
+    const result = message.id === 2 ? message.result : undefined;
+    if (
+      message.id === 3 &&
+      isRecord(message.result) &&
+      !message.result.isError
+    ) {
+      const content = message.result.content;
+      hasGuide =
+        Array.isArray(content) &&
+        content.some(
+          c =>
+            isRecord(c) &&
+            typeof c.text === 'string' &&
+            c.text.includes('qa_check'),
+        );
+    }
+    if (
+      (message.id === 4 || message.id === 5) &&
+      isRecord(message.result) &&
+      !message.result.isError
+    ) {
+      const content = message.result.content;
+      const first = Array.isArray(content) ? content[0] : undefined;
+      if (isRecord(first) && typeof first.text === 'string') {
+        try {
+          /** @type {unknown} */
+          const reply = JSON.parse(first.text);
+          if (isRecord(reply) && isRecord(reply.summary)) {
+            if (message.id === 4)
+              hasCheck =
+                reply.summary.positive === 1 && reply.summary.negative === 0;
+            else
+              hasPlan =
+                reply.summary.claims === 1 && reply.verdict === 'unverified';
+          }
+        } catch {
+          return {ok: false, message: 'Invalid QA worker response'};
+        }
+      }
+    }
     const tools = isRecord(result) ? result.tools : undefined;
     if (Array.isArray(tools)) {
       names = tools.map(t => (isRecord(t) ? String(t.name) : ''));
     }
   }
   const missing = TOOLS.filter(tool => !names.includes(tool));
+  if (!initialized) missing.push('MCP initialization');
+  if (!hasGuide) missing.push('QA guide');
+  if (!hasCheck) missing.push('qa_check response');
+  if (!hasPlan) missing.push('qa_plan response');
   return missing.length
     ? {
         ok: false,
@@ -1756,6 +1870,7 @@ export function probe(server) {
  * @returns {Result}
  */
 export function handshake(root, harness) {
+  if (!hasRuntime(root)) return {ok: false, message: 'Incomplete QA runtime'};
   const manifest =
     harness === 'claude'
       ? readJson(join(root, '.claude-plugin', 'plugin.json'))
@@ -1852,6 +1967,11 @@ function runStep(step, dryRun, env) {
     const type = WINDOWS && !step.path.endsWith('.md') ? 'junction' : undefined;
     symlinkSync(step.target, step.path, type);
   } else if (step.kind === 'unlink') {
+    const {state} = classifyLink(step.path, env.cursor.root);
+    if (state !== 'ours' && state !== 'dangling') {
+      print('✖', 'cursor', `Link changed since preflight: ${step.path}`);
+      return false;
+    }
     unlinkSync(step.path);
   } else if (step.kind === 'mcp-set') {
     editMcpFile(step.file, step.server);
@@ -1929,6 +2049,25 @@ function verifyResult(step, env) {
       env.cursor.root,
       env.node,
     );
+    const qa = join(home, 'skills', 'qa');
+    if (
+      !hasRuntime(env.cursor.root) ||
+      classifyLink(qa, env.cursor.root).state !== 'ours' ||
+      !hasQaEntry(qa)
+    ) {
+      return {ok: false, message: `Missing or unrelated QA skill: ${qa}`};
+    }
+    const broken = env.cursor.links.find(
+      link =>
+        classifyLink(link.path, env.cursor.root).state !== 'ours' ||
+        (basename(dirname(link.path)) === 'skills' &&
+          !existsSync(join(link.path, 'SKILL.md'))),
+    );
+    if (broken)
+      return {
+        ok: false,
+        message: `Missing or unrelated Cursor link: ${broken.path}`,
+      };
     if (mcpServer && mcpState === 'ours') return probe(mcpServer);
     return {
       ok: false,
@@ -2029,9 +2168,9 @@ function claudeChecks(options, env) {
   const skills = count('Skills');
   const servers = count('MCP servers');
   checks.push({
-    status: skills === 3 && servers === 1 ? 'ok' : 'fail',
+    status: skills === 1 && servers === 1 ? 'ok' : 'fail',
     harness: 'claude',
-    text: `${skills} skills, ${servers} MCP server (expected 3, 1)`,
+    text: `${skills} skill, ${servers} MCP server (expected 1, 1)`,
   });
   for (const plugin of plugins) {
     const root = pluginRoot(plugin);

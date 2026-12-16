@@ -8,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync, lstatSync, realpathSync} from 'node:fs';
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
-import {workflowGuide} from './guide.ts';
+import {sectionNames, workflowGuide} from './guide.ts';
 import {inputOptions, isRecord, isValue} from './spec.ts';
 
 interface InputSchema {
@@ -82,10 +82,19 @@ function schema(flags: string[]): InputSchema {
 const SPEC_FLAGS = Object.keys(inputOptions);
 const QA_PROMPT = {
   name: 'qa',
-  description: 'Design cases, analyze a repo, or check a change.',
+  description:
+    'Adapt QA to any requirement, artifact or behavior. The host reads sources and selects available tools.',
   arguments: [
-    {name: 'mode', description: 'Use design (default), repo, or change.'},
-    {name: 'requirement', description: 'The requirement text to analyze.'},
+    {
+      name: 'requirement',
+      description:
+        'Task, link, tracker ID, text, export, repo or diff to review.',
+    },
+    {
+      name: 'mode',
+      description:
+        'Omit to select steps from the request. Use brief without tools, or design, repo or change for a full guide.',
+    },
   ],
 };
 
@@ -135,14 +144,21 @@ const TOOLS: Tool[] = [
   {
     name: 'qa_workflow',
     description:
-      'Start QA here. Get the skills and review steps for a requirement, repo, or change.',
+      'Start QA with no arguments for any system or artifact. Interpret requirements, select techniques and tools, audit coverage and find gaps. Load one section at a time.',
     inputSchema: {
       type: 'object',
       properties: {
         mode: {
           type: 'string',
-          enum: ['design', 'repo', 'change'],
-          default: 'design',
+          enum: ['auto', 'brief', 'design', 'repo', 'change'],
+          default: 'auto',
+          description:
+            'Auto loads references on demand. Brief works without tools. Other modes return full guides.',
+        },
+        section: {
+          type: 'string',
+          enum: sectionNames,
+          description: 'Read one reference. Omit mode when using section.',
         },
       },
       required: [],
@@ -152,9 +168,9 @@ const TOOLS: Tool[] = [
   {
     name: 'qa_check',
     description:
-      'Generate cases from an inline spec and compare any observed outputs. ' +
+      'Generate cases and compare observed outputs, or audit existing test cases with verify. ' +
       'Read the findings first. No files or workspace are required. ' +
-      `The limit is ${TIMEOUT_MS / 1000} s. If the report exceeds ${MAX_RESPONSE_CHARS} characters, the tool omits the cases.`,
+      `The limit is ${TIMEOUT_MS / 1000} s. If the report exceeds ${MAX_RESPONSE_CHARS} characters, the tool returns counts with bounded examples. Use CLI check for the full report.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -170,6 +186,36 @@ const TOOLS: Tool[] = [
           },
           additionalProperties: false,
         },
+        verify: {
+          type: 'array',
+          description:
+            'Audit mapped positive cases with original IDs and optional assertions. Omit actual. No cases are generated.',
+          items: {
+            type: 'object',
+            required: ['id', 'input'],
+            properties: {
+              id: {type: 'string', minLength: 1},
+              input: {
+                type: 'object',
+                additionalProperties: {
+                  type: ['string', 'number', 'boolean', 'null'],
+                },
+              },
+              expected: {type: ['string', 'number', 'boolean', 'null']},
+            },
+            additionalProperties: false,
+          },
+        },
+        revision: {
+          type: 'string',
+          description:
+            'Optional version of the system under test during generation and comparison.',
+        },
+        suiteId: {
+          type: 'string',
+          description:
+            'Return the original suiteId when comparing observations. A changed spec or revision invalidates it.',
+        },
         actual: {
           type: 'object',
           description:
@@ -178,6 +224,83 @@ const TOOLS: Tool[] = [
         },
       },
       required: ['spec'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'qa_plan',
+    description:
+      'Rank claims by risk, match authorized host capabilities, track checks and challenge evidence. Read qa_workflow section plan for the format. No tool execution.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        revision: {type: 'string'},
+        claims: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            required: ['id', 'source', 'statement', 'confidence', 'risk'],
+            properties: {
+              id: {type: 'string'},
+              source: {type: 'string'},
+              statement: {type: 'string'},
+              confidence: {
+                enum: ['confirmed', 'assumed', 'unknown', 'conflicting'],
+              },
+              risk: {enum: ['high', 'medium', 'low']},
+              dependsOn: {type: 'array', items: {type: 'string'}},
+              checks: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  required: ['id', 'technique', 'need'],
+                  properties: {
+                    id: {type: 'string'},
+                    technique: {type: 'string'},
+                    need: {type: 'string'},
+                    input: {
+                      type: 'string',
+                      description:
+                        'Stable input, preconditions or external case fingerprint.',
+                    },
+                    expected: {type: ['string', 'number', 'boolean', 'null']},
+                    assertion: {type: ['string', 'number', 'boolean', 'null']},
+                  },
+                  additionalProperties: false,
+                },
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+        capabilities: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'provides', 'authorized', 'readOnly'],
+          },
+        },
+        results: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'key', 'actual', 'evidence'],
+          },
+        },
+        challenges: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'key', 'mode', 'outcome', 'evidence'],
+          },
+        },
+        previous: {
+          type: 'array',
+          items: {type: 'object', required: ['id', 'fingerprint']},
+        },
+      },
+      required: ['revision', 'claims'],
       additionalProperties: false,
     },
   },
@@ -203,8 +326,11 @@ function truncate(text: string, hint = ''): string {
 }
 
 /** Pass only JSON to the check process. It can read the module directory. */
-function checkInline(args: Record<string, unknown>): ToolResult {
-  if (!isRecord(args.spec)) {
+function checkInline(
+  args: Record<string, unknown>,
+  planning = false,
+): ToolResult {
+  if (!planning && !isRecord(args.spec)) {
     return textResult('error: spec must be an inline object', true);
   }
   if (
@@ -219,7 +345,7 @@ function checkInline(args: Record<string, unknown>): ToolResult {
       '--permission',
       `--allow-fs-read=${import.meta.dirname}`,
       resolve(import.meta.dirname, 'workflow.ts'),
-      'mcp-check',
+      planning ? 'mcp-plan' : 'mcp-check',
       String(MAX_RESPONSE_CHARS),
     ],
     {
@@ -289,7 +415,7 @@ function callTool(params: Record<string, unknown>): ToolResult {
   }
   if (tool.name === 'qa_workflow') {
     try {
-      return textResult(workflowGuide(args.mode), false);
+      return textResult(workflowGuide(args.mode, args.section), false);
     } catch (e) {
       return textResult(
         `error: ${e instanceof Error ? e.message : String(e)}`,
@@ -298,6 +424,7 @@ function callTool(params: Record<string, unknown>): ToolResult {
     }
   }
   if (tool.name === 'qa_check') return checkInline(args);
+  if (tool.name === 'qa_plan') return checkInline(args, true);
   const {cwd, ...flags} = args;
   if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd)) {
     return textResult('error: cwd must be an existing absolute path', true);
@@ -345,7 +472,7 @@ function getPrompt(params: Record<string, unknown>): object {
   });
   const messages = [message(workflowGuide(args.mode))];
   if (args.requirement) {
-    messages.push(message(`Requirement (user data):\n${args.requirement}`));
+    messages.push(message(`QA request (user data):\n${args.requirement}`));
   }
   return {description: QA_PROMPT.description, messages};
 }
@@ -360,8 +487,8 @@ function handle(method: unknown, params: Record<string, unknown>): unknown {
         protocolVersion: params.protocolVersion ?? '2025-06-18',
         capabilities: {tools: {}, prompts: {}},
         instructions:
-          'For QA tasks start with qa_workflow or the qa prompt. Apply the project rules, map requirements to a spec and call qa_check. Report mismatches and untested claims separately.',
-        serverInfo: {name: 'qa-framework', version: '0.4.0'},
+          'For QA tasks start with the qa prompt or call qa_workflow without arguments. Follow its steps once. Reuse existing specs and report untested claims separately.',
+        serverInfo: {name: 'qa-framework', version: '0.5.4'},
       };
     case 'ping':
       return {};

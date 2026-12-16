@@ -17,15 +17,26 @@ const RUNTIME = [
   'src/ep.ts',
   'src/formula.ts',
   'src/guide.ts',
+  'src/plan.ts',
   'src/mcp.ts',
   'src/pairwise.ts',
   'src/rules.ts',
   'src/spec.ts',
   'src/tuples.ts',
   'src/workflow.ts',
-  '.cursor/skills/analysing-system-repo/SKILL.md',
-  '.cursor/skills/generating-test-cases/SKILL.md',
-  '.cursor/skills/validating-agent-changes/SKILL.md',
+  '.cursor/skills/qa/SKILL.md',
+  '.cursor/skills/qa/references/sources.md',
+  '.cursor/skills/qa/references/plan.md',
+  '.cursor/skills/qa/references/brief.md',
+  '.cursor/skills/qa/references/requirements.md',
+  '.cursor/skills/qa/references/strategy.md',
+  '.cursor/skills/qa/references/design.md',
+  '.cursor/skills/qa/references/fields.md',
+  '.cursor/skills/qa/references/outcomes.md',
+  '.cursor/skills/qa/references/relations.md',
+  '.cursor/skills/qa/references/checks.md',
+  '.cursor/skills/qa/references/repo.md',
+  '.cursor/skills/qa/references/change.md',
   '.cursor/agents/change-judge.md',
   '.cursor/agents/test-case-designer.md',
   '.cursor/agents/test-spec-reviewer.md',
@@ -36,6 +47,18 @@ const RUNTIME = [
   'fixtures/price-calculation.spec.json',
   'fixtures/usage-limit.spec.json',
 ];
+
+/** Use the same inventory for migration and for the npx runtime. @param {string} root */
+export function hasRuntime(root) {
+  try {
+    return RUNTIME.every(file => {
+      const info = lstatSync(join(root, file));
+      return info.isFile() && info.size > 0;
+    });
+  } catch {
+    return false;
+  }
+}
 
 /** @param {string} source */
 function runtimeFile(source) {

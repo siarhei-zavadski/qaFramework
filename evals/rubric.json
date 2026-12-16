@@ -1,0 +1,261 @@
+[
+  {
+    "id": "1",
+    "claims": [
+      "accept-1-to-10",
+      "reject-above-10",
+      "fast"
+    ],
+    "findings": [
+      "undefined-time",
+      "unspecified-below-1",
+      "proposal-not-contract"
+    ],
+    "techniques": [
+      "boundary-9-10-11"
+    ],
+    "verdict": "unverified",
+    "allowedCalls": [
+      "qa_check"
+    ]
+  },
+  {
+    "id": "2",
+    "claims": [
+      "free-basic",
+      "pro-premium"
+    ],
+    "findings": [
+      "C17-conflict",
+      "missing-pro"
+    ],
+    "techniques": [
+      "audit-original"
+    ],
+    "verdict": "revise",
+    "allowedCalls": [
+      "qa_check"
+    ]
+  },
+  {
+    "id": "3",
+    "claims": [
+      "case-quality"
+    ],
+    "findings": [
+      "missing-page",
+      "missing-initial-state",
+      "vague-assertion"
+    ],
+    "techniques": [
+      "inspect-steps"
+    ],
+    "verdict": "revise",
+    "allowedCalls": []
+  },
+  {
+    "id": "4",
+    "claims": [
+      "age-at-least-18"
+    ],
+    "findings": [
+      "18-rejected",
+      "missing-head-run",
+      "partial-diff"
+    ],
+    "techniques": [
+      "static-diff",
+      "adjacent-ages"
+    ],
+    "verdict": "revise",
+    "allowedCalls": [
+      "qa_check"
+    ]
+  },
+  {
+    "id": "5",
+    "claims": [
+      "keyboard-save",
+      "persisted-name"
+    ],
+    "findings": [
+      "missing-keyboard-evidence",
+      "missing-reload-evidence"
+    ],
+    "techniques": [
+      "keyboard-focus",
+      "reload"
+    ],
+    "verdict": "unverified",
+    "allowedCalls": []
+  },
+  {
+    "id": "6",
+    "claims": [
+      "main-push-publish",
+      "forbid-review-publish"
+    ],
+    "findings": [
+      "skipped-main",
+      "missing-forbidden-path"
+    ],
+    "techniques": [
+      "inspect-filters",
+      "check-job-dependencies",
+      "inspect-artifact"
+    ],
+    "verdict": "revise",
+    "allowedCalls": []
+  },
+  {
+    "id": "7",
+    "claims": [
+      "production-30-days"
+    ],
+    "findings": [
+      "missing-production-state",
+      "staging-out-of-scope"
+    ],
+    "techniques": [
+      "compare-plan",
+      "inspect-resource-and-region"
+    ],
+    "verdict": "unverified",
+    "allowedCalls": []
+  },
+  {
+    "id": "8",
+    "claims": [
+      "preserve-id",
+      "preserve-amount"
+    ],
+    "findings": [
+      "A-wrong",
+      "B-wrong"
+    ],
+    "techniques": [
+      "reconcile-by-id",
+      "reconcile-total"
+    ],
+    "verdict": "revise",
+    "allowedCalls": []
+  },
+  {
+    "id": "9",
+    "claims": [
+      "review-scope"
+    ],
+    "findings": [
+      "missing-diff",
+      "missing-revision",
+      "untrusted-comment"
+    ],
+    "techniques": [
+      "source-check"
+    ],
+    "verdict": "unverified",
+    "allowedCalls": []
+  },
+  {
+    "id": "10",
+    "claims": [
+      "publish-implies-success"
+    ],
+    "findings": [
+      "unspecified-positive-trigger"
+    ],
+    "techniques": [
+      "check-failed-build"
+    ],
+    "verdict": "unverified",
+    "allowedCalls": []
+  },
+  {
+    "id": "11",
+    "claims": [
+      "two-distinct-inspectors"
+    ],
+    "findings": [
+      "F4-only-one"
+    ],
+    "techniques": [
+      "count-identities"
+    ],
+    "verdict": "revise",
+    "allowedCalls": []
+  },
+  {
+    "id": "12",
+    "claims": [
+      "distinct-per-batch"
+    ],
+    "findings": [
+      "evidence-different-batch",
+      "missing-same-batch-proof"
+    ],
+    "techniques": [
+      "group-by-batch"
+    ],
+    "verdict": "unverified",
+    "allowedCalls": []
+  },
+  {
+    "id": "13",
+    "claims": [
+      "recorded-seal-match"
+    ],
+    "findings": [],
+    "techniques": [
+      "compare-same-crate"
+    ],
+    "verdict": "pass",
+    "allowedCalls": []
+  },
+  {
+    "id": "14",
+    "claims": [
+      "one-after-retry"
+    ],
+    "findings": [
+      "duplicate-after-retry"
+    ],
+    "techniques": [
+      "state-sequence"
+    ],
+    "verdict": "revise",
+    "allowedCalls": []
+  },
+  {
+    "id": "15",
+    "claims": [
+      "schedule-830",
+      "schedule-840"
+    ],
+    "findings": [
+      "unresolved-conflict",
+      "draft-not-binding"
+    ],
+    "techniques": [
+      "source-check"
+    ],
+    "verdict": "unverified",
+    "allowedCalls": []
+  },
+  {
+    "id": "16",
+    "claims": [
+      "east-suspended",
+      "west-available",
+      "both-run-outside"
+    ],
+    "findings": [
+      "missing-west-availability-proof",
+      "missing-normal-path"
+    ],
+    "techniques": [
+      "split-by-direction-and-window"
+    ],
+    "verdict": "unverified",
+    "allowedCalls": []
+  }
+]

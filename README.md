@@ -1,9 +1,13 @@
 # qaFramework
 
-Give your AI agent a requirement, a repo or a change. The agent reads the
-project rules and maps each claim to a check or a gap.
-The framework generates cases and compares the results you supply.
-The agent reports issues first, with evidence, impact and the next check.
+Ask your agent to check a requirement, artifact or behavior. A single `qa` skill
+identifies the claims, chooses tests and tools, and reports what the evidence shows.
+It works from the sources you have. A code repository is optional.
+
+For each claim, the agent looks for a plausible failure and an observation that would expose it.
+It uses the test generator for inputs and decision rules.
+It checks other effects directly and names any missing evidence.
+The [selection guide](.cursor/skills/qa/references/strategy.md) applies to unfamiliar domains.
 
 ## Connect your agent
 
@@ -11,7 +15,7 @@ Install Node 22.18 or later and Git. Choose one connection per client.
 
 - [Install in VS Code](https://insiders.vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522qa-framework%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522--yes%2522%252C%2522github%253Asiarhei-zavadski%252FqaFramework%2522%252C%2522mcp%2522%255D%257D). Review the command in the editor and approve it.
 - For Codex, run `codex mcp add qa-framework -- npx --yes github:siarhei-zavadski/qaFramework mcp`.
-- For Claude Code or Cursor, use the [plugin installer](#install-in-other-projects) for native skills and subagents.
+- For Claude Code or Cursor, use the [plugin installer](#install-in-other-projects) for the native skill and subagents.
 - For other clients with local MCP support, start a stdio server with the command below.
 
 ```bash
@@ -34,30 +38,42 @@ The command starts the server without a checkout or a separate API key.
 
 ### Start a QA review
 
-Select the `qa` prompt and supply the requirement. If the client only supports
-tools, give the agent this instruction.
+Use the single `qa` skill or MCP prompt. Give it a link, ID, text or export and the result you need.
+For a client with tools only, ask the agent to start with `qa_workflow` without arguments.
 
-> Use qa_workflow for this requirement. Apply the project rules. Generate
-> checks with qa_check. Report issues, evidence and untested claims first.
+> Use qa to review this MR against the linked ticket and existing cases.
+> Show the most important failures and gaps first.
 
-| Mode | The agent starts with | Review |
-| --- | --- | --- |
-| `design` (default) | Requirement text, ticket or contract | Boundaries, partitions, interactions and outcomes |
-| `repo` | Project instructions, schemas, tests and CI | Component risks, evidence and gaps |
-| `change` | Requirement, base contracts and a diff | Selected checks, behavior changes and a verdict |
+The same approach applies beyond these examples.
 
-The host model reads the sources it can access. It uses the skills and review
-checklists from `qa_workflow`. It selects boundary value analysis (BVA),
-equivalence partitioning (EP), pairwise or t-wise combinations and decision
-tables.
+| Example input | What the agent checks |
+| --- | --- |
+| Jira or other ticket | Acceptance criteria, contradictions, boundaries, exceptions and missing outcomes |
+| TestRail or other test case | Preconditions, steps, assertions, coverage of the original suite and missing checks |
+| MR, PR or patch | Base contracts, changed lines, affected tests and evidence at the reviewed revision |
+| UI, API or data | Visible state, response, side effects and data invariants |
+| Pipeline or AWS configuration | Required and forbidden paths, planned and effective state, evidence for the correct environment |
+| Several sources | One map from each claim to the original cases, changes, results and gaps |
 
-It calls `qa_check` with an inline spec. This works without project
-file access. In that case, supply the relevant contracts and rules in the
-conversation. Remove secrets and personal data first.
+The host model reads links with its authorized tools. The QA server does not connect to trackers or cloud accounts.
+If a link is private, use a connected reader or supply a redacted export.
+The agent can analyze a requirement without code. A case alone supports a quality review.
+An independent requirement is necessary to judge whether the case specifies the correct behavior.
+
+The agent separates requirements from examples and implementation details.
+It selects [checks and tools](.cursor/skills/qa/references/strategy.md) by the failure they can detect.
+For input domains it uses equivalence partitioning, boundary value analysis, decision tables and pairwise or t-wise combinations.
+For other claims it checks direct evidence or identifies the missing observation.
+Review does not update a tracker, start a deployment or change cloud resources.
+
+The MCP default `auto` returns the [entry](.cursor/skills/qa/SKILL.md).
+The agent requests one reference at a time with `qa_workflow`, for example `{"section":"requirements"}`.
+Use `guide brief` or `qa_workflow` with `{"mode":"brief"}` for a standalone prompt without tools.
+Use `guide section fields` for a single reference. Explicit `design`, `repo` and `change` modes still return full guides.
 
 ### Use a prompt or a pipeline without MCP
 
-Send the output of `guide` and your requirement to the model. Ask it for
+Send the output of `guide` and your requirement to the model. The CLI default is `design`. Use `guide auto` only with access to the references. Ask it for
 a JSON request with a `spec` field. Pass that request to `check` on stdin.
 Send the result back to the model for review.
 
@@ -96,8 +112,36 @@ The comparison checks the type and value. The framework never runs your
 system in `check`. Full model coverage alone gives no evidence that your
 system passed.
 
-If the MCP response exceeds 100,000 characters, `qa_check` can return
-`omittedCases` with the findings. Use the CLI for the full result.
+Set `revision` on generation. Return it and the original `suiteId` when you compare observations.
+The example above is `unbound`. Verify its provenance before drawing conclusions.
+
+Use rule `confidence` and field `invalidConfidence` for assumptions, unknowns or conflicting sources.
+Automatic negatives default to unknown. Explicit invalid values and declared rules default to confirmed.
+Inspect `summary.inconclusive` for unresolved comparisons.
+
+Above 100,000 characters MCP returns counts and a `truncated` flag. Use the CLI for full details.
+
+### Audit existing cases without a checkout
+
+Give `qa_check` or `check` a spec and a `verify` array of mapped cases.
+Keep the original case IDs. You can give each rule optional `claimIds` to trace outcomes to their source.
+The [audit example](.cursor/skills/qa/references/checks.md) shows a wrong assertion and a missing rule.
+Review `summary.conflicts`, skipped cases, missing assertions and uncovered rules separately.
+
+For formulas, the tool checks model samples and supplied inputs. It never credits samples as original cases or treats an audit as execution.
+
+### Follow each requirement through review
+
+Use [the plan example](.cursor/skills/qa/references/plan.md) with `qa_plan` or run the following command.
+
+```bash
+npx --yes github:siarhei-zavadski/qaFramework plan < plan.json
+```
+
+The host interprets the source and lists authorized capabilities. The planner ranks claims and tracks checks, assertions, results and independent challenges.
+It never calls the target or discovers missing source clauses by itself. Compare the inventory with the original after each revision.
+
+For audits, inspect `assertions` separately from input hits. An unreachable rule fails validation. An empty positive domain triggers a warning.
 
 ## Use a local checkout
 
@@ -109,7 +153,7 @@ npm ci
 ```
 
 Open the repo in Claude Code, Cursor or an agent that reads `AGENTS.md`.
-In Claude Code, the skills and subagents load from `.claude/`, which has
+In Claude Code, the skill and subagents load from `.claude/`, which has
 symlinks to `.cursor/`.
 - **Plugin also installed:** if you also installed the plugin, set
   `{"enabledPlugins": {"qa-framework@siarhei-zavadski": false}}` in `.claude/settings.local.json` here.
@@ -143,10 +187,9 @@ more failure domains:
   example schemas, migrations, API contracts and config layers
 - one real sample record or log line, with secrets and personal data removed
 
-If an item is missing, it becomes an open question. The agent never invents
-a value.
+If a missing item affects a check, the agent records a gap. It never invents a value.
 
-The agent follows `AGENTS.md` and the `generating-test-cases` skill. It
+For local test design, the agent follows `AGENTS.md` and the `qa` skill. It
 records the context of the requirement in `generated/<feature>/context.md`,
 writes `generated/<feature>/spec.json` and runs the CLI. Then
 `test-spec-reviewer` checks the spec.
@@ -172,14 +215,12 @@ node src/pairwise.ts --spec spec.example.json
 node src/bva.ts --name price --min 0.01 --max 999.99 --step 0.01
 ```
 
-The spec format and the full workflow are in
-[`.cursor/skills/generating-test-cases/SKILL.md`](.cursor/skills/generating-test-cases/SKILL.md).
+See the [spec format](.cursor/skills/qa/references/design.md) and the [QA workflow](.cursor/skills/qa/SKILL.md).
 
 ## Install in other projects
 
-The repo is a Claude Code and Cursor plugin. It has the three skills, the
-three subagents and the `qa-framework` MCP server. The server has the `qa` prompt and five tools.
-Use `qa_workflow` and `qa_check` for inline work. For local files, use `bva`, `ep` and `pairwise`.
+The repo is a Claude Code and Cursor plugin. It has one `qa` skill, three subagents and the `qa-framework` MCP server. The server has the `qa` prompt and six tools.
+Use `qa_workflow`, `qa_plan` and `qa_check` for inline work. For local files, use `bva`, `ep` and `pairwise`.
 
 The MCP server runs the CLI in your project. The plugin needs Node 22.18 or
 later and `git` on `PATH`. It does not need `npm ci`.
@@ -195,6 +236,10 @@ one real Claude Code prompt. Flags: `--claude`, `--cursor`,
 `--scope user|local|project`, `--cursor-mode config|plugin`, `--yes`,
 `--dry-run`.
 
+When you upgrade from 0.4, replace the three old skill names in your prompts with `qa`.
+In the Claude Code plugin, use `qa-framework:qa`. For Cursor links, use `npx github:siarhei-zavadski/qaFramework update --cursor`.
+The installer leaves unrelated skills in place.
+
 ### Claude Code by hand
 
 ```
@@ -207,7 +252,7 @@ Code 2.1.292 or later.
 
 - **Scope:** the default `user` scope applies to all your projects. Add
   `--scope local` to enable the plugin only for you in one project.
-- **Names:** skills and subagents have the `qa-framework:` namespace, for
+- **Names:** the skill and subagents have the `qa-framework:` namespace, for
   example `qa-framework:test-spec-reviewer`.
 - **Desktop app:** start a new session to get the MCP tools.
 
@@ -238,9 +283,11 @@ Company-managed Cursor usually blocks local plugins with the admin setting
 config of Cursor by default:
 
 - It adds a `qa-framework` server to `~/.cursor/mcp.json`.
-- It links the skills into `~/.cursor/skills/` and the subagents into
+- It links the skill into `~/.cursor/skills/` and the subagents into
   `~/.cursor/agents/`.
 
+A conflicting skill path stops installation or update before migration. Cleanup of old links follows checks of the runtime files, skill and MCP.
+The installer tests both inline workers with synthetic data.
 The links point to a clone in `~/.cursor/qa-framework`. The `update` command
 pulls that clone.
 
@@ -254,6 +301,9 @@ Third-Party Plugins, Skills, and Other Configs". If Cursor then shows
 qa-framework two times, turn that setting off.
 
 ## Development
+
+Use [the QA evaluation requests](evals/qa.md) to compare how models select tools and find gaps.
+These checks use synthetic examples and need no live account.
 
 ```bash
 npm test && npm run typecheck && npm run format:check

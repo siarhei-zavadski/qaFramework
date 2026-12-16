@@ -19,6 +19,8 @@ export interface Report {
   newTuplesPerCase: number[];
   lowerBound: number;
   uncovered: string[];
+  /** Includes missing tuples omitted by a bounded transport. */
+  uncoveredCount?: number;
 }
 
 /** Candidate rows tried per generated row; more is smaller but slower. */
@@ -336,6 +338,7 @@ export function report(
   rows: Partial<Row>[],
   strength: number,
   excluded?: Excluded,
+  detailBudget = Infinity,
 ): Report {
   const size = Math.min(strength, Object.keys(domains).length);
   const {fields, groups, open, totalTuples, lowerBound} = tupleIndex(
@@ -351,14 +354,19 @@ export function report(
     return cover(groups, open, digits);
   });
   const uncovered: string[] = [];
+  let missing = 0;
   const digits: number[] = [];
   for (const group of groups) {
     for (const id of pending(group, open)) {
+      missing++;
+      if (detailBudget <= 0) continue;
       decode(group, id, digits);
       const cells = group.fields.map(({name, index, values}) =>
         cell(name, values[digits[index]]),
       );
-      uncovered.push(cells.sort().join(' & '));
+      const line = cells.sort().join(' & ');
+      detailBudget -= line.length + 1;
+      if (detailBudget >= 0) uncovered.push(line);
     }
   }
   return {
@@ -368,5 +376,6 @@ export function report(
     newTuplesPerCase,
     lowerBound,
     uncovered,
+    ...(missing > uncovered.length && {uncoveredCount: missing}),
   };
 }
