@@ -41,6 +41,8 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skill, agents by file, inline MCP server) and its marketplace with one plugin |
 | `.claude/skills`, `.claude/agents` | Symlinks to `.cursor/` for Claude Code use in this repo |
 | `installer/` | `qa-framework.mjs` selects `setup.mjs` for installation or `portable.mjs` for `mcp`, `guide`, `plan` and `check`. Keep the runtime file list current. Use plain `.mjs` because Node refuses type stripping under `node_modules`. |
+| `installer/detect.mjs`, `installer/plan*.mjs` | Read host state and plan the steps for Claude Code and Cursor. |
+| `installer/execute.mjs`, `installer/verify.mjs`, `installer/doctor.mjs` | Apply steps, check the installed workers before cleanup and diagnose problems. |
 
 ## Commands
 
