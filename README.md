@@ -307,6 +307,7 @@ These checks use synthetic examples and need no live account.
 
 ```bash
 npm test && npm run typecheck && npm run format:check
+npm test -- qa    # run one group from tests/
 npm run setup    # install from this checkout instead of GitHub
 ```
 

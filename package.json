@@ -20,8 +20,8 @@
     "eval": "node src/evaluate.ts",
     "setup": "node installer/qa-framework.mjs",
     "typecheck": "tsc",
-    "format": "prettier --write src installer fixtures spec.example.json",
-    "format:check": "prettier --check src installer fixtures spec.example.json"
+    "format": "prettier --write src tests installer fixtures spec.example.json",
+    "format:check": "prettier --check src tests installer fixtures spec.example.json"
   },
   "devDependencies": {
     "@types/node": "^26.6.3",

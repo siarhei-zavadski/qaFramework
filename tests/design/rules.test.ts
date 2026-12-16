@@ -1,0 +1,250 @@
+/** @fileoverview Decision tables, masking and boundary mutants. */
+
+import assert from 'node:assert/strict';
+import {generateCases, maskWarnings, validDomains} from '../../src/pairwise.ts';
+import {matchRule, rowsForRules, uncoveredRules} from '../../src/rules.ts';
+import {parseSpec} from '../../src/spec.ts';
+import {load, valuesOf} from '../helpers.ts';
+
+// A complete decision table needs no catch-all.
+const complete = parseSpec({
+  fields: [{name: 'plan', type: 'enum', values: ['basic', 'pro']}],
+  rules: [
+    {when: {plan: 'basic'}, expected: '=10'},
+    {when: {plan: 'pro'}, expected: 'twenty'},
+  ],
+});
+assert.deepEqual(
+  generateCases(valuesOf(complete), complete)
+    .filter(c => c.valid)
+    .map(c => [c.input.plan, c.expected, c.formula]),
+  [
+    ['basic', 10, '10'],
+    ['pro', 'twenty', undefined],
+  ],
+);
+const priceCalc = load('fixtures/price-calculation.spec.json');
+// Rules: every rule is covered, and the cases kill boundary mutants of the
+// test-design.org price calculation, including those inside the 3-field R5
+// that plain pairwise misses.
+const priceCases = generateCases(valuesOf(priceCalc), priceCalc);
+assert.deepEqual(
+  uncoveredRules(
+    priceCalc,
+    priceCases.map(c => c.input),
+  ),
+  [],
+);
+// A value in no valid partition decides no rule that names it, so an
+// off-step price can't credit `{card: yes}`, while a `-` weight still
+// credits the catch-all for a mid price without a card.
+assert.equal(
+  uncoveredRules(priceCalc, [{price: 250.05, weight: 2.5, card: true}]).length,
+  priceCalc.rules.length,
+);
+assert.deepEqual(
+  uncoveredRules(priceCalc, [{price: 150, weight: '-', card: false}]),
+  priceCalc.rules.slice(0, -1),
+);
+interface PriceLogic {
+  high: (price: number) => boolean;
+  cheap: (price: number) => boolean;
+  heavy: (weight: number) => boolean;
+  r5High: (price: number) => boolean;
+  r5Light: (weight: number) => boolean;
+}
+const correct: PriceLogic = {
+  high: p => p >= 200,
+  cheap: p => p <= 100,
+  heavy: w => w >= 5,
+  r5High: p => p >= 200,
+  r5Light: w => w < 5,
+};
+function pricePaid(
+  logic: PriceLogic,
+  price: number,
+  weight: number,
+  card: boolean,
+) {
+  let goods = logic.high(price) ? 0.9 * price : price;
+  if (card) goods *= 0.97;
+  const delivery = logic.heavy(weight) && logic.cheap(price) ? weight : 0;
+  const total =
+    card && logic.r5High(price) && logic.r5Light(weight)
+      ? 0.85 * price
+      : goods + delivery;
+  // toPrecision drops float noise so 170.85 rounds up, like formula round().
+  return Math.round(Number((total * 10).toPrecision(12))) / 10;
+}
+const mutants: Record<string, Partial<PriceLogic>> = {
+  'R1 price > 200': {high: p => p > 200},
+  'R3 price < 100': {cheap: p => p < 100},
+  'R2 weight > 5': {heavy: w => w > 5},
+  'R5 price > 200': {r5High: p => p > 200},
+  'R5 weight <= 5': {r5Light: w => w <= 5},
+  'R5 weight < 6': {r5Light: w => w < 6},
+  'R5 weight < 4': {r5Light: w => w < 4},
+};
+for (const [name, change] of Object.entries(mutants)) {
+  const mutant = {...correct, ...change};
+  const killed = priceCases.some(({valid, input: {price, weight, card}}) => {
+    if (!valid || typeof price !== 'number' || typeof weight !== 'number') {
+      return false;
+    }
+    const paysByCard = card === true;
+    return (
+      pricePaid(mutant, price, weight, paysByCard) !==
+      pricePaid(correct, price, weight, paysByCard)
+    );
+  });
+  assert.ok(killed, `mutant "${name}" survives the price-calculation cases`);
+}
+// The fixture's formulas compute what the price logic pays.
+for (const {valid, expected, input} of priceCases) {
+  const {price, weight, card} = input;
+  if (!valid || typeof price !== 'number' || typeof weight !== 'number') {
+    continue;
+  }
+  assert.equal(
+    expected,
+    pricePaid(correct, price, weight, card === true),
+    JSON.stringify(input),
+  );
+}
+const shadowed = parseSpec({
+  fields: [{name: 'x', type: 'enum', values: ['a']}],
+  rules: [{expected: 'first'}, {expected: 'never'}],
+});
+assert.throws(
+  () => generateCases(valuesOf(shadowed), shadowed),
+  /can never match/,
+);
+// Rule 1 captures rule 2's probes at low prices; switching tier frees them,
+// so rule 2 keeps the probe at price=100 that kills the mutant `price >= 100`.
+const claim = parseSpec({
+  fields: [
+    {
+      name: 'price',
+      type: 'number',
+      step: 0.1,
+      partitions: [
+        {label: 'low', min: 0, max: 100},
+        {label: 'high', min: 200, max: 300},
+      ],
+    },
+    {name: 'tier', type: 'enum', values: ['vip', 'std']},
+    {name: 'card', type: 'enum', values: ['yes', 'no']},
+  ],
+  rules: [
+    {when: {price: 'low', tier: 'vip'}, expected: 'R1'},
+    {when: {price: 'high', card: 'yes'}, expected: 'R2'},
+    {when: {}, expected: 'R3'},
+  ],
+});
+assert.ok(
+  rowsForRules(claim, validDomains(valuesOf(claim)), []).some(
+    row => row.price === 100 && row.tier === 'std' && row.card === 'yes',
+  ),
+  'rule 2 has no probe at price=100 outside rule 1',
+);
+assert.throws(
+  () => rowsForRules(claim, {tier: ['vip', 'std'], card: ['yes', 'no']}, []),
+  /rule 1: price has no generated values/,
+);
+// `when` takes a label list: it matches either label, escapes an earlier rule
+// through its other label, and still reports shadowing and gaps.
+const plans = (rules: object[]) =>
+  parseSpec({
+    fields: [
+      {name: 'plan', type: 'enum', values: ['basic', 'pro', 'free']},
+      {name: 'n', type: 'number', min: 0, max: 9, step: 1},
+    ],
+    rules,
+  });
+const anyPlan = plans([
+  {when: {plan: 'basic'}, expected: 'b'},
+  {when: {plan: ['basic', 'pro']}, expected: 'paid'},
+  {when: {}, expected: 'free'},
+]);
+assert.equal(matchRule(anyPlan, {plan: 'pro', n: 1})?.expected, 'paid');
+assert.equal(matchRule(anyPlan, {plan: 'free', n: 1})?.expected, 'free');
+const anyPlanCases = generateCases(valuesOf(anyPlan), anyPlan);
+assert.ok(
+  anyPlanCases.some(c => c.valid && c.expected === 'paid'),
+  'rule 2 escapes rule 1 through plan=pro',
+);
+const proShadowed = plans([
+  {when: {plan: ['basic', 'pro']}, expected: 'paid'},
+  {when: {plan: 'pro'}, expected: 'never'},
+  {when: {}, expected: 'free'},
+]);
+assert.throws(
+  () => generateCases(valuesOf(proShadowed), proShadowed),
+  /rule 2 \(never\) can never match/,
+);
+assert.throws(
+  () => plans([{when: {plan: ['basic', 'pro']}, expected: 'paid'}]),
+  /no rule matches .*plan=free/,
+);
+assert.throws(
+  () =>
+    plans([
+      {when: {plan: []}, expected: 'e'},
+      {when: {}, expected: 'f'},
+    ]),
+  /plan needs a label or a non-empty list/,
+);
+
+// Negatives start from the first declared valid partition, not the lowest.
+const highFirst = parseSpec({
+  fields: [
+    {
+      name: 'n',
+      type: 'number',
+      step: 1,
+      partitions: [
+        {label: 'high', min: 100, max: 200},
+        {label: 'low', min: 0, max: 99},
+      ],
+    },
+    {name: 'm', type: 'enum', values: ['a', 'b'], invalid: ['zz']},
+  ],
+});
+for (const c of generateCases(valuesOf(highFirst), highFirst)) {
+  if (!c.valid && c.fault?.startsWith('m:')) {
+    assert.ok(Number(c.input.n) >= 100, JSON.stringify(c.input));
+  }
+}
+
+// Masking warnings: a valid partition no earlier rule names that never
+// reaches the catch-all, and a base row decided by another rule.
+const masked = parseSpec({
+  fields: [
+    {name: 'm', type: 'enum', values: ['a', 'b']},
+    {name: 'c', type: 'enum', values: ['x', 'y']},
+  ],
+  rules: [
+    {when: {m: 'a'}, expected: 'A'},
+    {when: {}, expected: 'D'},
+  ],
+});
+assert.deepEqual(
+  maskWarnings(
+    masked,
+    [
+      {m: 'a', c: 'x'},
+      {m: 'a', c: 'y'},
+      {m: 'b', c: 'x'},
+    ],
+    {m: 'a', c: 'x'},
+  ),
+  [
+    'warning: negative base row matches rule 1 (A), not the catch-all',
+    'warning: c=y never reaches the catch-all (D)',
+  ],
+);
+// A complete table has no catch-all, so its last rule is no reference.
+assert.deepEqual(
+  maskWarnings(complete, [{plan: 'basic'}], {plan: 'basic'}),
+  [],
+);

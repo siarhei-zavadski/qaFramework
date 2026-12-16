@@ -31,11 +31,11 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 | `src/guide.ts`, `src/workflow.ts` | The QA guide, reference sections, inline audits and comparisons |
 | `src/plan.ts` | Claim inventory, capabilities, evidence and review keys |
 | `src/evaluate.ts`, `evals/` | Offline requests and scoring for model comparisons |
-| `src/check.ts` | Self-check (`npm test`) |
+| `src/check.ts`, `tests/` | Run all tests with `npm test` or one group with `npm test -- qa`. |
 | `fixtures/` | Tracked acceptance data: test-design.org exercises and adapter examples |
 | `spec.example.json` | Minimal spec for the self-check |
 | `.cursor/skills/`, `.cursor/agents/` | The single qa skill, its references and the agents `test-case-designer`, `test-spec-reviewer` and `change-judge` |
-| `.cursor/rules/typescript-style.mdc` | Code style for `src/**/*.ts` and `installer/*.mjs` |
+| `.cursor/rules/typescript-style.mdc` | Code style for `tests/**/*.ts`, `src/**/*.ts` and `installer/*.mjs` |
 | `.cursor/rules/writing-ste.mdc` | STE rules and glossary for the docs, skills, agents and rules |
 | `.cursor-plugin/plugin.json`, `mcp.json` | Cursor plugin manifest |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skill, agents by file, inline MCP server) and its marketplace with one plugin |
