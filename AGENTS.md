@@ -20,13 +20,11 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 
 | Path | Purpose |
 | --- | --- |
-| `src/spec.ts` | Spec model, JSON validation, `FIELD_TYPES`, CLI helpers |
-| `src/design/inputs.ts` | Default sample order, merged values and valid domains |
-| `src/bva.ts`, `src/ep.ts` | Value techniques, one CLI for each |
-| `src/pairwise.ts` | t-wise generation, negative cases, `--verify`, `--adapter`. `--adapter` is for the CLI only, because it imports local JS. Never add it to `src/mcp.ts`. |
-| `src/tuples.ts` | Tuple index, field combinations, positive rows and coverage reports |
-| `src/rules.ts` | Decision-table outcomes and rule coverage |
-| `src/formula.ts` | `=` formulas, without eval |
+| `src/model/` | Scalar values, field types, formulas and spec validation in memory |
+| `src/design/` | EP and BVA samples, tuples, rules, generation and negative cases |
+| `src/cli/` | CLI options, file access, coverage reports and the local JS adapter |
+| `src/bva.ts`, `src/ep.ts`, `src/pairwise.ts` | Public commands and exports. Keep `--adapter` in the trusted CLI only. |
+| `src/spec.ts`, `src/formula.ts`, `src/rules.ts`, `src/tuples.ts` | Public imports for existing callers |
 | `src/mcp.ts` | Stdio MCP server with the `qa` prompt, `qa_workflow`, `qa_plan`, `qa_check`, `bva`, `ep` and `pairwise`. File paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
 | `src/guide.ts`, `src/workflow.ts` | The QA guide, reference sections, inline audits and comparisons |
 | `src/plan.ts` | Claim inventory, capabilities, evidence and review keys |

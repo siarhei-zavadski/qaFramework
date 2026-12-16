@@ -5,7 +5,7 @@
 
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {paramsFromSpec, validDomains, type Domains} from './design/inputs.ts';
+import {paramsFromSpec, validDomains} from './design/inputs.ts';
 import {plan} from './plan.ts';
 import {workflowGuide} from './guide.ts';
 import {
@@ -30,7 +30,7 @@ import {
   type Value,
 } from './spec.ts';
 
-type Row = Record<string, Value>;
+import type {Row, Domains} from './model/values.ts';
 
 interface Finding {
   severity: 'error' | 'warning' | 'gap';

@@ -1,11 +1,11 @@
 /** @fileoverview Select and combine the input samples for a test model. */
 
-import {analyzeBoundaries} from '../bva.ts';
-import {analyzePartitions} from '../ep.ts';
-import type {Item, Result, Spec, Value} from '../spec.ts';
+import {analyzeBoundaries} from './bva.ts';
+import {analyzePartitions} from './ep.ts';
+import type {Item, Result, Spec} from '../model/spec.ts';
+import type {Domains, Value} from '../model/values.ts';
 
 export type Params = Record<string, Item[]>;
-export type Domains = Record<string, Value[]>;
 
 /** Keep EP first. The order determines the representative and case IDs. */
 export function paramsFromSpec(spec: Spec): Params {

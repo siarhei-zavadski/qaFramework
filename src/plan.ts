@@ -1,6 +1,11 @@
 /** @fileoverview Evidence ledger for a host model. No tool execution or persistent state. */
 import {createHash} from 'node:crypto';
-import {isRecord, isValue, parseConfidence, type Value} from './spec.ts';
+import {
+  isRecord,
+  isValue,
+  parseConfidence,
+  type Value,
+} from './model/values.ts';
 
 function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');

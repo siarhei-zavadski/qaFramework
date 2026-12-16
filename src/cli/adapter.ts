@@ -1,0 +1,141 @@
+/** @fileoverview Load a local adapter and check its system inputs for lost faults. */
+
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {isRecord, isValue, type Row} from '../model/values.ts';
+import type {Case} from '../design/generate.ts';
+
+function isPlainObject(x: unknown): x is Record<string, unknown> {
+  return (
+    isRecord(x) && [Object.prototype, null].includes(Object.getPrototypeOf(x))
+  );
+}
+
+/** How a value that is not JSON shows in an error: `NaN`, `undefined`, `a Map`. */
+function describe(value: unknown): string {
+  if (typeof value === 'number' || value === undefined) return String(value);
+  const name: unknown = Object.getPrototypeOf(Object(value))?.constructor?.name;
+  return typeof name === 'string' && name ? `a ${name}` : typeof value;
+}
+
+/** The first item of `value` that is not JSON, as `events.0.qty is NaN`. */
+function findNonJson(
+  value: unknown,
+  path: string,
+  parents = new Set<unknown>(),
+): string | undefined {
+  if (isValue(value)) return undefined;
+  if (!Array.isArray(value) && !isPlainObject(value)) {
+    return `${path} is ${describe(value)}`;
+  }
+  if (parents.has(value)) return `${path} is circular`;
+  parents.add(value);
+  const items = Array.isArray(value)
+    ? Array.from(value).entries()
+    : Object.entries(value);
+  for (const [key, item] of items) {
+    const found = findNonJson(
+      item,
+      path ? `${path}.${key}` : `${key}`,
+      parents,
+    );
+    if (found) return found;
+  }
+  parents.delete(value);
+  return undefined;
+}
+
+/**
+ * Spec fields that keep their name in the system input but get another value
+ * from toInput: one line for each field, plus a warning for each negative case
+ * whose faulty value changes, because its fault may not reach the system.
+ */
+function changedValues(
+  cases: Case[],
+  systemCases: {input: Record<string, unknown>}[],
+): string[] {
+  interface ChangeSummary {
+    count: number;
+    ids: string[];
+  }
+  const moved = new Map<string, ChangeSummary>();
+  const warnings: string[] = [];
+  for (const [index, testCase] of cases.entries()) {
+    const system = systemCases[index].input;
+    for (const [name, value] of Object.entries(testCase.input)) {
+      if (!Object.hasOwn(system, name) || system[name] === value) continue;
+      if (testCase.fault?.startsWith(`${name}: `)) {
+        warnings.push(
+          `warning: ${testCase.id}: toInput changes the faulty value ${name} from ${JSON.stringify(value)} to ${JSON.stringify(system[name])}`,
+        );
+      } else {
+        let summary = moved.get(name);
+        if (!summary) {
+          summary = {count: 0, ids: []};
+          moved.set(name, summary);
+        }
+        summary.count++;
+        if (summary.ids.length < 5) summary.ids.push(testCase.id);
+      }
+    }
+  }
+  return [
+    ...[...moved].map(
+      ([name, {count, ids}]) =>
+        `toInput changes ${name} in ${count} of ${cases.length} cases: ${ids.join(', ')}${count > ids.length ? ', ...' : ''}`,
+    ),
+    ...warnings,
+  ];
+}
+
+/** Only the trusted CLI can load local JavaScript. */
+export async function adaptCases(adapter: string, cases: Case[], base?: Row) {
+  const mod: unknown = await import(pathToFileURL(resolve(adapter)).href);
+  const toInput = isRecord(mod) ? mod.toInput : undefined;
+  if (typeof toInput !== 'function') {
+    throw new Error(`${adapter}: must export function toInput(row)`);
+  }
+  const adapt = (row: Row, id: string): Record<string, unknown> => {
+    try {
+      const out: unknown = toInput({...row});
+      if (!isPlainObject(out)) {
+        let got = isValue(out) ? JSON.stringify(out) : describe(out);
+        if (Array.isArray(out)) got = 'an array';
+        throw new Error(
+          `toInput must return a JSON object (it returned ${got})`,
+        );
+      }
+      const nonJson = findNonJson(out, '');
+      if (nonJson) {
+        throw new Error(`toInput must return a JSON object (${nonJson})`);
+      }
+      return out;
+    } catch (e) {
+      throw new Error(`${id}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const systemCases = cases.map(c => ({
+    ...c,
+    input: adapt(c.input, c.fault ? `${c.id} (${c.fault})` : c.id),
+  }));
+  const validInputs = new Map<string, string>([
+    ...systemCases
+      .filter(c => c.valid)
+      .map((c): [string, string] => [JSON.stringify(c.input), c.id]),
+  ]);
+  if (base) {
+    validInputs.set(JSON.stringify(adapt(base, 'base row')), 'base row');
+  }
+  for (const c of systemCases) {
+    const match = !c.valid
+      ? validInputs.get(JSON.stringify(c.input))
+      : undefined;
+    if (match) {
+      throw new Error(
+        `${c.id}: toInput maps the negative case (${c.fault}) onto a valid row (${match}), which hides its fault`,
+      );
+    }
+  }
+
+  return {systemCases, warnings: changedValues(cases, systemCases)};
+}

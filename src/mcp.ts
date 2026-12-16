@@ -9,7 +9,8 @@ import {existsSync, lstatSync, realpathSync} from 'node:fs';
 import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {sectionNames, workflowGuide} from './guide.ts';
-import {inputOptions, isRecord, isValue} from './spec.ts';
+import {inputOptions} from './cli/io.ts';
+import {isRecord, isValue} from './model/values.ts';
 
 interface InputSchema {
   type: 'object';
