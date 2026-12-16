@@ -48,6 +48,18 @@ const RUNTIME = [
   'fixtures/usage-limit.spec.json',
 ];
 
+/** Use the same inventory for migration and for the npx runtime. @param {string} root */
+export function hasRuntime(root) {
+  try {
+    return RUNTIME.every(file => {
+      const info = lstatSync(join(root, file));
+      return info.isFile() && info.size > 0;
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** @param {string} source */
 function runtimeFile(source) {
   const path = relative(ROOT, source).split(sep).join('/');

@@ -203,10 +203,11 @@ export function baseRow(domains: Domains, spec?: Spec): Row {
   const base: Row = {};
   for (const [name, values] of Object.entries(domains)) {
     const field = spec?.fields.find(f => f.name === name);
-    base[name] =
-      (field &&
-        values.find(v => partitionOf(field, v)?.label === field.firstValid)) ??
-      values[0];
+    // null may be the representative of an explicitly valid partition.
+    const first =
+      field &&
+      values.find(v => partitionOf(field, v)?.label === field.firstValid);
+    base[name] = first === undefined ? values[0] : first;
   }
   return base;
 }

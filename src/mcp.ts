@@ -488,7 +488,7 @@ function handle(method: unknown, params: Record<string, unknown>): unknown {
         capabilities: {tools: {}, prompts: {}},
         instructions:
           'For QA tasks start with the qa prompt or call qa_workflow without arguments. Follow its steps once. Reuse existing specs and report untested claims separately.',
-        serverInfo: {name: 'qa-framework', version: '0.5.3'},
+        serverInfo: {name: 'qa-framework', version: '0.5.4'},
       };
     case 'ping':
       return {};

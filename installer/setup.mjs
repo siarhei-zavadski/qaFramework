@@ -30,6 +30,7 @@ import {
 } from 'node:path';
 import {createInterface} from 'node:readline/promises';
 import {fileURLToPath} from 'node:url';
+import {hasRuntime} from './portable.mjs';
 
 export const PLUGIN = 'qa-framework';
 export const MARKETPLACE = 'siarhei-zavadski';
@@ -945,7 +946,7 @@ function needsGit(env, steps) {
 
 /** @param {Env} env */
 function noManifests(env) {
-  return `Incomplete QA installation at ${env.root} or ${env.source}. Check the plugin manifests, src/mcp.ts and .cursor/skills/qa/SKILL.md.`;
+  return `Incomplete QA installation at ${env.root} or ${env.source}. Check the plugin manifests, runtime files and QA skill references.`;
 }
 
 /**
@@ -1328,7 +1329,7 @@ export function detect(options) {
       dir =>
         existsSync(join(dir, '.claude-plugin', 'marketplace.json')) &&
         existsSync(join(dir, '.cursor-plugin', 'plugin.json')) &&
-        existsSync(join(dir, 'src', 'mcp.ts')) &&
+        hasRuntime(dir) &&
         hasQaEntry(join(dir, '.cursor', 'skills', 'qa')),
     ),
     source,
@@ -1721,13 +1722,24 @@ function readLocalPluginPolicy() {
 }
 
 /**
- * Lists the server's tools; verify the file and inline tools.
+ * Exercise the guide and inline workers on synthetic data before cleanup.
  * @param {McpServer} server
  * @returns {Result}
  */
 export function probe(server) {
   const rpc = (/** @type {number} */ id, /** @type {string} */ method) =>
     JSON.stringify({jsonrpc: '2.0', id, method, params: {}});
+  const call = (
+    /** @type {number} */ id,
+    /** @type {string} */ name,
+    /** @type {object} */ args,
+  ) =>
+    JSON.stringify({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: {name, arguments: args},
+    });
   const child = spawnSync(server.command, server.args, {
     encoding: 'utf8',
     timeout: 30_000,
@@ -1740,11 +1752,23 @@ export function probe(server) {
       }),
       JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}),
       rpc(2, 'tools/list'),
-      JSON.stringify({
-        jsonrpc: '2.0',
-        id: 3,
-        method: 'tools/call',
-        params: {name: 'qa_workflow', arguments: {}},
+      call(3, 'qa_workflow', {}),
+      call(4, 'qa_check', {
+        spec: {
+          fields: [{name: 'sample', type: 'enum', values: ['ok'], invalid: []}],
+        },
+      }),
+      call(5, 'qa_plan', {
+        revision: 'probe',
+        claims: [
+          {
+            id: 'sample',
+            source: 'probe',
+            statement: 'Check availability',
+            confidence: 'unknown',
+            risk: 'low',
+          },
+        ],
       }),
     ].join('\n'),
   });
@@ -1758,6 +1782,8 @@ export function probe(server) {
   let names = [];
   let initialized = false;
   let hasGuide = false;
+  let hasCheck = false;
+  let hasPlan = false;
   for (const line of (child.stdout ?? '').split('\n')) {
     /** @type {unknown} */
     let message;
@@ -1794,6 +1820,30 @@ export function probe(server) {
             c.text.includes('qa_check'),
         );
     }
+    if (
+      (message.id === 4 || message.id === 5) &&
+      isRecord(message.result) &&
+      !message.result.isError
+    ) {
+      const content = message.result.content;
+      const first = Array.isArray(content) ? content[0] : undefined;
+      if (isRecord(first) && typeof first.text === 'string') {
+        try {
+          /** @type {unknown} */
+          const reply = JSON.parse(first.text);
+          if (isRecord(reply) && isRecord(reply.summary)) {
+            if (message.id === 4)
+              hasCheck =
+                reply.summary.positive === 1 && reply.summary.negative === 0;
+            else
+              hasPlan =
+                reply.summary.claims === 1 && reply.verdict === 'unverified';
+          }
+        } catch {
+          return {ok: false, message: 'Invalid QA worker response'};
+        }
+      }
+    }
     const tools = isRecord(result) ? result.tools : undefined;
     if (Array.isArray(tools)) {
       names = tools.map(t => (isRecord(t) ? String(t.name) : ''));
@@ -1802,6 +1852,8 @@ export function probe(server) {
   const missing = TOOLS.filter(tool => !names.includes(tool));
   if (!initialized) missing.push('MCP initialization');
   if (!hasGuide) missing.push('QA guide');
+  if (!hasCheck) missing.push('qa_check response');
+  if (!hasPlan) missing.push('qa_plan response');
   return missing.length
     ? {
         ok: false,
@@ -1818,6 +1870,7 @@ export function probe(server) {
  * @returns {Result}
  */
 export function handshake(root, harness) {
+  if (!hasRuntime(root)) return {ok: false, message: 'Incomplete QA runtime'};
   const manifest =
     harness === 'claude'
       ? readJson(join(root, '.claude-plugin', 'plugin.json'))
@@ -1997,7 +2050,11 @@ function verifyResult(step, env) {
       env.node,
     );
     const qa = join(home, 'skills', 'qa');
-    if (classifyLink(qa, env.cursor.root).state !== 'ours' || !hasQaEntry(qa)) {
+    if (
+      !hasRuntime(env.cursor.root) ||
+      classifyLink(qa, env.cursor.root).state !== 'ours' ||
+      !hasQaEntry(qa)
+    ) {
       return {ok: false, message: `Missing or unrelated QA skill: ${qa}`};
     }
     const broken = env.cursor.links.find(

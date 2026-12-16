@@ -1400,6 +1400,31 @@ assert.equal(
   audit({spec: withoutFaults, verify: baseSuite}).coverage.uncoveredCount,
   0,
 );
+// A valid null EP declared ahead of a sorted numeric range must survive.
+const nullableBase = {
+  fields: [
+    {
+      name: 'x',
+      type: 'number',
+      partitions: [
+        {label: 'none', values: [null]},
+        {label: 'one', min: 1, max: 1},
+      ],
+      invalid: [],
+      autoInvalid: false,
+    },
+    {name: 'y', type: 'enum', values: ['a'], invalid: ['b']},
+  ],
+  exclude: [{x: 'one', y: 'a'}],
+};
+const nullSuite = check({spec: nullableBase});
+assert.deepEqual(nullSuite.negativeBase?.input, {x: null, y: 'a'});
+assert.deepEqual(nullSuite.cases.find(t => !t.valid)?.input, {x: null, y: 'b'});
+assert.equal(
+  audit({spec: nullableBase, verify: [{id: 'C1', input: {x: null, y: 'a'}}]})
+    .summary.included,
+  1,
+);
 const badCalculation = {
   fields: [{name: 'x', type: 'number', min: 0, max: 1}],
   rules: [{expected: '=1/x'}],
@@ -2173,11 +2198,18 @@ const oldSkills = [
 ];
 // Exercise detection, migration, MCP handshake and cleanup in an isolated HOME.
 if (process.platform !== 'win32') {
-  for (const failure of ['init', 'exit']) {
+  for (const failure of ['init', 'exit', 'worker', 'module', 'reference']) {
     const home = mkdtempSync(join(tmpdir(), 'qa-mcp-failure-'));
     try {
       const source = join(home, 'source');
-      for (const path of ['.cursor', '.claude-plugin', '.cursor-plugin'])
+      for (const path of [
+        '.cursor',
+        '.claude-plugin',
+        '.cursor-plugin',
+        'src',
+        'fixtures',
+        'package.json',
+      ])
         cpSync(path, join(source, path), {recursive: true});
       const skills = join(home, '.cursor', 'skills');
       mkdirSync(skills, {recursive: true});
@@ -2218,12 +2250,20 @@ if (process.platform !== 'win32') {
       ]
         .map(response => JSON.stringify({jsonrpc: '2.0', ...response}))
         .join('\n');
-      mkdirSync(join(source, 'src'));
       const server = join(source, 'src', 'mcp.ts');
-      writeFileSync(
-        server,
-        `process.stdin.resume();console.log(${JSON.stringify(replies)});process.exitCode=${failure === 'exit' ? 1 : 0}`,
-      );
+      if (failure === 'module') rmSync(join(source, 'src', 'plan.ts'));
+      else if (failure === 'reference')
+        rmSync(join(source, '.cursor/skills/qa/references/plan.md'));
+      else if (failure === 'worker')
+        writeFileSync(
+          join(source, 'src', 'plan.ts'),
+          'throw new Error("worker fault");',
+        );
+      else
+        writeFileSync(
+          server,
+          `process.stdin.resume();console.log(${JSON.stringify(replies)});process.exitCode=${failure === 'exit' ? 1 : 0}`,
+        );
       const file = join(home, '.cursor', 'mcp.json');
       const original = JSON.stringify({
         mcpServers: {
@@ -2241,12 +2281,16 @@ if (process.platform !== 'win32') {
         },
       );
       assert.equal(result.status, 1, result.stdout + result.stderr);
-      assert.match(
-        result.stdout + result.stderr,
-        failure === 'init'
-          ? /MCP error on request 1/
-          : /MCP server exited with 1/,
-      );
+      const log = result.stdout + result.stderr;
+      if (failure === 'init') assert.match(log, /MCP error on request 1/);
+      else if (failure === 'exit')
+        assert.match(log, /MCP server exited with 1/);
+      else if (failure === 'worker')
+        assert.match(log, /qa_check response.*qa_plan response/);
+      else {
+        assert.match(log, /Incomplete QA installation/);
+        assert.ok(!readdirSync(skills).includes('qa'));
+      }
       assert.equal(readFileSync(file, 'utf8'), original);
       for (const skill of oldSkills)
         assert.equal(
@@ -2269,9 +2313,15 @@ if (process.platform !== 'win32') {
           '.cursor-plugin',
           'package.json',
           'src',
+          'fixtures',
+          '.cursor',
         ]) {
           cpSync(name, join(copy, name), {recursive: true});
         }
+        writeFileSync(
+          join(copy, '.cursor/skills/qa/SKILL.md'),
+          'Incomplete entry',
+        );
         installer = join(copy, 'installer', 'qa-framework.mjs');
       }
       const cursor = join(tempHome, '.cursor');

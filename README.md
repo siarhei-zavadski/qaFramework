@@ -286,7 +286,8 @@ config of Cursor by default:
 - It links the skill into `~/.cursor/skills/` and the subagents into
   `~/.cursor/agents/`.
 
-A conflicting skill path stops installation or update before migration. Cleanup of old links follows checks of the new skill and MCP.
+A conflicting skill path stops installation or update before migration. Cleanup of old links follows checks of the runtime files, skill and MCP.
+The installer tests both inline workers with synthetic data.
 The links point to a clone in `~/.cursor/qa-framework`. The `update` command
 pulls that clone.
 

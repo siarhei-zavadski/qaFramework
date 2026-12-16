@@ -243,7 +243,7 @@ export function check(input: unknown, limit?: number) {
   )
     throw new Error('revision: expected a non-empty string');
   const suiteId = createHash('sha256')
-    .update(JSON.stringify(['0.5.3', input.revision, input.spec]))
+    .update(JSON.stringify(['0.5.4', input.revision, input.spec]))
     .digest('hex');
   if (input.suiteId !== undefined && input.suiteId !== suiteId)
     throw new Error(
