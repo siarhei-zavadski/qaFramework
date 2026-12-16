@@ -21,6 +21,7 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 | Path | Purpose |
 | --- | --- |
 | `src/spec.ts` | Spec model, JSON validation, `FIELD_TYPES`, CLI helpers |
+| `src/design/inputs.ts` | Default sample order, merged values and valid domains |
 | `src/bva.ts`, `src/ep.ts` | Value techniques, one CLI for each |
 | `src/pairwise.ts` | t-wise generation, negative cases, `--verify`, `--adapter`. `--adapter` is for the CLI only, because it imports local JS. Never add it to `src/mcp.ts`. |
 | `src/tuples.ts` | Tuple index, field combinations, positive rows and coverage reports |

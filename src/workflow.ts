@@ -5,19 +5,15 @@
 
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {analyzeBoundaries} from './bva.ts';
-import {analyzePartitions} from './ep.ts';
+import {paramsFromSpec, validDomains, type Domains} from './design/inputs.ts';
 import {plan} from './plan.ts';
 import {workflowGuide} from './guide.ts';
 import {
-  baseRow,
   excludedBy,
-  generateCases,
+  generateSuite,
   isRow,
   maskWarnings,
-  merge,
   report,
-  validDomains,
   validateAuditModel,
 } from './pairwise.ts';
 import {isExcluded, matchRule, outcomeOf, uncoveredRules} from './rules.ts';
@@ -47,12 +43,7 @@ interface Finding {
   confidence?: Confidence;
 }
 
-function measure(
-  spec: Spec,
-  domains: Record<string, Value[]>,
-  rows: Row[],
-  limit?: number,
-) {
+function measure(spec: Spec, domains: Domains, rows: Row[], limit?: number) {
   const coverage = report(
     domains,
     rows,
@@ -84,7 +75,7 @@ export function audit(request: Record<string, unknown>, limit?: number) {
   const spec = parseSpec(request.spec);
   if (!Array.isArray(request.verify))
     throw new Error('verify: expected an array of cases');
-  const params = merge([analyzePartitions(spec), analyzeBoundaries(spec)]);
+  const params = paramsFromSpec(spec);
   const domains = validDomains(params);
   validateAuditModel(spec, domains, params);
   const asserted = new Set<Rule>();
@@ -249,8 +240,11 @@ export function check(input: unknown, limit?: number) {
     throw new Error(
       'suiteId: spec, revision or generator changed. Generate again before comparing observations.',
     );
-  const params = merge([analyzePartitions(spec), analyzeBoundaries(spec)]);
-  const cases = generateCases(params, spec);
+  const {
+    cases,
+    domains,
+    base: suiteBase,
+  } = generateSuite(paramsFromSpec(spec), spec);
   const observations = new Map<string, Value>();
   const ids = new Set(cases.map(test => test.id));
   for (const [id, value] of Object.entries(actual)) {
@@ -261,7 +255,6 @@ export function check(input: unknown, limit?: number) {
     observations.set(id, value);
   }
 
-  const domains = validDomains(params);
   const rows = cases.filter(test => test.valid).map(test => test.input);
   const coverage = measure(spec, domains, rows, limit);
   const negative = cases.length - rows.length;
@@ -307,7 +300,7 @@ export function check(input: unknown, limit?: number) {
       message: 'No positive case is possible. Review the exclusions.',
     });
   }
-  const base = negative ? baseRow(domains, spec) : undefined;
+  const base = negative ? suiteBase : undefined;
   for (const message of maskWarnings(spec, rows, base)) {
     findings.push({severity: 'warning', message});
   }

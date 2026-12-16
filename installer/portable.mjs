@@ -14,6 +14,7 @@ const ROOT = resolve(import.meta.dirname, '..');
 const RUNTIME = [
   'package.json',
   'src/bva.ts',
+  'src/design/inputs.ts',
   'src/ep.ts',
   'src/formula.ts',
   'src/guide.ts',

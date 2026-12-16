@@ -8,8 +8,13 @@ import {rmSync} from 'node:fs';
 import {parseArgs} from 'node:util';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {analyzeBoundaries} from './bva.ts';
-import {analyzePartitions} from './ep.ts';
+import {
+  merge,
+  paramsFromSpec,
+  validDomains,
+  type Domains,
+  type Params,
+} from './design/inputs.ts';
 import {
   isExcluded,
   matchRule,
@@ -30,8 +35,6 @@ import {
   run,
   write,
   type Confidence,
-  type Item,
-  type Result,
   type Spec,
   type Value,
 } from './spec.ts';
@@ -43,10 +46,8 @@ import {
   type Report,
 } from './tuples.ts';
 
-export {coveringRows, report, type Report};
+export {coveringRows, merge, report, validDomains, type Report};
 
-type Params = Record<string, Item[]>;
-type Domains = Record<string, Value[]>;
 type Row = Record<string, Value>;
 
 /** One generated test case. */
@@ -70,46 +71,6 @@ export interface Case {
 
 /** Marks a cell as "any value" in a hand-written suite passed to --verify. */
 const DONT_CARE = '-';
-
-/** Merges technique results per field, dropping duplicate values. */
-export function merge(results: Result[]): Params {
-  const indexes = new Map<string, Map<Value, Item>>();
-  for (const result of results) {
-    for (const [name, items] of Object.entries(result.fields)) {
-      let byValue = indexes.get(name);
-      if (!byValue) {
-        byValue = new Map();
-        indexes.set(name, byValue);
-      }
-      for (const item of items) {
-        const label = `${result.technique} ${item.label}`;
-        const existing = byValue.get(item.value);
-        if (!existing) {
-          byValue.set(item.value, {...item, label});
-        } else if (existing.valid !== item.valid) {
-          throw new Error(
-            `${name}: ${JSON.stringify(item.value)} is valid in one of ` +
-              `"${existing.label}", "${label}" and invalid in the other`,
-          );
-        }
-      }
-    }
-  }
-  return Object.fromEntries(
-    Array.from(indexes, ([name, byValue]) => [name, [...byValue.values()]]),
-  );
-}
-
-/** Valid values per field. */
-export function validDomains(params: Params): Domains {
-  const domains: Domains = {};
-  for (const [name, items] of Object.entries(params)) {
-    const values = items.filter(i => i.valid).map(i => i.value);
-    if (!values.length) throw new Error(`${name}: no valid values to combine`);
-    domains[name] = values;
-  }
-  return domains;
-}
 
 /**
  * The exclude test of a spec: true when every completion of the row, over the
@@ -294,6 +255,15 @@ export function generateCases(
   spec?: Spec,
   strength = spec?.strength ?? 2,
 ): Case[] {
+  return generateSuite(params, spec, strength).cases;
+}
+
+/** Keep the exact domains and negative base used for this suite. */
+export function generateSuite(
+  params: Params,
+  spec?: Spec,
+  strength = spec?.strength ?? 2,
+) {
   const domains = validDomains(params);
   const rows = positiveRows(domains, strength, spec);
   const positive = rows.map(input => ({
@@ -319,10 +289,11 @@ export function generateCases(
       })),
   );
   if (negative.length && spec) validateNegativeBase(spec, base);
-  return [...positive, ...negative].map((c, i) => ({
+  const cases: Case[] = [...positive, ...negative].map((c, i) => ({
     id: `TC-${String(i + 1).padStart(3, '0')}`,
     ...c,
   }));
+  return {cases, domains, base};
 }
 
 /** True for a record of scalar inputs to one test case. */
@@ -466,7 +437,7 @@ if (import.meta.main) {
       params = merge(files.map(f => parseResult(readJson(f), f)));
       if (spec) checkPartitionValues(spec, params);
     } else if (spec) {
-      params = merge([analyzePartitions(spec), analyzeBoundaries(spec)]);
+      params = paramsFromSpec(spec);
     } else {
       throw new Error('use --spec, or --bva/--ep output files');
     }
@@ -477,9 +448,8 @@ if (import.meta.main) {
     if (!Number.isInteger(strength) || strength < 1) {
       throw new Error('--strength must be a positive integer');
     }
-    const domains = validDomains(params);
-
     if (flags.verify) {
+      const domains = validDomains(params);
       if (flags.adapter) throw new Error('--verify does not take --adapter');
       if (spec) validateAuditModel(spec, domains, params, strength);
       const rows = parseSuite(readJson(flags.verify), flags.verify);
@@ -522,8 +492,7 @@ if (import.meta.main) {
       return;
     }
 
-    const cases = generateCases(params, spec, strength);
-    const base = baseRow(domains, spec);
+    const {cases, domains, base} = generateSuite(params, spec, strength);
     const negatives = cases.some(c => !c.valid);
     if (flags.debug) {
       const rows = cases.filter(c => c.valid).map(c => c.input);
