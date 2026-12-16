@@ -1,6 +1,6 @@
 ---
 description: Google TypeScript style and extension conventions for the qaFramework CLI source and installer
-globs: src/**/*.ts, installer/*.mjs
+globs: src/**/*.ts, tests/**/*.ts, installer/*.mjs
 alwaysApply: false
 ---
 
@@ -20,7 +20,7 @@ Follow https://google.github.io/styleguide/tsguide.html. Prettier (`gts`, `.pret
 
 # Extending
 
-- Field type: add one `FIELD_TYPES` entry in `src/spec.ts` with `minKey`, `maxKey`, `floor`, `toValue`, `toPoint` and `defaultInvalid`. BVA, EP, pairwise and rules need no change.
-- Formula function: add one `FUNCTIONS` entry in `src/formula.ts`.
-- Technique: add `src/<technique>.ts`. It returns a `Result` and has its own `import.meta.main` CLI, as `src/bva.ts` does. Also add a `TOOLS` entry in `src/mcp.ts`.
-- Each new behavior: add one assertion in `src/check.ts`, and update the spec docs of the skill in the same change.
+- Field type: add one `FIELD_TYPES` entry in `src/model/spec.ts` with `minKey`, `maxKey`, `floor`, `toValue`, `toPoint` and `defaultInvalid`. BVA, EP, pairwise and rules need no change.
+- Formula function: add one `FUNCTIONS` entry in `src/model/formula.ts`.
+- Technique: return a `Result` from `src/design/<technique>.ts`. Keep the CLI in `src/<technique>.ts`, as in `src/bva.ts`. Also add a `TOOLS` entry in `src/mcp/tools.ts`.
+- Each new behavior: add a focused test in `tests/`, and update the spec docs of the skill in the same change.

@@ -1,0 +1,130 @@
+/** @fileoverview Compare observations against a generated suite. */
+
+import {createHash} from 'node:crypto';
+import {VERSION} from '../version.ts';
+import {parseSpec} from '../model/spec.ts';
+import {isRecord, isValue, type Value} from '../model/values.ts';
+import {paramsFromSpec} from '../design/inputs.ts';
+import {generateSuite, maskWarnings} from '../design/generate.ts';
+import {outcomeOf} from '../design/rules.ts';
+import {measure, type Finding} from './coverage.ts';
+
+/** Generate checks and compare only the observations supplied by the caller. */
+export function check(input: unknown, limit?: number) {
+  if (!isRecord(input) || !Object.hasOwn(input, 'spec')) {
+    throw new Error('check: provide an inline spec object');
+  }
+  for (const key of Object.keys(input)) {
+    if (!['spec', 'actual', 'suiteId', 'revision'].includes(key)) {
+      throw new Error(`check: unknown argument ${key}`);
+    }
+  }
+  const {actual = {}} = input;
+  if (!isRecord(actual)) {
+    throw new Error('actual: expected an object keyed by case ID');
+  }
+  const spec = parseSpec(input.spec);
+  if (
+    input.revision !== undefined &&
+    (typeof input.revision !== 'string' || !input.revision.trim())
+  )
+    throw new Error('revision: expected a non-empty string');
+  const suiteId = createHash('sha256')
+    .update(JSON.stringify([VERSION, input.revision, input.spec]))
+    .digest('hex');
+  if (input.suiteId !== undefined && input.suiteId !== suiteId)
+    throw new Error(
+      'suiteId: spec, revision or generator changed. Generate again before comparing observations.',
+    );
+  const {
+    cases,
+    domains,
+    base: suiteBase,
+  } = generateSuite(paramsFromSpec(spec), spec);
+  const observations = new Map<string, Value>();
+  const ids = new Set(cases.map(test => test.id));
+  for (const [id, value] of Object.entries(actual)) {
+    if (!ids.has(id)) throw new Error(`actual: unknown case ${id}`);
+    if (!isValue(value)) {
+      throw new Error(`actual.${id}: expected a JSON scalar`);
+    }
+    observations.set(id, value);
+  }
+
+  const rows = cases.filter(test => test.valid).map(test => test.input);
+  const coverage = measure(spec, domains, rows, limit);
+  const negative = cases.length - rows.length;
+  const findings: Finding[] = [];
+  let mismatches = 0;
+  let inconclusive = 0;
+  for (const {id, expected, claimIds, confidence} of cases) {
+    const observed = observations.get(id);
+    if (observed === undefined) continue;
+    if (confidence && confidence !== 'confirmed') {
+      inconclusive++;
+      findings.push({
+        severity: 'gap',
+        message:
+          'Observation retained. The source does not confirm the expected result.',
+        id,
+        confidence,
+        actual: observed,
+        claimIds,
+      });
+      continue;
+    }
+    if (observed === expected) continue;
+    mismatches++;
+    findings.push({
+      severity: 'error',
+      message: 'Observed result differs from the expected result.',
+      id,
+      expected,
+      actual: observed,
+      ...(claimIds && {claimIds}),
+    });
+  }
+  if (coverage.uncoveredCount || coverage.uncoveredRules.length) {
+    findings.push({
+      severity: 'gap',
+      message: 'The generated cases do not cover the full spec.',
+    });
+  }
+  if (!rows.length) {
+    findings.push({
+      severity: 'warning',
+      message: 'No positive case is possible. Review the exclusions.',
+    });
+  }
+  const base = negative ? suiteBase : undefined;
+  for (const message of maskWarnings(spec, rows, base)) {
+    findings.push({severity: 'warning', message});
+  }
+  const unobserved = cases.length - observations.size;
+  if (unobserved) {
+    findings.push({
+      severity: 'gap',
+      message: `No observations for ${unobserved} of ${cases.length} cases.`,
+    });
+  }
+  return {
+    suiteId,
+    ...(input.revision !== undefined && {revision: input.revision}),
+    ...(observations.size && {
+      binding: input.suiteId === undefined ? 'unbound' : 'matched',
+    }),
+    summary: {
+      positive: rows.length,
+      negative,
+      observed: observations.size,
+      matched: observations.size - mismatches - inconclusive,
+      ...(inconclusive && {inconclusive}),
+      mismatches,
+      unobserved,
+    },
+    findings,
+    coverage,
+    ...(base && {negativeBase: {input: base, ...outcomeOf(spec, base)}}),
+    cases,
+  };
+}

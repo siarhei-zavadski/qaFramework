@@ -12,5 +12,5 @@
     "allowJs": true,
     "checkJs": true
   },
-  "include": ["src", "installer"]
+  "include": ["src", "tests", "installer"]
 }

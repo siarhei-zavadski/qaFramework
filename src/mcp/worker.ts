@@ -1,0 +1,133 @@
+/** @fileoverview Dispatch validated tools and run bounded CLI and inline workers. */
+
+import {spawnSync} from 'node:child_process';
+import {existsSync} from 'node:fs';
+import {isAbsolute, resolve} from 'node:path';
+import {workflowGuide} from '../guide.ts';
+import {isRecord, isValue} from '../model/values.ts';
+import {SRC, pathError} from './paths.ts';
+import {MAX_RESPONSE_CHARS, TIMEOUT_MS, TOOLS} from './tools.ts';
+
+interface ToolResult {
+  content: Array<{type: 'text'; text: string}>;
+  isError: boolean;
+}
+
+// Output over MAX_BUFFER_BYTES still fails with ENOBUFS. spawnSync blocks the
+// server, so a stuck CLI is killed after TIMEOUT_MS. stdout and stderr each
+// stop at MAX_RESPONSE_CHARS to keep an agent's context small; `out` writes
+// the full JSON to a file.
+const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
+
+function textResult(text: string, isError: boolean): ToolResult {
+  return {content: [{type: 'text', text}], isError};
+}
+
+/** `--flag=value` keeps a value that starts with `--` from becoming a flag. */
+function toArgv(flags: Record<string, unknown>): string[] {
+  return Object.entries(flags).flatMap(([flag, value]) => {
+    if (value === false || value === undefined) return [];
+    if (value === true) return [`--${flag}`];
+    return [`--${flag}=${String(value)}`];
+  });
+}
+
+function truncate(text: string, hint = ''): string {
+  return text.length > MAX_RESPONSE_CHARS
+    ? `${text.slice(0, MAX_RESPONSE_CHARS)}\n... truncated${hint}`
+    : text;
+}
+
+/** Pass only JSON to the check process. It can read the module directory. */
+function checkInline(
+  args: Record<string, unknown>,
+  planning = false,
+): ToolResult {
+  if (!planning && !isRecord(args.spec)) {
+    return textResult('error: spec must be an inline object', true);
+  }
+  if (
+    args.actual !== undefined &&
+    (!isRecord(args.actual) || !Object.values(args.actual).every(isValue))
+  ) {
+    return textResult('error: actual must map case IDs to JSON scalars', true);
+  }
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--permission',
+      `--allow-fs-read=${SRC}`,
+      resolve(SRC, 'workflow.ts'),
+      planning ? 'mcp-plan' : 'mcp-check',
+      String(MAX_RESPONSE_CHARS),
+    ],
+    {
+      cwd: SRC,
+      input: JSON.stringify(args),
+      encoding: 'utf8',
+      maxBuffer: MAX_BUFFER_BYTES,
+      timeout: TIMEOUT_MS,
+    },
+  );
+  if (child.error) return textResult(`error: ${child.error.message}`, true);
+  if (child.status !== 0) {
+    return textResult(truncate(child.stderr) || 'error: check failed', true);
+  }
+  return textResult(child.stdout, false);
+}
+
+export function callTool(params: Record<string, unknown>): ToolResult {
+  const tool = TOOLS.find(t => t.name === params.name);
+  if (!tool) return textResult(`error: unknown tool ${params.name}`, true);
+  const args = params.arguments === undefined ? {} : params.arguments;
+  if (!isRecord(args)) {
+    return textResult('error: arguments must be an object', true);
+  }
+  const unknown = Object.keys(args).find(
+    f => !Object.hasOwn(tool.inputSchema.properties, f),
+  );
+  if (unknown !== undefined) {
+    return textResult(`error: unknown argument ${unknown}`, true);
+  }
+  if (tool.name === 'qa_workflow') {
+    try {
+      return textResult(workflowGuide(args.mode, args.section), false);
+    } catch (e) {
+      return textResult(
+        `error: ${e instanceof Error ? e.message : String(e)}`,
+        true,
+      );
+    }
+  }
+  if (tool.name === 'qa_check') return checkInline(args);
+  if (tool.name === 'qa_plan') return checkInline(args, true);
+  const {cwd, ...flags} = args;
+  if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd)) {
+    return textResult('error: cwd must be an existing absolute path', true);
+  }
+  const confined = pathError(flags, cwd);
+  if (confined) return textResult(`error: ${confined}`, true);
+  // ponytail: one node process per call (~50 ms) keeps the CLI's exit codes
+  // and messages; import the modules directly if latency ever matters.
+  const child = spawnSync(
+    process.execPath,
+    [resolve(SRC, `${tool.name}.ts`), ...toArgv(flags)],
+    {cwd, encoding: 'utf8', maxBuffer: MAX_BUFFER_BYTES, timeout: TIMEOUT_MS},
+  );
+  if (child.error) return textResult(`error: ${child.error.message}`, true);
+  const text = [
+    truncate(child.stdout, '; pass out to write a file'),
+    truncate(child.stderr),
+  ]
+    .filter(Boolean)
+    .join('\n');
+  // `--verify` exits 1 with a report on stdout when tuples or rules are
+  // uncovered. That is a finding, not a failure, and clients cut long error
+  // text (Claude Code keeps the first and last 5,000 characters).
+  const coverageGap =
+    flags.verify !== undefined &&
+    child.status === 1 &&
+    !/^error: /m.test(child.stderr);
+  if (coverageGap) return textResult(`uncovered (exit 1)\n${text}`, false);
+  return textResult(text || 'done', child.status !== 0);
+}

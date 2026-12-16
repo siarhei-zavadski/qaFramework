@@ -1,0 +1,447 @@
+/** @fileoverview Read host state, configuration and link ownership. */
+
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+} from 'node:fs';
+import {createRequire} from 'node:module';
+import {homedir} from 'node:os';
+import {basename, delimiter, dirname, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {hasRuntime} from './portable.mjs';
+import {PLUGIN, isRemote, resolveSource, samePath} from './source.mjs';
+import {WINDOWS, isRecord, readJson, exec} from './system.mjs';
+
+/** @import {Options, ClaudeEnv, Clone, EntryState, Link, CursorEnv, Env} from './types.mjs' */
+
+/** Read the entry even when directory discovery found no skills. @param {string} dir */
+export function hasQaEntry(dir) {
+  try {
+    const body = readFileSync(join(dir, 'SKILL.md'), 'utf8');
+    return /^---\r?\nname: qa\r?\n[\s\S]+?\r?\n---\r?\n\s*\S/.test(body);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * @param {Options} options
+ * @returns {Env}
+ */
+export function detect(options) {
+  const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+  const mode = existsSync(join(root, '.git')) ? 'checkout' : 'package';
+  const {source, cloneUrl} = resolveSource(
+    root,
+    mode,
+    options.source,
+    readJson(join(root, 'package.json')),
+  );
+  const git = exec('git', ['--version']).ok;
+  const sourceDirty =
+    mode === 'checkout' &&
+    git &&
+    exec('git', ['-C', root, 'status', '--porcelain']).stdout.trim() !== '';
+  const node = stableNode();
+  return {
+    root,
+    mode,
+    hasManifests: [root, ...(isRemote(source) ? [] : [source])].every(
+      dir =>
+        existsSync(join(dir, '.claude-plugin', 'marketplace.json')) &&
+        existsSync(join(dir, '.cursor-plugin', 'plugin.json')) &&
+        hasRuntime(dir) &&
+        hasQaEntry(join(dir, '.cursor', 'skills', 'qa')),
+    ),
+    source,
+    cloneUrl,
+    sourceDirty,
+    git,
+    tty: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    cwd: process.cwd(),
+    node,
+    claude: detectClaude(),
+    cursor: detectCursor(root, source, git, node),
+  };
+}
+
+/**
+ * The `node` on PATH when it is this Node (often a stable symlink such as
+ * /opt/homebrew/bin/node), else this Node's own path.
+ */
+function stableNode() {
+  const name = WINDOWS ? 'node.exe' : 'node';
+  const own = realpathSync(process.execPath);
+  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+    const candidate = join(dir, name);
+    if (dir && existsSync(candidate) && realpathSync(candidate) === own) {
+      return candidate;
+    }
+  }
+  return process.execPath;
+}
+
+/** @returns {ClaudeEnv} */
+export function detectClaude() {
+  const version = /\d+\.\d+\.\d+/.exec(
+    exec('claude', ['--version']).stdout,
+  )?.[0];
+  if (!version) return {version: undefined, marketplaces: [], plugins: []};
+  const list = (/** @type {string[]} */ args) => {
+    /** @type {unknown} */
+    let parsed;
+    try {
+      parsed = JSON.parse(exec('claude', args).stdout);
+    } catch {
+      parsed = [];
+    }
+    return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
+  };
+  const text = (/** @type {unknown} */ value) =>
+    typeof value === 'string' ? value : undefined;
+  return {
+    version,
+    marketplaces: list(['plugin', 'marketplace', 'list', '--json']),
+    plugins: list(['plugin', 'list', '--json']).map(p => ({
+      id: text(p.id) ?? '',
+      scope: text(p.scope) ?? '',
+      enabled: p.enabled !== false,
+      installPath: text(p.installPath),
+      readFromFolder: text(p.readFromFolder),
+      projectPath: text(p.projectPath),
+    })),
+  };
+}
+
+/**
+ * @param {string} root
+ * @param {string} source
+ * @param {boolean} git
+ * @param {string} node
+ * @returns {CursorEnv}
+ */
+function detectCursor(root, source, git, node) {
+  const home = join(homedir(), '.cursor');
+  let cli;
+  let cliVersion;
+  for (const name of ['agent', 'cursor-agent']) {
+    const version = /^\d{4}\.\d{2}\.\d{2}\S*/.exec(
+      exec(name, ['--version']).stdout.trim(),
+    )?.[0];
+    if (version) {
+      cli = name;
+      cliVersion = version;
+      break;
+    }
+  }
+  const copy = join(home, PLUGIN);
+  const cursorRoot = isRemote(source) ? copy : source;
+  const mcpFile = join(home, 'mcp.json');
+  const cache = join(home, 'plugins', 'cache');
+  /** @type {Link[]} */
+  const links = [];
+  for (const [kind, files] of /** @type {const} */ ([
+    ['skills', false],
+    ['agents', true],
+  ])) {
+    for (const name of listNames(join(root, '.cursor', kind), files)) {
+      const path = join(home, kind, name);
+      const target = join(cursorRoot, '.cursor', kind, name);
+      links.push({path, target, ...classifyLink(path, cursorRoot)});
+    }
+  }
+  const wanted = new Set(links.map(link => link.path));
+  const mcp = readMcpFile(mcpFile, cursorRoot, node);
+  /** @type {Link[]} */
+  const extraLinks = [];
+  for (const kind of ['skills', 'agents']) {
+    const dir = join(home, kind);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (wanted.has(path)) continue;
+      const found = classifyLink(path, cursorRoot);
+      if (found.state !== 'foreign') {
+        extraLinks.push({path, target: path, ...found});
+      }
+    }
+  }
+  return {
+    home: existsSync(home),
+    cli,
+    cliVersion,
+    localPlugins: readLocalPluginPolicy(),
+    plugin: detectClone(join(home, 'plugins', 'local', PLUGIN), git),
+    copy: detectClone(copy, git),
+    root: cursorRoot,
+    mcpFile,
+    ...mcp,
+    links,
+    extraLinks,
+    marketplaceCopies: existsSync(cache)
+      ? readdirSync(cache)
+          .map(market => join(cache, market, PLUGIN))
+          .filter(path => existsSync(path))
+      : [],
+  };
+}
+
+/**
+ * A link is ours when it points at `<root>/.cursor/{skills,agents}/<its own
+ * name>`; `dangling` when such a target is gone; `other-root` when it points
+ * into another qaFramework tree.
+ * Never infer ownership from a name, even if the target is missing.
+ * @param {string} path
+ * @param {string} cursorRoot
+ * @returns {{state: EntryState, otherRoot: string | undefined}}
+ */
+export function classifyLink(path, cursorRoot) {
+  let current;
+  try {
+    if (!lstatSync(path).isSymbolicLink()) {
+      return {state: 'foreign', otherRoot: undefined};
+    }
+    current = resolve(dirname(path), readlinkSync(path));
+  } catch {
+    return {state: 'missing', otherRoot: undefined};
+  }
+  const match = /^(.*)[/\\]\.cursor[/\\](skills|agents)[/\\]([^/\\]+)$/.exec(
+    current,
+  );
+  if (
+    !match ||
+    match[3] !== basename(path) ||
+    match[2] !== basename(dirname(path))
+  ) {
+    return {state: 'foreign', otherRoot: undefined};
+  }
+  const root = match[1] ?? '';
+  return classifyRoot(root, current, cursorRoot);
+}
+
+/**
+ * @param {string} root
+ * @param {string} target
+ * @param {string} cursorRoot
+ * @returns {{state: EntryState, otherRoot: string | undefined}}
+ */
+function classifyRoot(root, target, cursorRoot) {
+  if (samePath(root, cursorRoot)) {
+    return {
+      state: existsSync(target) ? 'ours' : 'dangling',
+      otherRoot: undefined,
+    };
+  }
+  return existsSync(join(root, '.cursor-plugin', 'plugin.json'))
+    ? {state: 'other-root', otherRoot: root}
+    : {state: 'foreign', otherRoot: undefined};
+}
+
+/**
+ * @param {string} dir
+ * @param {boolean} files
+ */
+function listNames(dir, files) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, {withFileTypes: true})
+    .filter(entry => (files ? entry.name.endsWith('.md') : entry.isDirectory()))
+    .map(entry => entry.name)
+    .sort();
+}
+
+/**
+ * Dirty also covers unpushed commits, a missing upstream and stashes, so
+ * uninstall never deletes work that exists only there.
+ * @param {string} path
+ * @param {boolean} git
+ * @returns {Clone}
+ */
+export function detectClone(path, git) {
+  if (!existsSync(join(path, '.git'))) {
+    return {
+      path,
+      state: existsSync(path) ? 'other' : 'absent',
+      origin: undefined,
+      dirty: false,
+    };
+  }
+  if (!git) return {path, state: 'clone', origin: undefined, dirty: true};
+  const origin = exec('git', ['-C', path, 'remote', 'get-url', 'origin']);
+  const status = exec('git', ['-C', path, 'status', '--porcelain', '--branch']);
+  const lines = status.stdout.split('\n').filter(Boolean);
+  const branch = lines[0] ?? '';
+  const stash = exec('git', ['-C', path, 'stash', 'list']).stdout.trim();
+  return {
+    path,
+    state: 'clone',
+    origin: origin.stdout.trim() || undefined,
+    dirty:
+      !status.ok ||
+      lines.length > 1 ||
+      !branch.includes('...') ||
+      /\[ahead /.test(branch) ||
+      stash !== '',
+  };
+}
+
+/**
+ * @param {string} file
+ * @param {string} cursorRoot
+ * @param {string} node
+ * @returns {Pick<CursorEnv, 'mcpState' | 'mcpServer' | 'mcpOtherRoot' |
+ *   'mcpError' | 'mcpComments'>}
+ */
+export function readMcpFile(file, cursorRoot, node) {
+  const none = {
+    mcpServer: undefined,
+    mcpOtherRoot: undefined,
+    mcpError: undefined,
+  };
+  if (!existsSync(file)) {
+    return {...none, mcpState: 'missing', mcpComments: false};
+  }
+  const {value, comments, error} = parseJsonc(readFileSync(file, 'utf8'));
+  if (!isRecord(value)) {
+    return {
+      ...none,
+      mcpState: 'invalid',
+      mcpError: error,
+      mcpComments: comments,
+    };
+  }
+  const servers = value.mcpServers;
+  const entry = isRecord(servers) ? servers[PLUGIN] : undefined;
+  if (!isRecord(entry)) {
+    return {...none, mcpState: 'missing', mcpComments: comments};
+  }
+  const server = {
+    command: String(entry.command ?? ''),
+    args: Array.isArray(entry.args) ? entry.args.map(String) : [],
+  };
+  const script = server.args[0] ?? '';
+  const match =
+    server.args.length === 1
+      ? /^(.*)[/\\]src[/\\]mcp\.ts$/.exec(resolve(script))
+      : null;
+  /** @type {{state: EntryState | 'stale-node', otherRoot: string | undefined}} */
+  let found = {state: 'foreign', otherRoot: undefined};
+  if (match) found = classifyRoot(match[1] ?? '', script, cursorRoot);
+  if (
+    found.state === 'ours' &&
+    server.command !== node &&
+    !existsSync(server.command)
+  ) {
+    found = {state: 'stale-node', otherRoot: undefined};
+  }
+  return {
+    mcpState: found.state,
+    mcpServer: server,
+    mcpOtherRoot: found.otherRoot,
+    mcpError: undefined,
+    mcpComments: comments,
+  };
+}
+
+/**
+ * JSON with comments and trailing commas, which Cursor accepts.
+ * @param {string} text
+ * @returns {{value: unknown, comments: boolean, error: string | undefined}}
+ */
+export function parseJsonc(text) {
+  const source = text.replace(/^﻿/, '');
+  if (!source.trim()) return {value: {}, comments: false, error: undefined};
+  let comments = false;
+  let clean = '';
+  for (let i = 0; i < source.length; i++) {
+    if (source[i] === '"') {
+      const end = stringEnd(source, i);
+      clean += source.slice(i, end);
+      i = end - 1;
+    } else if (source.startsWith('//', i)) {
+      comments = true;
+      const newline = source.indexOf('\n', i);
+      i = newline < 0 ? source.length : newline - 1;
+    } else if (source.startsWith('/*', i)) {
+      comments = true;
+      const close = source.indexOf('*/', i + 2);
+      i = close < 0 ? source.length : close + 1;
+    } else {
+      clean += source[i];
+    }
+  }
+  let json = '';
+  for (let i = 0; i < clean.length; i++) {
+    if (clean[i] === '"') {
+      const end = stringEnd(clean, i);
+      json += clean.slice(i, end);
+      i = end - 1;
+    } else if (clean[i] !== ',' || !/^\s*[}\]]/.test(clean.slice(i + 1))) {
+      json += clean[i];
+    }
+  }
+  try {
+    return {value: JSON.parse(json), comments, error: undefined};
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    return {value: undefined, comments, error};
+  }
+}
+
+/**
+ * @param {string} text
+ * @param {number} start index of the opening quote
+ */
+function stringEnd(text, start) {
+  for (let i = start + 1; i < text.length; i++) {
+    if (text[i] === '\\') i++;
+    else if (text[i] === '"') return i + 1;
+  }
+  return text.length;
+}
+
+/**
+ * `allowUserLocalPluginImports` from Cursor's cached admin settings;
+ * undefined when it can't be read.
+ * ponytail: reads Cursor's internal state.vscdb; if its layout changes this
+ * returns undefined and the installer falls back to config mode.
+ * @returns {boolean | undefined}
+ */
+function readLocalPluginPolicy() {
+  const appData =
+    process.platform === 'darwin'
+      ? join(homedir(), 'Library', 'Application Support')
+      : WINDOWS
+        ? (process.env.APPDATA ?? '')
+        : join(homedir(), '.config');
+  const db = join(appData, 'Cursor', 'User', 'globalStorage', 'state.vscdb');
+  if (!existsSync(db)) return undefined;
+  const emitWarning = process.emitWarning;
+  process.emitWarning = () => {};
+  try {
+    const sqlite = createRequire(import.meta.url)('node:sqlite');
+    const database = new sqlite.DatabaseSync(db, {readOnly: true});
+    try {
+      const row = database
+        .prepare(
+          "select value from ItemTable where key = 'adminSettings.cached'",
+        )
+        .get();
+      /** @type {unknown} */
+      const settings = JSON.parse(String(row?.value ?? 'null'));
+      const allowed = isRecord(settings)
+        ? settings.allowUserLocalPluginImports
+        : undefined;
+      return typeof allowed === 'boolean' ? allowed : undefined;
+    } finally {
+      database.close();
+    }
+  } catch {
+    return undefined;
+  } finally {
+    process.emitWarning = emitWarning;
+  }
+}

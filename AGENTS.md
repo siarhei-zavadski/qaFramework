@@ -20,26 +20,40 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 
 | Path | Purpose |
 | --- | --- |
-| `src/spec.ts` | Spec model, JSON validation, `FIELD_TYPES`, CLI helpers |
-| `src/bva.ts`, `src/ep.ts` | Value techniques, one CLI for each |
-| `src/pairwise.ts` | t-wise generation, negative cases, `--verify`, `--adapter`. `--adapter` is for the CLI only, because it imports local JS. Never add it to `src/mcp.ts`. |
-| `src/tuples.ts` | Tuple index, field combinations, positive rows and coverage reports |
-| `src/rules.ts` | Decision-table outcomes and rule coverage |
-| `src/formula.ts` | `=` formulas, without eval |
+| `src/model/` | Scalar values, field types, formulas and spec validation in memory |
+| `src/design/` | EP and BVA samples, tuples, rules, generation and negative cases |
+| `src/cli/` | CLI options, file access, coverage reports and the local JS adapter |
+| `src/bva.ts`, `src/ep.ts`, `src/pairwise.ts` | Public commands and exports. Keep `--adapter` in the trusted CLI only. |
+| `src/spec.ts`, `src/formula.ts`, `src/rules.ts`, `src/tuples.ts` | Public imports for existing callers |
 | `src/mcp.ts` | Stdio MCP server with the `qa` prompt, `qa_workflow`, `qa_plan`, `qa_check`, `bva`, `ep` and `pairwise`. File paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
-| `src/guide.ts`, `src/workflow.ts` | The QA guide, reference sections, inline audits and comparisons |
-| `src/plan.ts` | Claim inventory, capabilities, evidence and review keys |
+| `src/mcp/` | Tool schemas, path checks, worker processes and response limits |
+| `src/guide.ts`, `src/workflow.ts`, `src/plan.ts` | QA guide, CLI commands and public imports |
+| `src/qa/` | Claim inventory, evidence, coverage, audits and comparisons |
 | `src/evaluate.ts`, `evals/` | Offline requests and scoring for model comparisons |
-| `src/check.ts` | Self-check (`npm test`) |
+| `src/check.ts`, `tests/` | Run all tests with `npm test` or one group with `npm test -- qa`. |
 | `fixtures/` | Tracked acceptance data: test-design.org exercises and adapter examples |
 | `spec.example.json` | Minimal spec for the self-check |
 | `.cursor/skills/`, `.cursor/agents/` | The single qa skill, its references and the agents `test-case-designer`, `test-spec-reviewer` and `change-judge` |
-| `.cursor/rules/typescript-style.mdc` | Code style for `src/**/*.ts` and `installer/*.mjs` |
+| `.cursor/rules/typescript-style.mdc` | Code style for `tests/**/*.ts`, `src/**/*.ts` and `installer/*.mjs` |
 | `.cursor/rules/writing-ste.mdc` | STE rules and glossary for the docs, skills, agents and rules |
 | `.cursor-plugin/plugin.json`, `mcp.json` | Cursor plugin manifest |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skill, agents by file, inline MCP server) and its marketplace with one plugin |
 | `.claude/skills`, `.claude/agents` | Symlinks to `.cursor/` for Claude Code use in this repo |
 | `installer/` | `qa-framework.mjs` selects `setup.mjs` for installation or `portable.mjs` for `mcp`, `guide`, `plan` and `check`. Keep the runtime file list current. Use plain `.mjs` because Node refuses type stripping under `node_modules`. |
+| `installer/detect.mjs`, `installer/plan*.mjs` | Read host state and plan the steps for Claude Code and Cursor. |
+| `installer/execute.mjs`, `installer/verify.mjs`, `installer/doctor.mjs` | Apply steps, check the installed workers before cleanup and diagnose problems. |
+
+## Design rules
+
+- Keep one QA entry. Choose checks from the behavior and evidence, even when the source is a new tracker.
+- Keep the model independent of the CLI and MCP. Design functions use the model. QA functions use both.
+- Put each rule in one function. In tests, calculate expected values independently.
+- Start with a function that takes data and returns a result. Add a shared interface when two implementations need it.
+- Treat a missing value and an explicit `null` separately. Keep source claims, test assertions and observations separate.
+- Audit supplied cases before generating new ones. A generated case cannot close a gap in the supplied suite.
+- Keep planning separate from writes. Verify the installed workers before removing old links.
+- When you add a runtime module, update `installer/portable.mjs` and run `npm test -- contracts`.
+- Keep `qaRuntimeLayout` in `package.json`. It distinguishes the modular package from cached copies of the flat 0.5.4 release.
 
 ## Commands
 
@@ -47,7 +61,7 @@ Run `npm run format`, then `npm test`, `npm run typecheck` and `npm run format:c
 
 Write docs in STE. See `.cursor/rules/writing-ste.mdc`.
 
-Add each new agent to `agents` in `.claude-plugin/plugin.json`, or the self-check fails. Keep `name` and `description` the same in the two `plugin.json` files and in the `marketplace.json` entry. Match the version in both plugin manifests, `package.json` and `serverInfo` in `src/mcp.ts`. Never add a version to the marketplace entry. Increase it for each release, because GitHub installs keep the cached copy until it changes. The marketplace name is `siarhei-zavadski`, and the install ID is `qa-framework@siarhei-zavadski`.
+Add each new agent to `agents` in `.claude-plugin/plugin.json`, or the self-check fails. Keep `name` and `description` the same in the two `plugin.json` files and in the `marketplace.json` entry. Match the version in both plugin manifests, `package.json` and `src/version.ts`. Never add a version to the marketplace entry. Increase it for each release, because GitHub installs keep the cached copy until it changes. The marketplace name is `siarhei-zavadski`, and the install ID is `qa-framework@siarhei-zavadski`.
 
 Never add these items:
 

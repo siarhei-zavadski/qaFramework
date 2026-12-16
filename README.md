@@ -307,12 +307,17 @@ These checks use synthetic examples and need no live account.
 
 ```bash
 npm test && npm run typecheck && npm run format:check
+npm test -- qa    # run one group from tests/
 npm run setup    # install from this checkout instead of GitHub
 ```
 
+Test groups are `design`, `qa`, `cli`, `mcp`, `installer` and `contracts`.
+You can select several groups with one command, for example `npm test -- qa mcp`.
+See [the module layout and design rules](AGENTS.md#layout) before you add a technique or a tool.
+
 If you install from the checkout, Claude Code loads the plugin in place, and
 the Cursor links point to the checkout. Your changes apply after
-`/reload-plugins` or a window reload. After you change `src/mcp.ts`,
+`/reload-plugins` or a window reload. After you change the MCP server,
 reconnect `qa-framework` in `/mcp` or reload the window. For one Claude Code
 session without an installation, run `claude --plugin-dir .`.
 

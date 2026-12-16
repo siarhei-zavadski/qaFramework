@@ -1,6 +1,7 @@
 /** @fileoverview Offline scoring for independently annotated host responses. */
 import {readFileSync} from 'node:fs';
-import {isRecord, readJson, run, write} from './spec.ts';
+import {isRecord} from './model/values.ts';
+import {readJson, run, write} from './cli/io.ts';
 
 function text(value: unknown) {
   if (typeof value !== 'string' || !value.trim() || value.trim() !== value)

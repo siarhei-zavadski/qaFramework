@@ -6,20 +6,21 @@
 
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {cpSync, lstatSync, mkdtempSync, rmSync} from 'node:fs';
+import {cpSync, lstatSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {constants, tmpdir} from 'node:os';
 import {join, relative, resolve, sep} from 'node:path';
+import {isRecord, readJson} from './system.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const RUNTIME = [
+const COMMON = [
   'package.json',
   'src/bva.ts',
   'src/ep.ts',
   'src/formula.ts',
   'src/guide.ts',
-  'src/plan.ts',
   'src/mcp.ts',
   'src/pairwise.ts',
+  'src/plan.ts',
   'src/rules.ts',
   'src/spec.ts',
   'src/tuples.ts',
@@ -47,14 +48,61 @@ const RUNTIME = [
   'fixtures/price-calculation.spec.json',
   'fixtures/usage-limit.spec.json',
 ];
+const MODULES = [
+  'src/cli/adapter.ts',
+  'src/cli/io.ts',
+  'src/cli/pairwise.ts',
+  'src/design/bva.ts',
+  'src/design/ep.ts',
+  'src/design/generate.ts',
+  'src/design/inputs.ts',
+  'src/design/rules.ts',
+  'src/design/tuples.ts',
+  'src/mcp/paths.ts',
+  'src/mcp/report.ts',
+  'src/mcp/tools.ts',
+  'src/mcp/worker.ts',
+  'src/model/formula.ts',
+  'src/model/spec.ts',
+  'src/model/values.ts',
+  'src/qa/audit.ts',
+  'src/qa/compare.ts',
+  'src/qa/coverage.ts',
+  'src/qa/plan.ts',
+  'src/version.ts',
+];
+const RUNTIME = [...COMMON, ...MODULES];
 
-/** Use the same inventory for migration and for the npx runtime. @param {string} root */
+/**
+ * Claude Code can retain the original flat 0.5.4 installation until a release.
+ * Recognize that layout only after checking every common file. A partial
+ * modular installation must fail before setup changes links.
+ * @param {string} root
+ */
+function isFlatRelease(root) {
+  const pkg = readJson(join(root, 'package.json'));
+  if (
+    !isRecord(pkg) ||
+    pkg.name !== 'qa-framework' ||
+    pkg.version !== '0.5.4' ||
+    Object.hasOwn(pkg, 'qaRuntimeLayout')
+  )
+    return false;
+  return readdirSync(join(root, 'src'), {withFileTypes: true}).every(
+    file => file.isFile() && file.name !== 'version.ts',
+  );
+}
+
+/** Check the complete inventory for the installed layout. @param {string} root */
 export function hasRuntime(root) {
   try {
-    return RUNTIME.every(file => {
-      const info = lstatSync(join(root, file));
-      return info.isFile() && info.size > 0;
-    });
+    const present = (/** @type {string} */ file) => {
+      const info = lstatSync(join(root, file), {throwIfNoEntry: false});
+      return !!info?.isFile() && info.size > 0;
+    };
+    return (
+      COMMON.every(present) && (MODULES.every(present) || isFlatRelease(root))
+    );
   } catch {
     return false;
   }
