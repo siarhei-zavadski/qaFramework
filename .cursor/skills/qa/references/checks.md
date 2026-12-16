@@ -6,7 +6,7 @@ Use the supplied suite and the matching spec. If a contract exists without a spe
 For a case without a contract, use the quality review in [sources](sources.md).
 Never replace the original suite with generated cases to obtain full coverage.
 
-For files, use `pairwise` with `verify` as described below. For mapped cases, call `qa_check` or the CLI `check` with this shape.
+Use file `pairwise --verify` for input coverage alone. For assertions, map the original cases to `qa_check` or CLI `check` with this shape.
 
 ```json
 {
@@ -25,7 +25,8 @@ For files, use `pairwise` with `verify` as described below. For mapped cases, ca
   For several assertions per case, use a unique ID per step and keep the case ID in it.
   The optional `expected` is the declared scalar assertion. Omit `actual` for this audit.
 - Inspect `summary`, `trace`, `findings` and `coverage`. Here `C17` conflicts with `R2` and no case exercises `R1`.
-  Rule coverage counts matching inputs even if an assertion is absent or wrong. A conflict is a case issue.
+  Input hits include wrong and missing assertions. Inspect `assertions.rulesWithoutCorrectAssertions`, conflicts and unresolved assertions separately.
+  A conflict needs a source check of both the model and the case. Fix unreachable rules first. An empty positive domain cannot demonstrate coverage.
   No system execution is implied. Only exact sample values count toward tuples.
 - Report skipped inputs, missing assertions and unmapped steps separately. Review negative cases and non-scalar effects directly.
   If you add new cases, measure the original suite and the proposals separately.
@@ -37,9 +38,14 @@ With an unchanged spec and supplied results, go directly to the comparison. Skip
 
 ### 4. Generate and confirm coverage
 
-For an inline check, call `qa_check` with `{"spec": <spec>}`. Read `findings`, `summary`, `coverage` and `cases`. If you have observations for this exact spec, add `actual` with one observed scalar per case ID. Cite the source of each observation. Never copy `expected` into `actual`. If a spec changes, verify the inputs again before you reuse any observations.
+For an inline check, call `qa_check` with `{"spec": <spec>}`. Read `findings`, `summary`, `coverage` and `cases`. If you have observations for this exact spec, add `actual` with one observed scalar per case ID. Cite the source of each observation. Never copy `expected` into `actual`.
 
-For negative cases, check the input and expected outcome in `negativeBase`. If `omittedCases` is present, use the CLI for the full review. The lists `coverage.uncovered` and `coverage.uncoveredRules` must be empty before you report full model coverage.
+Supply `revision` on generation. Save the returned `suiteId` with the observations and return it for comparison.
+Treat `binding: unbound` as unverified. Never transfer results by ordinal ID alone.
+For uncertain expectations, inspect `summary.inconclusive` and resolve the source before judging the system.
+
+For negative cases, check the input and expected outcome in `negativeBase`. If `truncated` is true, use the CLI for full details. Check `coverage.uncoveredCount` and `coverage.uncoveredRulesCount` before using samples.
+For a full report inspect `coverage.uncoveredRules`. Any missing tuple or rule prevents full input coverage.
 
 For a file check, use these commands or the corresponding MCP tools.
 

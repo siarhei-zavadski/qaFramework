@@ -37,7 +37,7 @@ export const PLUGIN_ID = `${PLUGIN}@${MARKETPLACE}`;
 const OWN_REPO = 'siarhei-zavadski/qaFramework';
 const MIN_CLAUDE = '2.1.292';
 const MIN_AGENT = '2026.08.11';
-const TOOLS = ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check'];
+const TOOLS = ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check', 'qa_plan'];
 const COMMANDS = ['install', 'update', 'uninstall', 'doctor', 'help'];
 const SCOPES = ['user', 'local', 'project'];
 const CURSOR_MODES = ['config', 'plugin'];
@@ -47,7 +47,9 @@ export const USAGE = `Usage: npx github:siarhei-zavadski/qaFramework [command] [
 
 Commands:
   mcp        Start the MCP server on stdin and stdout
-  guide      Print instructions for any LLM. Use guide [auto|design|repo|change]
+  guide      Print instructions for any LLM. Use guide [auto|brief|design|repo|change]
+             or guide section <name> for one reference
+  plan       Rank claims and reconcile evidence from stdin
   check      Read a JSON request from stdin and write the JSON result to stdout
   install    Install for Claude Code, Cursor or both (default)
   update     Update what is installed
@@ -576,13 +578,14 @@ function planConfigInstall(env, steps) {
       return;
     }
   }
-  if (!configRepairs(env, planned, steps, true)) return;
+  if (!configRepairs(env, planned, steps)) return;
   if (!planned.length) {
     steps.push(skip('cursor', `already set up from ${cursor.root}`));
   }
+  planned.push({kind: 'verify', harness: 'cursor', mode: 'config'});
+  removeObsoleteLinks(cursor, planned);
   steps.push(
     ...planned,
-    {kind: 'verify', harness: 'cursor', mode: 'config'},
     note(
       'cursor',
       `Cursor reads ${cursor.mcpFile}, ~/.cursor/skills and ~/.cursor/agents; ` +
@@ -593,25 +596,18 @@ function planConfigInstall(env, steps) {
 
 /**
  * Plans what brings the server entry and links in line with cursor.root.
- * Install stops on conflicts; update notes them and carries on.
+ * Stop before any changes if a path has another owner.
  * @param {Env} env
  * @param {Step[]} planned
  * @param {Step[]} steps
- * @param {boolean} strict
  * @returns {boolean} false when a stop was planned
  */
-function configRepairs(env, planned, steps, strict) {
+function configRepairs(env, planned, steps) {
   const cursor = env.cursor;
   /** @type {(text: string) => boolean} */
   const conflict = text => {
-    if (strict) {
-      steps.push(stop('cursor', text));
-      return false;
-    }
-    if (!planned.some(step => 'text' in step && step.text === text)) {
-      planned.push(note('cursor', text));
-    }
-    return true;
+    steps.push(stop('cursor', text));
+    return false;
   };
   const server = mcpServerFor(env);
   const state = cursor.mcpState;
@@ -620,7 +616,7 @@ function configRepairs(env, planned, steps, strict) {
   }
   if (state === 'missing' || state === 'stale-node' || state === 'dangling') {
     if (cursor.mcpComments) {
-      if (!conflict(byHand(cursor, server))) return false;
+      return conflict(byHand(cursor, server));
     } else {
       planned.push({
         kind: 'mcp-set',
@@ -630,16 +626,12 @@ function configRepairs(env, planned, steps, strict) {
       });
     }
   } else if (state === 'other-root') {
-    if (!conflict(otherRootHint(cursor.mcpOtherRoot))) return false;
+    return conflict(otherRootHint(cursor.mcpOtherRoot));
   } else if (state === 'foreign') {
     const args = cursor.mcpServer?.args.join(' ') ?? '';
-    if (
-      !conflict(
-        `${cursor.mcpFile} already has a ${PLUGIN} server (${args}): remove it first`,
-      )
-    ) {
-      return false;
-    }
+    return conflict(
+      `${cursor.mcpFile} already has a ${PLUGIN} server (${args}): remove it first`,
+    );
   }
   for (const link of cursor.links) {
     if (link.state === 'missing') {
@@ -650,18 +642,21 @@ function configRepairs(env, planned, steps, strict) {
         linkStep(link),
       );
     } else if (link.state === 'other-root') {
-      if (!conflict(otherRootHint(link.otherRoot))) return false;
+      return conflict(otherRootHint(link.otherRoot));
     } else if (link.state === 'foreign') {
-      if (!conflict(`${link.path} already exists: move it away first`))
-        return false;
+      return conflict(`${link.path} already exists: move it away first`);
     }
   }
+  return true;
+}
+
+/** @param {CursorEnv} cursor @param {Step[]} planned */
+function removeObsoleteLinks(cursor, planned) {
   for (const link of cursor.extraLinks) {
     if (link.state === 'ours' || link.state === 'dangling') {
       planned.push({kind: 'unlink', harness: 'cursor', path: link.path});
     }
   }
-  return true;
 }
 
 /** @type {Planner} */
@@ -735,9 +730,15 @@ function planCursorUpdate(_options, env, steps) {
   }
   const configured =
     ['ours', 'stale-node', 'dangling'].includes(cursor.mcpState) ||
-    cursor.links.some(link => link.state === 'ours');
+    [...cursor.links, ...cursor.extraLinks].some(
+      link => link.state === 'ours' || link.state === 'dangling',
+    );
   if (configured) {
-    configRepairs(env, planned, steps, false);
+    if (isRemote(env.source) && !ours(env, cursor.copy)) {
+      steps.push(notOurs(env, cursor.copy));
+      return;
+    }
+    if (!configRepairs(env, planned, steps)) return;
     if (!isRemote(env.source)) {
       planned.push(
         skip(
@@ -747,6 +748,7 @@ function planCursorUpdate(_options, env, steps) {
       );
     }
     planned.push({kind: 'verify', harness: 'cursor', mode: 'config'});
+    removeObsoleteLinks(cursor, planned);
   }
   if (ours(env, cursor.plugin)) {
     planned.push({kind: 'verify', harness: 'cursor', mode: 'plugin'});
@@ -835,6 +837,17 @@ function planCursorUninstall(_options, env, steps) {
     } else {
       planned.push({kind: 'remove', harness: 'cursor', path: clone.path});
     }
+  }
+  if (
+    isRemote(env.source) &&
+    cursor.copy.state !== 'absent' &&
+    !ours(env, cursor.copy)
+  ) {
+    steps.push(
+      ...planned,
+      note('cursor', 'Kept links and MCP config for an unrelated checkout.'),
+    );
+    return;
   }
   const state = cursor.mcpState;
   if (state === 'invalid') {
@@ -1400,14 +1413,11 @@ function detectCursor(root, source, git, node) {
     for (const name of listNames(join(root, '.cursor', kind), files)) {
       const path = join(home, kind, name);
       const target = join(cursorRoot, '.cursor', kind, name);
-      links.push({path, target, ...classifyLink(path, cursorRoot, undefined)});
+      links.push({path, target, ...classifyLink(path, cursorRoot)});
     }
   }
   const wanted = new Set(links.map(link => link.path));
   const mcp = readMcpFile(mcpFile, cursorRoot, node);
-  const mcpScript = mcp.mcpServer?.args[0];
-  const known = [cursorRoot, copy];
-  if (mcpScript) known.push(dirname(dirname(resolve(mcpScript))));
   /** @type {Link[]} */
   const extraLinks = [];
   for (const kind of ['skills', 'agents']) {
@@ -1416,7 +1426,7 @@ function detectCursor(root, source, git, node) {
     for (const name of readdirSync(dir)) {
       const path = join(dir, name);
       if (wanted.has(path)) continue;
-      const found = classifyLink(path, cursorRoot, known);
+      const found = classifyLink(path, cursorRoot);
       if (found.state !== 'foreign') {
         extraLinks.push({path, target: path, ...found});
       }
@@ -1446,14 +1456,12 @@ function detectCursor(root, source, git, node) {
  * A link is ours when it points at `<root>/.cursor/{skills,agents}/<its own
  * name>`; `dangling` when such a target is gone; `other-root` when it points
  * into another qaFramework tree.
- * A dangling link counts as ours only with one of this repo's names, or when
- * it points into a known qaFramework root (`known`).
+ * Never infer ownership from a name, even if the target is missing.
  * @param {string} path
  * @param {string} cursorRoot
- * @param {string[] | undefined} known
  * @returns {{state: EntryState, otherRoot: string | undefined}}
  */
-function classifyLink(path, cursorRoot, known) {
+function classifyLink(path, cursorRoot) {
   let current;
   try {
     if (!lstatSync(path).isSymbolicLink()) {
@@ -1466,17 +1474,14 @@ function classifyLink(path, cursorRoot, known) {
   const match = /^(.*)[/\\]\.cursor[/\\](skills|agents)[/\\]([^/\\]+)$/.exec(
     current,
   );
-  if (!match || match[3] !== basename(path)) {
-    return {state: 'foreign', otherRoot: undefined};
-  }
-  const root = match[1] ?? '';
   if (
-    known &&
-    !existsSync(current) &&
-    !known.some(dir => samePath(dir, root))
+    !match ||
+    match[3] !== basename(path) ||
+    match[2] !== basename(dirname(path))
   ) {
     return {state: 'foreign', otherRoot: undefined};
   }
+  const root = match[1] ?? '';
   return classifyRoot(root, current, cursorRoot);
 }
 
@@ -1487,8 +1492,12 @@ function classifyLink(path, cursorRoot, known) {
  * @returns {{state: EntryState, otherRoot: string | undefined}}
  */
 function classifyRoot(root, target, cursorRoot) {
-  if (!existsSync(target)) return {state: 'dangling', otherRoot: undefined};
-  if (samePath(root, cursorRoot)) return {state: 'ours', otherRoot: undefined};
+  if (samePath(root, cursorRoot)) {
+    return {
+      state: existsSync(target) ? 'ours' : 'dangling',
+      otherRoot: undefined,
+    };
+  }
   return existsSync(join(root, '.cursor-plugin', 'plugin.json'))
     ? {state: 'other-root', otherRoot: root}
     : {state: 'foreign', otherRoot: undefined};
@@ -1852,6 +1861,11 @@ function runStep(step, dryRun, env) {
     const type = WINDOWS && !step.path.endsWith('.md') ? 'junction' : undefined;
     symlinkSync(step.target, step.path, type);
   } else if (step.kind === 'unlink') {
+    const {state} = classifyLink(step.path, env.cursor.root);
+    if (state !== 'ours' && state !== 'dangling') {
+      print('✖', 'cursor', `Link changed since preflight: ${step.path}`);
+      return false;
+    }
     unlinkSync(step.path);
   } else if (step.kind === 'mcp-set') {
     editMcpFile(step.file, step.server);
@@ -1929,6 +1943,17 @@ function verifyResult(step, env) {
       env.cursor.root,
       env.node,
     );
+    const broken = env.cursor.links.find(
+      link =>
+        classifyLink(link.path, env.cursor.root).state !== 'ours' ||
+        (basename(dirname(link.path)) === 'skills' &&
+          !existsSync(join(link.path, 'SKILL.md'))),
+    );
+    if (broken)
+      return {
+        ok: false,
+        message: `Missing or unrelated Cursor link: ${broken.path}`,
+      };
     if (mcpServer && mcpState === 'ours') return probe(mcpServer);
     return {
       ok: false,

@@ -93,7 +93,7 @@ const QA_PROMPT = {
     {
       name: 'mode',
       description:
-        'Omit to select steps from the request. Use design, repo or change for a full guide.',
+        'Omit to select steps from the request. Use brief without tools, or design, repo or change for a full guide.',
     },
   ],
 };
@@ -150,10 +150,10 @@ const TOOLS: Tool[] = [
       properties: {
         mode: {
           type: 'string',
-          enum: ['auto', 'design', 'repo', 'change'],
+          enum: ['auto', 'brief', 'design', 'repo', 'change'],
           default: 'auto',
           description:
-            'Use auto for the short entry. Other modes return full guides.',
+            'Auto loads references on demand. Brief works without tools. Other modes return full guides.',
         },
         section: {
           type: 'string',
@@ -170,7 +170,7 @@ const TOOLS: Tool[] = [
     description:
       'Generate cases and compare observed outputs, or audit existing test cases with verify. ' +
       'Read the findings first. No files or workspace are required. ' +
-      `The limit is ${TIMEOUT_MS / 1000} s. If the report exceeds ${MAX_RESPONSE_CHARS} characters, the tool omits the cases.`,
+      `The limit is ${TIMEOUT_MS / 1000} s. If the report exceeds ${MAX_RESPONSE_CHARS} characters, the tool returns counts with bounded examples. Use CLI check for the full report.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -206,6 +206,16 @@ const TOOLS: Tool[] = [
             additionalProperties: false,
           },
         },
+        revision: {
+          type: 'string',
+          description:
+            'Optional version of the system under test during generation and comparison.',
+        },
+        suiteId: {
+          type: 'string',
+          description:
+            'Return the original suiteId when comparing observations. A changed spec or revision invalidates it.',
+        },
         actual: {
           type: 'object',
           description:
@@ -214,6 +224,67 @@ const TOOLS: Tool[] = [
         },
       },
       required: ['spec'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'qa_plan',
+    description:
+      'Rank claims by risk, match authorized host capabilities, track checks and challenge evidence. Read qa_workflow section plan for the format. No tool execution.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        revision: {type: 'string'},
+        claims: {
+          type: 'array',
+          minItems: 1,
+          items: {
+            type: 'object',
+            required: ['id', 'source', 'statement', 'confidence', 'risk'],
+            properties: {
+              id: {type: 'string'},
+              source: {type: 'string'},
+              statement: {type: 'string'},
+              confidence: {
+                enum: ['confirmed', 'assumed', 'unknown', 'conflicting'],
+              },
+              risk: {enum: ['high', 'medium', 'low']},
+              dependsOn: {type: 'array', items: {type: 'string'}},
+              checks: {
+                type: 'array',
+                items: {type: 'object', required: ['id', 'technique', 'need']},
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+        capabilities: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'provides', 'authorized', 'readOnly'],
+          },
+        },
+        results: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'key', 'actual', 'evidence'],
+          },
+        },
+        challenges: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'key', 'mode', 'outcome', 'evidence'],
+          },
+        },
+        previous: {
+          type: 'array',
+          items: {type: 'object', required: ['id', 'fingerprint']},
+        },
+      },
+      required: ['revision', 'claims'],
       additionalProperties: false,
     },
   },
@@ -239,8 +310,11 @@ function truncate(text: string, hint = ''): string {
 }
 
 /** Pass only JSON to the check process. It can read the module directory. */
-function checkInline(args: Record<string, unknown>): ToolResult {
-  if (!isRecord(args.spec)) {
+function checkInline(
+  args: Record<string, unknown>,
+  planning = false,
+): ToolResult {
+  if (!planning && !isRecord(args.spec)) {
     return textResult('error: spec must be an inline object', true);
   }
   if (
@@ -255,7 +329,7 @@ function checkInline(args: Record<string, unknown>): ToolResult {
       '--permission',
       `--allow-fs-read=${import.meta.dirname}`,
       resolve(import.meta.dirname, 'workflow.ts'),
-      'mcp-check',
+      planning ? 'mcp-plan' : 'mcp-check',
       String(MAX_RESPONSE_CHARS),
     ],
     {
@@ -334,6 +408,7 @@ function callTool(params: Record<string, unknown>): ToolResult {
     }
   }
   if (tool.name === 'qa_check') return checkInline(args);
+  if (tool.name === 'qa_plan') return checkInline(args, true);
   const {cwd, ...flags} = args;
   if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd)) {
     return textResult('error: cwd must be an existing absolute path', true);
@@ -397,7 +472,7 @@ function handle(method: unknown, params: Record<string, unknown>): unknown {
         capabilities: {tools: {}, prompts: {}},
         instructions:
           'For QA tasks start with the qa prompt or call qa_workflow without arguments. Follow its steps once. Reuse existing specs and report untested claims separately.',
-        serverInfo: {name: 'qa-framework', version: '0.5.0'},
+        serverInfo: {name: 'qa-framework', version: '0.5.1'},
       };
     case 'ping':
       return {};

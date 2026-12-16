@@ -9,6 +9,23 @@ import {parseFormula, type Formula} from './formula.ts';
 /** A test input value as it appears in generated JSON. */
 export type Value = string | number | boolean | null;
 
+/** How well the source supports an expected outcome. */
+export type Confidence = 'confirmed' | 'assumed' | 'unknown' | 'conflicting';
+
+/** Validate a confidence label at an untrusted JSON boundary. */
+export function parseConfidence(value: unknown, where: string): Confidence {
+  if (
+    value === 'confirmed' ||
+    value === 'assumed' ||
+    value === 'unknown' ||
+    value === 'conflicting'
+  )
+    return value;
+  throw new Error(
+    `${where}: expected confirmed, assumed, unknown or conflicting`,
+  );
+}
+
 /** Supported field types; see FIELD_TYPES for how each one is modelled. */
 export type FieldType = 'number' | 'string' | 'enum';
 
@@ -35,6 +52,8 @@ export interface Field {
   partitions: Partition[];
   /** Label of the first valid partition as declared, which negatives start from. */
   firstValid: string;
+  invalidConfidence?: Confidence;
+  explicitInvalid?: Set<Value>;
 }
 
 /** A decision-table column. The first rule whose `when` matches a row wins. */
@@ -45,6 +64,7 @@ export interface Rule {
   expected: string;
   /** Source claims that define this rule's outcome. */
   claimIds?: string[];
+  confidence?: Confidence;
   formula?: Formula;
 }
 
@@ -364,6 +384,7 @@ const FIELD_KEYS = [
   'values',
   'invalid',
   'autoInvalid',
+  'invalidConfidence',
 ];
 
 function parseField(raw: unknown): Field {
@@ -413,6 +434,14 @@ function parseField(raw: unknown): Field {
   if (!Array.isArray(invalid) || !invalid.every(isValue)) {
     throw new Error(`${name}.invalid must be an array of values`);
   }
+  if (raw.invalidConfidence !== undefined) {
+    field.invalidConfidence = parseConfidence(
+      raw.invalidConfidence,
+      `${name}.invalidConfidence`,
+    );
+  }
+  if (raw.invalid !== undefined && raw.invalid !== null)
+    field.explicitInvalid = new Set(invalid);
   const autoInvalid = raw.autoInvalid ?? true;
   if (typeof autoInvalid !== 'boolean') {
     throw new Error(`${name}.autoInvalid must be a boolean`);
@@ -529,9 +558,18 @@ function parseRules(
     ) {
       throw new Error(`${where}: needs an expected string`);
     }
-    rejectUnknownKeys(rule, ['when', 'expected', 'claimIds'], where);
+    rejectUnknownKeys(
+      rule,
+      ['when', 'expected', 'claimIds', 'confidence'],
+      where,
+    );
     const when = parseWhen(rule.when ?? {}, fields, where);
     const parsed: Rule = {when, expected: rule.expected};
+    if (rule.confidence !== undefined)
+      parsed.confidence = parseConfidence(
+        rule.confidence,
+        `${where}.confidence`,
+      );
     const ids = rule.claimIds;
     if (ids !== undefined) {
       if (

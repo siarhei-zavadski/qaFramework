@@ -68,7 +68,8 @@ Review does not update a tracker, start a deployment or change cloud resources.
 
 The MCP default `auto` returns the [entry](.cursor/skills/qa/SKILL.md).
 The agent requests one reference at a time with `qa_workflow`, for example `{"section":"requirements"}`.
-Explicit `design`, `repo` and `change` modes still return full guides.
+Use `guide brief` or `qa_workflow` with `{"mode":"brief"}` for a standalone prompt without tools.
+Use `guide section fields` for a single reference. Explicit `design`, `repo` and `change` modes still return full guides.
 
 ### Use a prompt or a pipeline without MCP
 
@@ -111,8 +112,14 @@ The comparison checks the type and value. The framework never runs your
 system in `check`. Full model coverage alone gives no evidence that your
 system passed.
 
-If the MCP response exceeds 100,000 characters, `qa_check` can return
-`omittedCases` with the findings. Use the CLI for the full result.
+Set `revision` on generation. Return it and the original `suiteId` when you compare observations.
+The example above is `unbound`. Verify its provenance before drawing conclusions.
+
+Use rule `confidence` and field `invalidConfidence` for assumptions, unknowns or conflicting sources.
+Automatic negatives default to unknown. Explicit invalid values and declared rules default to confirmed.
+Inspect `summary.inconclusive` for unresolved comparisons.
+
+Above 100,000 characters MCP returns counts and a `truncated` flag. Use the CLI for full details.
 
 ### Audit existing cases without a checkout
 
@@ -121,6 +128,19 @@ Keep the original case IDs. You can give each rule optional `claimIds` to trace 
 The [audit example](.cursor/skills/qa/references/checks.md) shows a wrong assertion and a missing rule.
 Review `summary.conflicts`, skipped cases, missing assertions and uncovered rules separately.
 This audit never generates replacements or treats a case as a test run.
+
+### Follow each requirement through review
+
+Use [the plan example](.cursor/skills/qa/references/plan.md) with `qa_plan` or run the following command.
+
+```bash
+npx --yes github:siarhei-zavadski/qaFramework plan < plan.json
+```
+
+The host interprets the source and lists authorized capabilities. The planner ranks claims and tracks checks, assertions, results and independent challenges.
+It never calls the target or discovers missing source clauses by itself. Compare the inventory with the original after each revision.
+
+For audits, inspect `assertions` separately from input hits. An unreachable rule fails validation. An empty positive domain triggers a warning.
 
 ## Use a local checkout
 
@@ -198,8 +218,8 @@ See the [spec format](.cursor/skills/qa/references/design.md) and the [QA workfl
 
 ## Install in other projects
 
-The repo is a Claude Code and Cursor plugin. It has one `qa` skill, three subagents and the `qa-framework` MCP server. The server has the `qa` prompt and five tools.
-Use `qa_workflow` and `qa_check` for inline work. For local files, use `bva`, `ep` and `pairwise`.
+The repo is a Claude Code and Cursor plugin. It has one `qa` skill, three subagents and the `qa-framework` MCP server. The server has the `qa` prompt and six tools.
+Use `qa_workflow`, `qa_plan` and `qa_check` for inline work. For local files, use `bva`, `ep` and `pairwise`.
 
 The MCP server runs the CLI in your project. The plugin needs Node 22.18 or
 later and `git` on `PATH`. It does not need `npm ci`.
@@ -265,6 +285,7 @@ config of Cursor by default:
 - It links the skill into `~/.cursor/skills/` and the subagents into
   `~/.cursor/agents/`.
 
+A conflicting skill path stops installation or update before migration. Cleanup of old links follows checks of the new skill and MCP.
 The links point to a clone in `~/.cursor/qa-framework`. The `update` command
 pulls that clone.
 

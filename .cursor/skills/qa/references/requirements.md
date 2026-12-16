@@ -38,7 +38,7 @@ A test uses 8. A comment proposes 12. A log shows acceptance of 11.
 ```json
 {
   "fields": [{
-    "name": "quantity", "type": "number", "step": 1,
+    "name": "quantity", "type": "number", "step": 1, "invalidConfidence": "unknown",
     "partitions": [
       {"label": "inside", "min": 1, "max": 9},
       {"label": "limit", "min": 10, "max": 10},

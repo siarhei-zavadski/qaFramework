@@ -5,9 +5,13 @@ import {join} from 'node:path';
 
 const SKILL = '.cursor/skills/qa';
 const SECTIONS = new Map([
+  ['plan', `${SKILL}/references/plan.md`],
+  ['brief', `${SKILL}/references/brief.md`],
   ['sources', `${SKILL}/references/sources.md`],
   ['requirements', `${SKILL}/references/requirements.md`],
   ['strategy', `${SKILL}/references/strategy.md`],
+  ['fields', `${SKILL}/references/fields.md`],
+  ['outcomes', `${SKILL}/references/outcomes.md`],
   ['design', `${SKILL}/references/design.md`],
   ['relations', `${SKILL}/references/relations.md`],
   ['checks', `${SKILL}/references/checks.md`],
@@ -49,20 +53,29 @@ export function workflowGuide(
       throw new Error('section: omit mode for a single section');
     return reference(section);
   }
+  if (mode === 'brief') return reference('brief');
   if (
     mode !== 'auto' &&
     mode !== 'design' &&
     mode !== 'repo' &&
     mode !== 'change'
   ) {
-    throw new Error('mode: expected auto, design, repo or change');
+    throw new Error('mode: expected auto, brief, design, repo or change');
   }
   const entry = readBundled(`${SKILL}/SKILL.md`);
   if (mode === 'auto') return entry;
-  const sections = ['sources', 'requirements', 'strategy'];
+  const sections = ['sources', 'requirements', 'strategy', 'plan'];
   if (mode === 'change') sections.push('change');
   if (mode !== 'design') sections.push('repo');
-  sections.push('design', 'relations', 'example', 'checks', 'review');
+  sections.push(
+    'design',
+    'fields',
+    'outcomes',
+    'relations',
+    'example',
+    'checks',
+    'review',
+  );
   if (mode === 'change') sections.push('judge');
   return [
     `# qaFramework workflow (${mode})`,

@@ -17,6 +17,7 @@ import {
   partitionSamples,
   rowsForRules,
   uncoveredRules,
+  validateRules,
 } from './rules.ts';
 import {
   inputOptions,
@@ -28,6 +29,7 @@ import {
   readJson,
   run,
   write,
+  type Confidence,
   type Item,
   type Result,
   type Spec,
@@ -60,6 +62,7 @@ export interface Case {
   formula?: string;
   /** Source claims of the matching decision rule, if supplied. */
   claimIds?: string[];
+  confidence?: Confidence;
   input: Row;
   /** The single invalid value of a negative case. */
   fault?: string;
@@ -265,12 +268,18 @@ export function generateCases(
     input,
   }));
   const base = baseRow(domains, spec);
+  const fields = new Map(spec?.fields.map(field => [field.name, field]));
   const negative = Object.entries(params).flatMap(([name, items]) =>
     items
       .filter(i => !i.valid)
       .map(i => ({
         valid: false,
         expected: 'invalid',
+        confidence:
+          fields.get(name)?.invalidConfidence ??
+          (fields.get(name)?.explicitInvalid?.has(i.value)
+            ? 'confirmed'
+            : 'unknown'),
         input: {...base, [name]: i.value},
         fault: `${name}: ${i.label}`,
       })),
@@ -442,6 +451,7 @@ if (import.meta.main) {
 
     if (flags.verify) {
       if (flags.adapter) throw new Error('--verify does not take --adapter');
+      if (spec) validateRules(spec, domains);
       const rows = parseSuite(readJson(flags.verify), flags.verify);
       const known = new Map(
         Object.entries(domains).map(([name, values]) => [
@@ -474,6 +484,10 @@ if (import.meta.main) {
         strength,
         excludedBy(spec, domains),
       );
+      if (!coverage.totalTuples)
+        console.error(
+          'warning: No positive case is possible. Review the exclusions.',
+        );
       if (!printReport(coverage, spec, kept)) process.exitCode = 1;
       return;
     }

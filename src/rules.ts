@@ -3,7 +3,13 @@
  * rows so that every rule is exercised at least once.
  */
 
-import {partitionOf, type Rule, type Spec, type Value} from './spec.ts';
+import {
+  partitionOf,
+  type Confidence,
+  type Rule,
+  type Spec,
+  type Value,
+} from './spec.ts';
 
 type Row = Record<string, Value>;
 type Domains = Record<string, Value[]>;
@@ -59,13 +65,17 @@ export interface Outcome {
   expected: string | number;
   formula?: string;
   claimIds?: string[];
+  confidence?: Confidence;
 }
 
 /** Outcome of the first matching rule; 'valid' when there are no rules. */
 export function outcomeOf(spec: Spec | undefined, row: Row): Outcome {
   const rule = spec && matchRule(spec, row);
   if (!rule) return {expected: 'valid'};
-  const trace = rule.claimIds ? {claimIds: rule.claimIds} : {};
+  const trace = {
+    ...(rule.claimIds && {claimIds: rule.claimIds}),
+    ...(rule.confidence && {confidence: rule.confidence}),
+  };
   if (!rule.formula) return {expected: rule.expected, ...trace};
   return {
     expected: rule.formula.evaluate(row),
@@ -185,6 +195,14 @@ function rowForRule(spec: Spec, domains: Domains, rule: Rule): Row {
     );
   }
   return firstMatch;
+}
+
+/**
+ * Validate first-match reachability without adding witness rows to an audit.
+ * Generation performs the same check as it obtains each rule's witness.
+ */
+export function validateRules(spec: Spec, domains: Domains): void {
+  for (const rule of spec.rules) rowForRule(spec, domains, rule);
 }
 
 /**

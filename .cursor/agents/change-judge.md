@@ -32,8 +32,8 @@ Return:
 - The verdict and one line of counts.
   - `block`: any security `finding`, `weakening`, or `contradicted` claim about tests or checks.
   - `revise`: any `unmet`, `contradicted` or `unexplained`.
-  - `unverified` if the diff is incomplete or there is no evidence for any requirement.
-  - Else `pass`, with `untested` and `intent only` as warnings.
+  - `unverified` if the diff is incomplete or any required claim lacks evidence.
+  - Else `pass`, with `intent only` as a warning. Challenge a plausible failure before approval.
 - Findings by severity, with the affected claim, case IDs, expected and observed results, evidence, impact and a fix.
 - Untested claims and skipped checks, with the reason for each. Limit any `pass` to checks that ran.
 - The label tables.

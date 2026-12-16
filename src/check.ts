@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readlinkSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -28,6 +29,8 @@ import {
   validDomains,
   type Case,
 } from './pairwise.ts';
+import {plan as assess} from './plan.ts';
+import {prompts as promptsForEval, score} from './evaluate.ts';
 import {audit, check} from './workflow.ts';
 import {sectionNames, workflowGuide} from './guide.ts';
 import {parseFormula} from './formula.ts';
@@ -969,7 +972,7 @@ const [
 assert.equal(init.result.serverInfo.name, 'qa-framework');
 assert.deepEqual(
   list.result.tools.map((t: {name: string}) => t.name),
-  ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check'],
+  ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check', 'qa_plan'],
 );
 assert.equal(call.result.isError, false, call.result.content[0].text);
 assert.match(call.result.content[0].text, /"cases"/);
@@ -1324,6 +1327,341 @@ const auditCli = spawnSync(process.execPath, [entry, 'check'], {
 assert.equal(auditCli.status, 0, auditCli.stderr);
 assert.deepEqual(JSON.parse(auditCli.stdout), mapped);
 
+// The same invalid models must be caught before a case is blamed.
+const shadowedAudit = {...inlineSpec, rules: [...inlineSpec.rules].reverse()};
+const emptyDomain = {
+  fields: [
+    {name: 'a', type: 'enum', values: ['x'], invalid: []},
+    {name: 'b', type: 'enum', values: ['y'], invalid: []},
+  ],
+  exclude: [{a: 'x', b: 'y'}],
+};
+for (const operation of [check, audit]) {
+  const request = operation === audit ? {verify: []} : {};
+  assert.throws(
+    () => operation({spec: shadowedAudit, ...request}),
+    /rule 2.*can never match/,
+  );
+  const empty = operation({spec: emptyDomain, ...request});
+  assert.equal(empty.coverage.totalTuples, 0);
+  assert.ok(
+    empty.findings.some(
+      f => f.severity === 'warning' && f.message.includes('No positive case'),
+    ),
+  );
+}
+const weakSuite = [
+  {id: 'C17', input: {plan: 'free'}, expected: 'premium'},
+  {id: 'C18', input: {plan: 'pro'}},
+];
+const weak = audit({spec: inlineSpec, verify: weakSuite});
+assert.deepEqual(weak.coverage.uncoveredRules, []);
+assert.deepEqual(weak.assertions, {
+  correct: 0,
+  unresolved: 1,
+  rulesWithCorrectAssertions: 0,
+  rulesWithoutCorrectAssertions: [1, 2],
+});
+assert.equal(weak.summary.conflicts, 1);
+assert.deepEqual(
+  audit({spec: inlineSpec, verify: [{...weakSuite[0], expected: 'basic'}]})
+    .assertions.rulesWithoutCorrectAssertions,
+  [1],
+);
+const zero = thresholdCases.find(c => c.input.quantity === 0);
+const eleven = thresholdCases.find(c => c.input.quantity === 11);
+assert.ok(zero && eleven);
+const quantityComparison = check({
+  spec: threshold,
+  actual: {[zero.id]: 'accept', [eleven.id]: 'accept'},
+});
+assert.equal(quantityComparison.summary.inconclusive, 1);
+assert.equal(quantityComparison.summary.mismatches, 1);
+assert.equal(
+  quantityComparison.findings.find(f => f.id === zero.id)?.severity,
+  'gap',
+);
+assert.equal(
+  quantityComparison.findings.find(f => f.id === eleven.id)?.severity,
+  'error',
+);
+const automatic = check({
+  spec: {fields: [{name: 'quantity', type: 'number', min: 1, max: 10}]},
+});
+assert.ok(
+  automatic.cases.some(
+    c => c.input.quantity === 0 && c.confidence === 'unknown',
+  ),
+);
+for (const confidence of ['assumed', 'conflicting', 'unknown']) {
+  const spec = {
+    fields: [{...inlineSpec.fields[0], invalidConfidence: confidence}],
+    rules: [{expected: 'basic', confidence}],
+  };
+  const uncertain = check({
+    spec,
+    actual: {'TC-001': 'basic', 'TC-003': 'valid'},
+  });
+  assert.equal(uncertain.summary.matched, 0);
+  assert.equal(uncertain.summary.mismatches, 0);
+  assert.equal(uncertain.summary.inconclusive, 2);
+  assert.equal(audit({spec, verify: weakSuite}).assertions.unresolved, 2);
+}
+assert.throws(
+  () =>
+    check({spec: {...inlineSpec, rules: [{expected: 'x', confidence: 'yes'}]}}),
+  /confidence/,
+);
+assert.throws(
+  () =>
+    check({
+      spec: {fields: [{...inlineSpec.fields[0], invalidConfidence: 'yes'}]},
+    }),
+  /invalidConfidence/,
+);
+const pinned = {...inlineRequest, revision: 'r1'};
+const suiteId = check(pinned).suiteId;
+assert.equal(check({...pinned, suiteId}).binding, 'matched');
+assert.equal(checked.binding, 'unbound');
+assert.throws(() => check({...pinned, suiteId, revision: 'r2'}), /suiteId/);
+assert.throws(() => check({...pinned, suiteId, spec: threshold}), /suiteId/);
+const longAudit = {
+  spec: {
+    fields: [
+      {
+        name: 'label',
+        type: 'string',
+        minLength: 1,
+        maxLength: 70000,
+        invalid: [],
+      },
+    ],
+  },
+  verify: [],
+};
+const fullAudit = audit(longAudit);
+assert.ok(JSON.stringify(fullAudit).length > 100000);
+
+// Reconcile inventory and dependencies without silently reusing results.
+const planExample = guideExample('plan');
+const openPlan = assess(planExample);
+const primary = openPlan.entries[0];
+assert.equal(primary.checks[0].tool, 'inspect');
+assert.equal(openPlan.verdict, 'unverified');
+const countCheck = {
+  id: 'C1-count',
+  technique: 'reconcile identities',
+  need: 'distinct-count',
+  expected: 2,
+  assertion: 2,
+};
+const countClaim = {
+  id: primary.id,
+  source: primary.source,
+  statement: primary.statement,
+  confidence: 'confirmed',
+  risk: 'high',
+  checks: [countCheck],
+};
+const inventory = {...planExample, claims: [countClaim]};
+const results = [
+  {
+    id: 'C1-count',
+    key: primary.checks[0].key,
+    actual: 2,
+    evidence: 'batch 42, event 3',
+  },
+];
+const observedPlan = assess({...inventory, results});
+const challenge = {
+  id: 'C1',
+  key: observedPlan.entries[0].reviewKey,
+  mode: 'independent',
+  outcome: 'clear',
+  evidence: 'trace v1, second reviewer',
+};
+const reviewed = {...inventory, results, challenges: [challenge]};
+assert.equal(assess(reviewed).verdict, 'pass');
+assert.equal(
+  assess({...reviewed, revision: 'r2'}).entries[0].checks[0].execution,
+  'stale',
+);
+assert.equal(
+  assess({...reviewed, challenges: [{...challenge, mode: 'self-review'}]})
+    .verdict,
+  'unverified',
+);
+assert.equal(
+  assess({...reviewed, challenges: [{...challenge, outcome: 'gap'}]}).verdict,
+  'revise',
+);
+assert.equal(
+  assess({...reviewed, results: [{...results[0], actual: 1}]}).verdict,
+  'revise',
+);
+assert.equal(
+  assess({
+    ...reviewed,
+    results: [{...results[0], evidence: 'replacement trace'}],
+  }).verdict,
+  'unverified',
+);
+assert.equal(
+  assess({...reviewed, claims: [{...countClaim, confidence: 'unknown'}]})
+    .verdict,
+  'unverified',
+);
+assert.equal(
+  assess({
+    ...reviewed,
+    claims: [{...countClaim, checks: [{...countCheck, assertion: 1}]}],
+  }).verdict,
+  'revise',
+);
+const viewer = {
+  id: 'reader',
+  provides: ['distinct-count'],
+  authorized: true,
+  readOnly: true,
+};
+const denied = {...viewer, id: 'no', authorized: false};
+assert.equal(
+  assess({
+    ...inventory,
+    capabilities: [denied, {...viewer, id: 'writer', readOnly: false}, viewer],
+  }).entries[0].checks[0].tool,
+  'reader',
+);
+assert.ok(
+  assess({...inventory, capabilities: [denied]}).entries[0].gaps.includes(
+    'C1-count: need distinct-count',
+  ),
+);
+const downstream = {
+  ...countClaim,
+  id: 'C2',
+  checks: [{...countCheck, id: 'C2-count'}],
+  dependsOn: ['C1'],
+};
+const unmapped = {...countClaim, id: 'C3', risk: 'low', checks: []};
+const linked = {...reviewed, claims: [unmapped, downstream, countClaim]};
+const prior = assess(linked);
+assert.equal(prior.entries[0].id, 'C2');
+assert.equal(prior.summary.withChecks, 2);
+assert.equal(prior.summary.withCurrentResults, 1);
+assert.equal(prior.summary.verified, 1);
+assert.deepEqual(assess({...linked, previous: prior.snapshot}).focus, [
+  'C2',
+  'C3',
+]);
+const modified = assess({
+  ...linked,
+  previous: prior.snapshot,
+  claims: [{...countClaim, source: 'amended'}, downstream, unmapped],
+});
+assert.deepEqual(
+  modified.entries
+    .filter(c => c.changed)
+    .map(c => c.id)
+    .sort(),
+  ['C1', 'C2'],
+);
+assert.notEqual(
+  prior.entries[0].checks[0].key,
+  modified.entries.find(c => c.id === 'C2')?.checks[0].key,
+);
+const removedPlan = assess({...reviewed, previous: prior.snapshot});
+assert.equal(removedPlan.verdict, 'unverified');
+assert.deepEqual(removedPlan.removed.sort(), ['C2', 'C3']);
+assert.equal(
+  assess({...reviewed, previous: removedPlan.snapshot}).verdict,
+  'unverified',
+);
+for (const claims of [
+  [],
+  [countClaim, countClaim],
+  [downstream],
+  [{...countClaim, dependsOn: ['C1']}],
+  [countClaim, {...countClaim, id: 'C2'}],
+]) {
+  assert.throws(
+    () => assess({...inventory, claims}),
+    /cycle|dependency|duplicate|at least/,
+  );
+}
+assert.throws(
+  () => assess({...inventory, results: [{...results[0], id: 'missing'}]}),
+  /unknown check/,
+);
+for (const [args, expected] of [
+  [['guide', 'brief'], workflowGuide('brief')],
+  [['guide', 'section', 'fields'], workflowGuide('auto', 'fields')],
+] as const) {
+  const output = spawnSync(process.execPath, [entry, ...args], {
+    encoding: 'utf8',
+  });
+  assert.equal(output.stdout.trim(), expected);
+}
+assert.ok(
+  workflowGuide('brief').length < 2000 && workflowGuide().length <= 3303,
+);
+const planCli = spawnSync(process.execPath, [entry, 'plan'], {
+  input: JSON.stringify(reviewed),
+  encoding: 'utf8',
+});
+assert.equal(planCli.status, 0, planCli.stderr);
+assert.deepEqual(JSON.parse(planCli.stdout), assess(reviewed));
+
+// The blind request feed has no keys. Score annotated trials, including errors.
+const questions = promptsForEval();
+assert.equal(questions.length, 16);
+assert.ok(questions.every(t => Object.keys(t).join(',') === 'id,request'));
+const rubric = readJson('evals/rubric.json');
+assert.ok(Array.isArray(rubric));
+const annotated = rubric.map(rule => ({
+  ...record(rule),
+  calls: [],
+  reads: ['brief'],
+  contextChars: 120,
+  violations: [],
+}));
+const trial = {model: 'synthetic', version: 'a', results: annotated};
+const seeded = {
+  ...trial,
+  version: 'b',
+  results: annotated.map((answer, i) =>
+    i === 1
+      ? {
+          ...answer,
+          verdict: 'pass',
+          claims: [],
+          findings: ['invented'],
+          techniques: [],
+          calls: ['unrelated'],
+          reads: ['brief', 'brief'],
+          contextChars: null,
+        }
+      : answer,
+  ),
+};
+const [exactScore, badScore] = score([trial, seeded]);
+assert.ok(exactScore.passed && !badScore.passed);
+assert.equal(badScore.totals.falseApprovals, 1);
+assert.equal(badScore.totals.missedFindings, 2);
+assert.equal(badScore.totals.falsePositives, 1);
+assert.equal(badScore.totals.missingClaims, 2);
+assert.equal(badScore.totals.missedTechniques, 1);
+assert.equal(badScore.totals.unnecessaryCalls, 1);
+assert.equal(badScore.totals.repeatedReads, 1);
+assert.equal(badScore.totals.contextChars, null);
+assert.equal(exactScore.totals.contextChars, 120 * questions.length);
+assert.equal(score([{...trial, results: annotated.slice(1)}])[0].passed, false);
+assert.throws(
+  () => score([{...trial, results: [...annotated, annotated[0]]}]),
+  /duplicate ID/,
+);
+assert.throws(() => score([{...trial, results: [{id: 'bad'}]}]), /unknown ID/);
+
 const portable = spawnSync(process.execPath, [entry, 'mcp'], {
   encoding: 'utf8',
   input: [
@@ -1366,6 +1704,12 @@ const portable = spawnSync(process.execPath, [entry, 'mcp'], {
       arguments: {section: '../package.json'},
     }),
     rpc(12, 'tools/call', {name: 'qa_check', arguments: mappedRequest}),
+    rpc(80, 'tools/call', {name: 'qa_plan', arguments: reviewed}),
+    rpc(81, 'tools/call', {name: 'qa_check', arguments: longAudit}),
+    rpc(82, 'tools/call', {
+      name: 'qa_plan',
+      arguments: {...inventory, revision: 'v'.repeat(101000)},
+    }),
     ...sectionNames.map((section, i) =>
       rpc(13 + i, 'tools/call', {name: 'qa_workflow', arguments: {section}}),
     ),
@@ -1385,6 +1729,9 @@ const [
   autoEntry,
   badSection,
   auditReply,
+  planReply,
+  longReply,
+  hugePlan,
   ...sections
 ] = portable.stdout
   .trim()
@@ -1398,6 +1745,18 @@ assert.equal(guide, workflowGuide());
 assert.equal(autoEntry.result.content[0].text, guide);
 assert.equal(badSection.result.isError, true);
 assert.deepEqual(JSON.parse(auditReply.result.content[0].text), mapped);
+assert.deepEqual(
+  JSON.parse(planReply.result.content[0].text),
+  assess(reviewed),
+);
+const partialAudit = JSON.parse(longReply.result.content[0].text);
+assert.equal(partialAudit.truncated, true);
+assert.equal(
+  partialAudit.coverage.uncoveredCount,
+  fullAudit.coverage.uncovered.length,
+);
+assert.deepEqual(partialAudit.summary, fullAudit.summary);
+assert.equal(JSON.parse(hugePlan.result.content[0].text).truncated, true);
 assert.equal(sections.length, sectionNames.length);
 for (const [index, section] of sectionNames.entries()) {
   assert.equal(
@@ -1719,6 +2078,82 @@ const oldSkills = [
   'analysing-system-repo',
   'validating-agent-changes',
 ];
+// Exercise detection, migration, MCP handshake and cleanup in an isolated HOME.
+if (process.platform !== 'win32') {
+  for (const kind of ['foreign-link', 'directory', 'clean']) {
+    const tempHome = mkdtempSync(join(tmpdir(), 'qa-migration-'));
+    try {
+      const cursor = join(tempHome, '.cursor');
+      const skills = join(cursor, 'skills');
+      mkdirSync(skills, {recursive: true});
+      const config = join(cursor, 'mcp.json');
+      const original = JSON.stringify({
+        mcpServers: {
+          'qa-framework': {
+            command: process.execPath,
+            args: [resolve('src/mcp.ts')],
+          },
+        },
+      });
+      writeFileSync(config, original);
+      const old = oldSkills.map(name => join(skills, name));
+      for (const [i, path] of old.entries())
+        symlinkSync(resolve('.cursor/skills', oldSkills[i]), path);
+      const qa = join(skills, 'qa');
+      const foreign = join(tempHome, 'other', '.cursor', 'skills', 'qa');
+      if (kind === 'foreign-link') symlinkSync(foreign, qa);
+      if (kind === 'directory') {
+        mkdirSync(qa);
+        writeFileSync(join(qa, 'note'), 'preserve');
+      }
+      const setup = (command: string, status: number) => {
+        const proc = spawnSync(
+          process.execPath,
+          [
+            entry,
+            command,
+            '--source',
+            repo,
+            '--cursor',
+            '--cursor-mode',
+            'config',
+            '--yes',
+          ],
+          {
+            env: {HOME: tempHome, USERPROFILE: tempHome, PATH: tempHome},
+            encoding: 'utf8',
+            timeout: 20000,
+          },
+        );
+        assert.equal(proc.status, status, proc.stdout + proc.stderr);
+      };
+      if (kind === 'clean') {
+        setup('update', 0);
+        assert.equal(readFileSync(join(qa, 'SKILL.md'), 'utf8'), native);
+        assert.ok(oldSkills.every(name => !readdirSync(skills).includes(name)));
+        setup('install', 0);
+      } else {
+        for (const command of ['install', 'update']) {
+          setup(command, 1);
+          assert.equal(readFileSync(config, 'utf8'), original);
+          for (const [i, path] of old.entries())
+            assert.equal(
+              readlinkSync(path),
+              resolve('.cursor/skills', oldSkills[i]),
+            );
+        }
+      }
+      setup('uninstall', 0);
+      if (kind === 'foreign-link') assert.equal(readlinkSync(qa), foreign);
+      if (kind === 'directory')
+        assert.equal(readFileSync(join(qa, 'note'), 'utf8'), 'preserve');
+      if (kind === 'clean') assert.ok(!readdirSync(skills).includes('qa'));
+    } finally {
+      rmSync(tempHome, {recursive: true, force: true});
+    }
+  }
+}
+
 const upgrading = withCursor({
   mcpState: 'ours',
   mcpServer: ourServer,
@@ -1788,6 +2223,16 @@ assert.equal(stops(plan(['update', '--cursor'], mixed)), 0);
 assert.deepEqual(runs(plan(['update', '--cursor'], mixed)), [
   `git -C ${copyDir} pull --ff-only --quiet`,
 ]);
+const wrongCopy = {
+  ...github,
+  cursor: {
+    ...cursorEnv(copyDir),
+    copy: {...foreignPlugin, path: copyDir},
+    links: links(copyDir, 'ours'),
+  },
+};
+assert.equal(stops(plan(['update', '--cursor'], wrongCopy)), 1);
+assert.deepEqual(edits(plan(['uninstall', '--cursor'], wrongCopy)), []);
 const otherServer = withCursor({
   mcpState: 'foreign',
   mcpServer: {command: 'node', args: ['/x/mcp.ts']},

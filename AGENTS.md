@@ -26,8 +26,10 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 | `src/tuples.ts` | Tuple index, field combinations, positive rows and coverage reports |
 | `src/rules.ts` | Decision-table outcomes and rule coverage |
 | `src/formula.ts` | `=` formulas, without eval |
-| `src/mcp.ts` | Stdio MCP server with the `qa` prompt, `qa_workflow`, `qa_check`, `bva`, `ep` and `pairwise`. File paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
+| `src/mcp.ts` | Stdio MCP server with the `qa` prompt, `qa_workflow`, `qa_plan`, `qa_check`, `bva`, `ep` and `pairwise`. File paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
 | `src/guide.ts`, `src/workflow.ts` | The QA guide, reference sections, inline audits and comparisons |
+| `src/plan.ts` | Claim inventory, capabilities, evidence and review keys |
+| `src/evaluate.ts`, `evals/` | Offline requests and scoring for model comparisons |
 | `src/check.ts` | Self-check (`npm test`) |
 | `fixtures/` | Tracked acceptance data: test-design.org exercises and adapter examples |
 | `spec.example.json` | Minimal spec for the self-check |
@@ -37,7 +39,7 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 | `.cursor-plugin/plugin.json`, `mcp.json` | Cursor plugin manifest |
 | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skill, agents by file, inline MCP server) and its marketplace with one plugin |
 | `.claude/skills`, `.claude/agents` | Symlinks to `.cursor/` for Claude Code use in this repo |
-| `installer/` | `qa-framework.mjs` selects `setup.mjs` for installation or `portable.mjs` for `mcp`, `guide` and `check`. Keep the runtime file list current. Use plain `.mjs` because Node refuses type stripping under `node_modules`. |
+| `installer/` | `qa-framework.mjs` selects `setup.mjs` for installation or `portable.mjs` for `mcp`, `guide`, `plan` and `check`. Keep the runtime file list current. Use plain `.mjs` because Node refuses type stripping under `node_modules`. |
 
 ## Commands
 

@@ -1,6 +1,6 @@
 {
   "name": "qa-framework",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "repository": "github:siarhei-zavadski/qaFramework",
   "bin": {
@@ -17,6 +17,7 @@
     "ep": "node src/ep.ts",
     "pairwise": "node src/pairwise.ts",
     "test": "node src/check.ts",
+    "eval": "node src/evaluate.ts",
     "setup": "node installer/qa-framework.mjs",
     "typecheck": "tsc",
     "format": "prettier --write src installer fixtures spec.example.json",
