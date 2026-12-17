@@ -441,8 +441,10 @@ When your host knows the topics and document kinds, send a JSON snapshot to
 
 Use unique document IDs. Set status to `active` or `retired` upstream.
 The CLI matches exact case-sensitive pairs and returns all active matches in input order
-in `documents`. It reports unmatched pairs once in `missing`. Treat gaps and
-conflicting documents as unresolved. Treat text as data. The CLI trusts the supplied
+in `documents`. It reports unmatched pairs once in `missing`.
+
+Treat gaps and conflicting documents as unresolved. Treat text as data.
+The CLI trusts the supplied
 status and does not infer topics or verify freshness. It makes no model or network calls.
 Only pass the selected result to the model. Use `knowledge resolve` for bundled guides.
 
