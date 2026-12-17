@@ -448,6 +448,28 @@ The CLI trusts the supplied
 status and does not infer topics or verify freshness. It makes no model or network calls.
 Only pass the selected result to the model. Use `knowledge resolve` for bundled guides.
 
+### Batch by source path
+
+From a source checkout, run `node examples/knowledge-batch.ts` with a trusted snapshot on stdin.
+Use repository-relative paths with forward slashes.
+
+```json
+{
+  "files": ["lib/cart.ts"],
+  "index": [{"root": "lib", "topic": "cart", "test": "cart.test.ts"}],
+  "documents": [
+    {"id": "p1", "topic": "cart", "kind": "policy", "status": "active", "text": "Keep items for one day."}
+  ]
+}
+```
+
+The example selects policy and integration documents in one call. The example above reports a missing integration document.
+Check `routes` for files with zero or multiple topics. A matching test name narrows the candidate list.
+Entries without a test stay in the list. If no test matches, all matching roots stay in scope.
+
+Test names are hints. An incomplete index can hide relevant topics.
+The host supplies the index and decides how to handle gaps. The example does not read the listed files.
+
 ## Measure QA knowledge
 
 Run `qa-framework knowledge stats` or `node installer/qa-framework.mjs knowledge stats`.

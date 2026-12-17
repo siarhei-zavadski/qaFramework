@@ -8,6 +8,33 @@ import {resolve} from 'node:path';
 import {test} from 'node:test';
 import {knowledgeStats} from '../../src/knowledge.ts';
 import {selectKnowledge} from '../../src/routing.ts';
+import {batch} from '../../examples/knowledge-batch.ts';
+
+test('batch keeps ambiguous and uncovered paths visible', () => {
+  const index = [
+    {root: 'lib', topic: 'cart', test: 'cart.test.ts'},
+    {root: 'lib', topic: 'price', test: 'price.test.ts'},
+    {root: 'lib', topic: 'common'},
+  ];
+  const files = [
+    'lib/cart.ts',
+    'lib/other.ts',
+    'library/cart.ts',
+    'lib/cart.ts',
+  ];
+  const doc = {id: 'x', topic: 'cart', kind: 'policy', text: 'Keep items.'};
+  const result = batch({files, index, documents: [{...doc, status: 'active'}]});
+  assert.deepEqual(
+    result.routes.map(r => r.topics),
+    [['cart', 'common'], ['cart', 'price', 'common'], []],
+  );
+  assert.deepEqual(result.documents, [doc]);
+  assert.equal(result.missing.length, 5);
+  assert.deepEqual(batch({files: ['unknown'], index, documents: []}).routes, [
+    {file: 'unknown', topics: []},
+  ]);
+  assert.throws(() => batch({files: ['lib/../cart.ts'], index, documents: []}));
+});
 
 test('knowledge select filters exact active pairs and preserves gaps', () => {
   const pair = {topic: 'cart', kind: 'policy'};
