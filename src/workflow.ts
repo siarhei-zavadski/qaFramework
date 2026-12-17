@@ -55,17 +55,23 @@ if (import.meta.main) {
       }
     } else if (command === 'knowledge') {
       if (extra !== undefined)
-        throw new Error('use knowledge stats, list, graph or resolve');
+        throw new Error('use knowledge stats, list, graph, resolve or select');
       if (mode === 'stats') {
         const {knowledgeStats} = await import('./knowledge.ts');
         write(undefined, knowledgeStats());
       } else {
-        const {manifest, route} = await import('./routing.ts');
-        if (mode === 'resolve')
-          write(undefined, route(JSON.parse(readFileSync(0, 'utf8'))));
-        else if (mode === 'list' || mode === 'graph')
+        const {manifest, route, selectKnowledge} = await import('./routing.ts');
+        if (mode === 'resolve' || mode === 'select') {
+          const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
+          if (mode === 'select')
+            process.stdout.write(JSON.stringify(selectKnowledge(input)) + '\n');
+          else write(undefined, route(input));
+        } else if (mode === 'list' || mode === 'graph')
           write(undefined, manifest(mode === 'graph'));
-        else throw new Error('use knowledge stats, list, graph or resolve');
+        else
+          throw new Error(
+            'use knowledge stats, list, graph, resolve or select',
+          );
       }
     } else if (command === 'guide' && mode === 'sections') {
       const names = [...new Set(process.argv.slice(4))];
@@ -92,7 +98,7 @@ if (import.meta.main) {
       runRequest();
     } else {
       throw new Error(
-        'use knowledge stats|list|graph|resolve, guide [auto|brief|design|repo|change], guide section <name>, guide sections <name> ..., plan, handoff or check with JSON on stdin',
+        'use knowledge stats|list|graph|resolve|select, guide [auto|brief|design|repo|change], guide section <name>, guide sections <name> ..., plan, handoff or check with JSON on stdin',
       );
     }
   });

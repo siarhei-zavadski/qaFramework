@@ -7,6 +7,53 @@ import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {test} from 'node:test';
 import {knowledgeStats} from '../../src/knowledge.ts';
+import {selectKnowledge} from '../../src/routing.ts';
+
+test('knowledge select filters exact active pairs and preserves gaps', () => {
+  const pair = {topic: 'cart', kind: 'policy'};
+  const gap = {topic: 'Cart', kind: 'limits'};
+  const doc = {id: 'a', ...pair, status: 'active', text: 'one'};
+  const input = {
+    requests: [pair, gap, pair, gap],
+    documents: [
+      doc,
+      {...doc, id: 'b', ...gap, status: 'retired'},
+      {...doc, id: 'c', topic: 'Cart'},
+      {...doc, id: 'd', kind: 'limits'},
+      {...doc, id: 'e', text: 'two', private: true},
+    ],
+  };
+  const result = cli(['knowledge', 'select'], JSON.stringify(input));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    documents: [
+      {id: 'a', ...pair, text: 'one'},
+      {id: 'e', ...pair, text: 'two'},
+    ],
+    missing: [gap],
+  });
+  assert.deepEqual(selectKnowledge({...input, documents: []}), {
+    documents: [],
+    missing: [pair, gap],
+  });
+  for (const invalid of [
+    null,
+    {...input, requests: []},
+    {...input, requests: [null]},
+    {...input, requests: [{...pair, topic: ' '}]},
+    ...[
+      [doc, doc],
+      [null],
+      [{...doc, status: 'unknown'}],
+      [{...doc, text: ''}],
+    ].map(documents => ({...input, documents})),
+  ])
+    assert.throws(() => selectKnowledge(invalid));
+  assert.notEqual(
+    cli(['knowledge', 'select', 'extra'], JSON.stringify(input)).status,
+    0,
+  );
+});
 
 const root = resolve(import.meta.dirname, '../..');
 

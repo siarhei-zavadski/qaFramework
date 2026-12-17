@@ -53,7 +53,7 @@ Commands:
   mcp        Start the MCP server on stdin and stdout
   guide      Print instructions for any LLM. Use guide [auto|brief|design|repo|change]
              or guide section <name> or guide sections <name> ...
-  knowledge  Use stats, list, graph or resolve (JSON on stdin)
+  knowledge  Use stats, list, graph, resolve or select (JSON on stdin)
   plan       Rank claims and reconcile evidence from stdin
   handoff    Return QA data from stdin [--summary] [--out generated/name.json]
   check      Check JSON from stdin [--summary] [--out generated/name.json]

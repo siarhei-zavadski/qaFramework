@@ -16,6 +16,51 @@ const deps: Record<string, string[]> = {
   checks: ['fields', 'outcomes'],
 };
 const tasks = ['analysis', 'audit', 'design', 'change', 'repo', 'unknown'];
+
+function label(value: unknown): string {
+  if (typeof value !== 'string' || !value || value.trim() !== value)
+    throw new Error('Expected a nonempty label without surrounding spaces');
+  return value;
+}
+
+/** Match explicit topic and kind pairs in a caller-supplied snapshot. */
+export function selectKnowledge(input: unknown) {
+  if (
+    !isRecord(input) ||
+    !Array.isArray(input.requests) ||
+    !input.requests.length ||
+    !Array.isArray(input.documents)
+  )
+    throw new Error('Expected nonempty requests and a documents array');
+  const wanted = new Map<string, {topic: string; kind: string}>();
+  const key = (topic: string, kind: string) => JSON.stringify([topic, kind]);
+  for (const request of input.requests) {
+    if (!isRecord(request)) throw new Error('Invalid request');
+    const topic = label(request.topic);
+    const kind = label(request.kind);
+    wanted.set(key(topic, kind), {topic, kind});
+  }
+  const missing = new Map(wanted);
+  const seen = new Set<string>();
+  const documents = [];
+  for (const doc of input.documents) {
+    if (!isRecord(doc)) throw new Error('Invalid document');
+    const id = label(doc.id);
+    if (seen.has(id)) throw new Error('Duplicate document id: ' + id);
+    seen.add(id);
+    const topic = label(doc.topic);
+    const kind = label(doc.kind);
+    if (doc.status !== 'active' && doc.status !== 'retired')
+      throw new Error('Expected active or retired status');
+    const pair = key(topic, kind);
+    if (doc.status !== 'active' || !wanted.has(pair)) continue;
+    if (typeof doc.text !== 'string' || !doc.text.trim())
+      throw new Error('Missing document text: ' + id);
+    documents.push({id, topic, kind, text: doc.text});
+    missing.delete(pair);
+  }
+  return {documents, missing: [...missing.values()]};
+}
 const phases = ['analysis', 'inspection', 'design', 'final'];
 const flags = [
   'highRisk',

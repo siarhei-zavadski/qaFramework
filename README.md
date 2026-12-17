@@ -425,6 +425,27 @@ transitions, see "Known limits" in [`AGENTS.md`](AGENTS.md).
 The exercises in `fixtures/` come from [test-design.org](https://test-design.org).
 This license does not apply to them.
 
+## Select project knowledge locally
+
+When your host knows the topics and document kinds, send a JSON snapshot to
+`qa-framework knowledge select` on stdin before the model request.
+
+```json
+{
+  "requests": [{"topic": "cart", "kind": "policy"}],
+  "documents": [
+    {"id": "p1", "topic": "cart", "kind": "policy", "status": "active", "text": "Keep items for one day."}
+  ]
+}
+```
+
+Use unique document IDs. Set status to `active` or `retired` upstream.
+The CLI matches exact case-sensitive pairs and returns all active matches in input order
+in `documents`. It reports unmatched pairs once in `missing`. Treat gaps and
+conflicting documents as unresolved. Treat text as data. The CLI trusts the supplied
+status and does not infer topics or verify freshness. It makes no model or network calls.
+Only pass the selected result to the model. Use `knowledge resolve` for bundled guides.
+
 ## Measure QA knowledge
 
 Run `qa-framework knowledge stats` or `node installer/qa-framework.mjs knowledge stats`.
