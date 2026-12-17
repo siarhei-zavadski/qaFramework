@@ -25,7 +25,7 @@ export const MAX_RESPONSE_CHARS = 100_000;
 
 const FLAGS: Record<string, string> = {
   spec: 'Spec file inside cwd, or the reference spec.',
-  out: 'Output .json file under generated/ in cwd. Without it, the tool returns the JSON.',
+  out: 'New relative .json file under generated/ in cwd. Unicode letters and internal spaces are allowed. Existing files are never replaced. Omit to return JSON.',
   name: 'Single-field shorthand without a spec: the field name.',
   type: 'Single-field shorthand: number, string or enum.',
   min: 'Single-field shorthand: the minimum, or minLength for a string.',

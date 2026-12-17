@@ -313,6 +313,16 @@ test('legacy MCP output is exclusive and confined, including nested folders', t 
   const path = 'generated/demo/bva.json';
   const first = run(path);
   assert.equal(first.isError, false, first.content[0].text);
+  for (const out of [
+    './generated/new.json',
+    'generated/my case.json',
+    'generated/вынікі/праверка 1.json',
+  ]) {
+    const result = run(out);
+    assert.equal(result.isError, false, result.content[0].text);
+    assert.ok(existsSync(resolve(cwd, out)));
+    assert.equal(run(out).isError, true);
+  }
   const sibling = resolve(cwd, 'generated/demo/cases.system.json');
   writeFileSync(sibling, 'untouched');
   writeFileSync(resolve(cwd, 'spec.json'), JSON.stringify(spec));
@@ -334,10 +344,59 @@ test('legacy MCP output is exclusive and confined, including nested folders', t 
   assert.equal(readFileSync(resolve(cwd, path), 'utf8'), saved);
   for (const out of [
     'generated/../x.json',
+    './generated/../x.json',
+    'generated/CON .json',
+    'generated/com¹.json',
+    'generated/name./x.json',
+    'generated/dir /x.json',
+    'generated/name:stream.json',
+    'generated/name.json\n',
+    'generated/..\\outside.json',
     'generated/demo/file.txt',
     'x.json',
   ])
     assert.equal(run(out).isError, true);
+});
+
+test('a confirmed invalid sample still needs a claim in a bound handoff', () => {
+  const input = {
+    ...request,
+    spec: {
+      fields: [
+        {
+          name: 'x',
+          type: 'enum',
+          values: ['ok'],
+          invalid: ['bad'],
+          invalidConfidence: 'confirmed',
+        },
+      ],
+      rules: [{expected: 'ok', claimIds: ['C'], confidence: 'confirmed'}],
+    },
+  };
+  const packet = handoff(input).full;
+  assert.ok('cases' in packet.result);
+  const negative = packet.result.cases.find(row => !row.valid)!;
+  assert.equal(negative.confidence, 'unknown');
+  for (const actual of ['invalid', 'ok']) {
+    const replay: typeof packet = handoff({
+      ...input,
+      snapshotId: packet.snapshotId,
+      suiteId: packet.result.suiteId,
+      observationSource: 'synthetic',
+      actual: {[negative.id]: actual},
+    }).full;
+    assert.ok('cases' in replay.result);
+    assert.equal(replay.binding, 'matched');
+    assert.equal(replay.result.summary.inconclusive, 1);
+    assert.equal(
+      replay.result.summary.matched + replay.result.summary.mismatches,
+      0,
+    );
+    assert.ok(
+      replay.gaps.some(g => g.includes('Negative cases without claim IDs: 1')),
+    );
+  }
 });
 
 test('unlinked valid and explicit invalid cases are inconclusive', () => {

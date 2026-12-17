@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -111,6 +112,23 @@ for (const hosts of [['claude'], ['cursor'], ['claude', 'cursor']]) {
     }
   });
 }
+
+test('reinstall after uninstall preserves unmanaged runtime files', t => {
+  const {dir, ok, run} = sandbox(t);
+  const root = join(dir, '.cursor', 'qa-framework-cli');
+  ok('install', '--cli-only', '--cursor');
+  writeFileSync(join(root, 'mine.txt'), 'keep');
+  ok('uninstall', '--yes', '--cursor');
+  const retry = run('install', '--cli-only', '--cursor');
+  assert.equal(retry.status, 1);
+  assert.match(retry.stderr, /Move.*aside/);
+  assert.deepEqual(readdirSync(root), ['mine.txt']);
+  const backup = join(dir, 'saved');
+  renameSync(root, backup);
+  ok('install', '--cli-only', '--cursor');
+  ok('doctor', '--cursor');
+  assert.equal(readFileSync(join(backup, 'mine.txt'), 'utf8'), 'keep');
+});
 
 test('reject conflicts on either host before writing any file', t => {
   const {dir, run} = sandbox(t);

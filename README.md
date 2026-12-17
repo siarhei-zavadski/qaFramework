@@ -1,5 +1,40 @@
 # qaFramework
 
+## Upgrade from 0.5.4 to 0.6.0
+
+Update the plugin in your host and run `qa-framework doctor --claude` or
+`qa-framework doctor --cursor`. If the host still reports 0.5.4, refresh its
+plugin cache before you retry. The old runtime cannot answer `qa_handoff`.
+Generate a new suite before you attach new observations. Keep old results with their original suite IDs.
+
+### Spec defaults
+
+Omit `invalid`, `autoInvalid`, `strength` and rule `when` to use their defaults.
+Version 0.5.4 accepted an explicit `null` for these options. Version 0.6.0 rejects it.
+Use `"invalid": [null]` to test a null input.
+
+### MCP output
+
+Use a new relative file such as `generated/run 1/вынік.json`.
+The optional leading `./` works with MCP. Each path component must start with
+a letter, number, underscore or hyphen. Internal spaces and dots are allowed.
+
+MCP rejects absolute paths, parent traversal, device names, links and existing files.
+Choose a new name for each run. CLI `check --out` and `handoff --out` still require
+a file directly under `generated/`.
+
+### Evidence and recovery
+
+A matching snapshot and suite identify the run. They do not prove an expected outcome.
+Generated negative cases have no claim IDs. In `handoff`, their observations stay
+`inconclusive` even with `invalidConfidence: "confirmed"`. Check `gaps` for their count.
+
+CLI-only uninstall keeps unrelated files. If `qa-framework-cli` remains without
+`install.json`, inspect its contents before a new installation.
+After a completed uninstall, move the remaining folder to a safe backup location and reinstall with `--cli-only`.
+For an interrupted installation, restore the original receipt and matching files from backup first.
+The installer will not adopt unmanaged files.
+
 ## Return QA evidence
 
 Use `node installer/qa-framework.mjs handoff` or MCP `qa_handoff` with the same JSON.

@@ -1,6 +1,9 @@
 /** @fileoverview Choose setup steps from detected state. */
 
 import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+import {verifyResult} from '../../installer/verify.mjs';
+import {tempDir} from '../helpers.ts';
 import {join} from 'node:path';
 import {
   choose,
@@ -75,6 +78,18 @@ const fakeEnv = (over: Partial<Env> = {}): Env => ({
 });
 const withCursor = (over: Partial<Env['cursor']>) =>
   fakeEnv({cursor: {...cursorEnv(), ...over}});
+
+const cached = tempDir('qaf-old-cursor-');
+writeFileSync(
+  join(cached, 'package.json'),
+  JSON.stringify({name: 'qa-framework', version: '0.5.4', qaRuntimeLayout: 2}),
+);
+const stale = verifyResult(
+  {kind: 'verify', harness: 'cursor', mode: 'config'},
+  withCursor({root: cached}),
+);
+assert.equal(stale.ok, false);
+assert.match(stale.message, /0\.5\.4.*refresh/i);
 const userPlugin = {
   id: 'qa-framework@siarhei-zavadski',
   scope: 'user',

@@ -179,6 +179,12 @@ export function handoff(value: unknown, limit?: number) {
   const unmappedCases = rows.length - mapped.size;
   if (unmappedCases)
     gaps.add('Cases without resolved claims: ' + unmappedCases);
+  if ('cases' in result) {
+    const unlinked = result.cases.filter(
+      row => !row.valid && !row.claimIds?.length,
+    ).length;
+    if (unlinked) gaps.add('Negative cases without claim IDs: ' + unlinked);
+  }
   for (const id of claimIds)
     if (!used.has(id)) gaps.add('No case for claim: ' + id);
   const source =

@@ -34,6 +34,14 @@ export const TOOLS = [
   'qa_handoff',
 ];
 
+/** @param {string} root */
+function runtimeProblem(root) {
+  const pkg = readJson(join(root, 'package.json'));
+  if (isRecord(pkg) && pkg.name === PLUGIN && pkg.version === '0.5.4')
+    return 'QA 0.5.4 has no qa_handoff. Refresh the installed plugin and run doctor again.';
+  return hasRuntime(root) ? undefined : 'Incomplete QA runtime';
+}
+
 /**
  * Exercise the guide and inline workers on synthetic data before cleanup.
  * @param {McpServer} server
@@ -41,7 +49,8 @@ export const TOOLS = [
  * @returns {Result}
  */
 export function probe(server, root = join(import.meta.dirname, '..')) {
-  if (!hasRuntime(root)) return {ok: false, message: 'Incomplete QA runtime'};
+  const problem = runtimeProblem(root);
+  if (problem) return {ok: false, message: problem};
   const rpc = (/** @type {number} */ id, /** @type {string} */ method) =>
     JSON.stringify({jsonrpc: '2.0', id, method, params: {}});
   const call = (
@@ -204,7 +213,8 @@ export function probe(server, root = join(import.meta.dirname, '..')) {
  * @returns {Result}
  */
 export function handshake(root, harness) {
-  if (!hasRuntime(root)) return {ok: false, message: 'Incomplete QA runtime'};
+  const problem = runtimeProblem(root);
+  if (problem) return {ok: false, message: problem};
   const manifest =
     harness === 'claude'
       ? readJson(join(root, '.claude-plugin', 'plugin.json'))
@@ -242,17 +252,15 @@ export function handshake(root, harness) {
 export function verifyResult(step, env) {
   const home = join(homedir(), '.cursor');
   if (step.harness === 'cursor' && step.mode === 'config') {
+    const problem = runtimeProblem(env.cursor.root);
+    if (problem) return {ok: false, message: problem};
     const {mcpServer, mcpState} = readMcpFile(
       join(home, 'mcp.json'),
       env.cursor.root,
       env.node,
     );
     const qa = join(home, 'skills', 'qa');
-    if (
-      !hasRuntime(env.cursor.root) ||
-      classifyLink(qa, env.cursor.root).state !== 'ours' ||
-      !hasQaEntry(qa)
-    ) {
+    if (classifyLink(qa, env.cursor.root).state !== 'ours' || !hasQaEntry(qa)) {
       return {ok: false, message: `Missing or unrelated QA skill: ${qa}`};
     }
     const broken = env.cursor.links.find(

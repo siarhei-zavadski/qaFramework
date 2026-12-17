@@ -73,6 +73,7 @@ export function readJson(file: string): unknown {
 
 export function generatedPath(path: string, create: boolean, cwd = '.') {
   const parts = path.replaceAll('\\', '/').split('/');
+  if (parts[0] === '.') parts.shift();
   if (parts.shift() !== 'generated' || !parts.length)
     throw new Error('Expected generated/ output');
   const name = filename('generated/' + parts.pop());
@@ -96,9 +97,9 @@ export function generatedPath(path: string, create: boolean, cwd = '.') {
 
 function component(name: string) {
   if (
-    !/^[a-z0-9_-][a-z0-9_.-]*$/i.test(name) ||
-    name.endsWith('.') ||
-    /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name)
+    !/^[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_. -]*$/u.test(name) ||
+    /[. ]$/.test(name) ||
+    /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)/i.test(name)
   )
     throw new Error('Invalid generated path');
   return name;

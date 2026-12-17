@@ -215,9 +215,14 @@ function prepare(host, env, options) {
     )
       throw new Error('Use the original QA source: ' + saved.source);
   } else {
+    if (stat(join(root, folder)))
+      throw new Error(
+        'Missing CLI-only receipt. Inspect the remaining files. Move the runtime folder aside before reinstalling: ' +
+          join(root, folder),
+      );
     if (options.command !== 'install')
       throw new Error('No CLI-only installation: ' + root);
-    for (const name of [folder, 'skills/qa', ...paths]) {
+    for (const name of ['skills/qa', ...paths]) {
       if (stat(join(root, name)))
         throw new Error('Existing path: ' + join(root, name));
     }

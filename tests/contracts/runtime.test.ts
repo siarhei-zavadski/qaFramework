@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {cpSync, mkdirSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {hasRuntime} from '../../installer/portable.mjs';
+import {handshake} from '../../installer/verify.mjs';
 import {tempDir} from '../helpers.ts';
 import {rpc} from '../mcp/rpc.ts';
 import {entry, pkg} from '../plugin.ts';
@@ -65,8 +66,7 @@ for (const file of readdirSync(src, {withFileTypes: true})) {
 }
 assert.equal(hasRuntime(installed), false);
 
-// Model the file inventory of the cached flat release. The handshake also
-// runs the real workers before cleanup.
+// Both 0.5.4 layouts need a refresh before verifying the new workers.
 const manifest = join(installed, 'package.json');
 assert.equal(pkg.qaRuntimeLayout, 2);
 writeFileSync(
@@ -74,6 +74,19 @@ writeFileSync(
   JSON.stringify({name: 'qa-framework', version: '0.5.4'}),
 );
 assert.ok(hasRuntime(installed));
+for (const layout of [{}, {qaRuntimeLayout: 2}]) {
+  writeFileSync(
+    manifest,
+    JSON.stringify({name: 'qa-framework', version: '0.5.4', ...layout}),
+  );
+  const result = handshake(installed, 'claude');
+  assert.equal(result.ok, false);
+  assert.match(result.message, /0\.5\.4.*refresh/i);
+}
+writeFileSync(
+  manifest,
+  JSON.stringify({name: 'qa-framework', version: '0.5.4'}),
+);
 mkdirSync(join(src, 'qa'));
 assert.equal(hasRuntime(installed), false);
 rmSync(join(src, 'qa'), {recursive: true});
