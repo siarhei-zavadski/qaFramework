@@ -23,7 +23,15 @@ const mcpDir = tempDir('qaf-mcp-');
 writeFileSync(join(mcpDir, 'empty-suite.json'), '[]');
 writeFileSync(join(mcpDir, 'spec.json'), readFileSync('spec.example.json'));
 mkdirSync(join(mcpDir, 'generated'));
-symlinkSync('/etc', join(mcpDir, 'generated', 'escape'));
+const outside = tempDir('qaf-outside-');
+let escape = 'generated/escape/cases.json';
+try {
+  symlinkSync(outside, join(mcpDir, 'generated', 'escape'), 'junction');
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+  console.warn('Directory links unavailable. Checking traversal instead.');
+  escape = 'generated/../cases.json';
+}
 const mcp = spawnSync(process.execPath, ['src/mcp.ts'], {
   encoding: 'utf8',
   input: [
@@ -59,7 +67,7 @@ const mcp = spawnSync(process.execPath, ['src/mcp.ts'], {
       {spec: 'spec.json', out: '/tmp/qaf-escape.json'},
       {spec: 'spec.json', out: '../escape.json'},
       {spec: 'spec.json', out: 'generated/cases.txt'},
-      {spec: 'spec.json', out: 'generated/escape/cases.json'},
+      {spec: 'spec.json', out: escape},
       {spec: '/etc/hosts'},
       {spec: 'spec.json', verify: '../../etc/hosts'},
       {spec: 'spec.json', out: 'generated/cases.json'},
@@ -84,7 +92,7 @@ const [
 assert.equal(init.result.serverInfo.name, 'qa-framework');
 assert.deepEqual(
   list.result.tools.map((t: {name: string}) => t.name),
-  ['bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check', 'qa_plan'],
+  ['qa_handoff', 'bva', 'ep', 'pairwise', 'qa_workflow', 'qa_check', 'qa_plan'],
 );
 assert.equal(call.result.isError, false, call.result.content[0].text);
 assert.match(call.result.content[0].text, /"cases"/);
@@ -111,6 +119,7 @@ assert.equal(confined[6].result.isError, false, confinedText[6]);
 assert.ok(existsSync(join(mcpDir, 'generated', 'cases.json')));
 assert.equal(confined[7].result.isError, false, confinedText[7]);
 assert.ok(!existsSync('/tmp/qaf-escape.json'));
+assert.ok(!existsSync(join(outside, 'cases.json')));
 // Cases on stdout and the debug report on stderr each pass spawnSync's default
 // 1 MiB buffer; each is cut to 100k, only the stdout cut hints at `out`
 // (which redirects stdout alone), and the two are joined by '\n'.

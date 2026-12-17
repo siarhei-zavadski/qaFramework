@@ -6,7 +6,7 @@
 
 import {createInterface} from 'node:readline';
 import {workflowGuide} from './guide.ts';
-import {QA_PROMPT, TOOLS} from './mcp/tools.ts';
+import {QA_PROMPT, SERVER_INSTRUCTIONS, TOOLS} from './mcp/tools.ts';
 import {callTool} from './mcp/worker.ts';
 import {isRecord} from './model/values.ts';
 import {VERSION} from './version.ts';
@@ -41,8 +41,7 @@ function handle(method: unknown, params: Record<string, unknown>): unknown {
       return {
         protocolVersion: params.protocolVersion ?? '2025-06-18',
         capabilities: {tools: {}, prompts: {}},
-        instructions:
-          'For QA tasks start with the qa prompt or call qa_workflow without arguments. Follow its steps once. Reuse existing specs and report untested claims separately.',
+        instructions: SERVER_INSTRUCTIONS,
         serverInfo: {name: 'qa-framework', version: VERSION},
       };
     case 'ping':

@@ -6,7 +6,15 @@
 
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {cpSync, lstatSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {
+  readFileSync,
+  cpSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+} from 'node:fs';
 import {constants, tmpdir} from 'node:os';
 import {join, relative, resolve, sep} from 'node:path';
 import {isRecord, readJson} from './system.mjs';
@@ -49,8 +57,11 @@ const COMMON = [
   'fixtures/usage-limit.spec.json',
 ];
 const MODULES = [
+  'src/knowledge.ts',
+  'src/routing.ts',
   'src/cli/adapter.ts',
   'src/cli/io.ts',
+  'src/cli/summary.ts',
   'src/cli/pairwise.ts',
   'src/design/bva.ts',
   'src/design/ep.ts',
@@ -66,12 +77,26 @@ const MODULES = [
   'src/model/spec.ts',
   'src/model/values.ts',
   'src/qa/audit.ts',
+  'src/qa/handoff.ts',
   'src/qa/compare.ts',
   'src/qa/coverage.ts',
   'src/qa/plan.ts',
   'src/version.ts',
 ];
-const RUNTIME = [...COMMON, ...MODULES];
+export const RUNTIME = [...COMMON, ...MODULES];
+
+/** @param {string} root */
+export function runtimeIdentity(root) {
+  const pkg = readJson(join(root, 'package.json'));
+  if (!isRecord(pkg) || typeof pkg.version !== 'string')
+    throw new Error('Invalid runtime version');
+  const hash = createHash('sha256');
+  for (const name of RUNTIME) {
+    const bytes = readFileSync(join(root, name));
+    hash.update(JSON.stringify([name, bytes.length])).update(bytes);
+  }
+  return pkg.version + ' sha256=' + hash.digest('hex');
+}
 
 /**
  * Claude Code can retain the original flat 0.5.4 installation until a release.

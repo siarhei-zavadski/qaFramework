@@ -42,6 +42,7 @@ function truncate(text: string, hint = ''): string {
 function checkInline(
   args: Record<string, unknown>,
   planning = false,
+  transfer = false,
 ): ToolResult {
   if (!planning && !isRecord(args.spec)) {
     return textResult('error: spec must be an inline object', true);
@@ -58,7 +59,7 @@ function checkInline(
       '--permission',
       `--allow-fs-read=${SRC}`,
       resolve(SRC, 'workflow.ts'),
-      planning ? 'mcp-plan' : 'mcp-check',
+      transfer ? 'mcp-handoff' : planning ? 'mcp-plan' : 'mcp-check',
       String(MAX_RESPONSE_CHARS),
     ],
     {
@@ -99,6 +100,7 @@ export function callTool(params: Record<string, unknown>): ToolResult {
       );
     }
   }
+  if (tool.name === 'qa_handoff') return checkInline(args, false, true);
   if (tool.name === 'qa_check') return checkInline(args);
   if (tool.name === 'qa_plan') return checkInline(args, true);
   const {cwd, ...flags} = args;
@@ -112,7 +114,13 @@ export function callTool(params: Record<string, unknown>): ToolResult {
   const child = spawnSync(
     process.execPath,
     [resolve(SRC, `${tool.name}.ts`), ...toArgv(flags)],
-    {cwd, encoding: 'utf8', maxBuffer: MAX_BUFFER_BYTES, timeout: TIMEOUT_MS},
+    {
+      cwd,
+      env: {...process.env, QA_MCP_OUTPUT: '1'},
+      encoding: 'utf8',
+      maxBuffer: MAX_BUFFER_BYTES,
+      timeout: TIMEOUT_MS,
+    },
   );
   if (child.error) return textResult(`error: ${child.error.message}`, true);
   const text = [

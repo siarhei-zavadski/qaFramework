@@ -1,8 +1,15 @@
 /** @fileoverview CLI flags, coverage reports and file output for t-wise suites. */
 
-import {rmSync} from 'node:fs';
+import {lstatSync, rmSync} from 'node:fs';
 import {parseArgs} from 'node:util';
-import {inputOptions, loadSpec, readJson, write} from './io.ts';
+import {
+  generatedPath,
+  mcpOutput,
+  inputOptions,
+  loadSpec,
+  readJson,
+  write,
+} from './io.ts';
 import {adaptCases} from './adapter.ts';
 import {
   excludedBy,
@@ -203,7 +210,11 @@ export async function main() {
       cases: systemCases,
     });
   } else if (systemOut) {
-    rmSync(systemOut, {force: true});
+    if (!mcpOutput) rmSync(systemOut, {force: true});
+    else if (
+      lstatSync(generatedPath(systemOut, false), {throwIfNoEntry: false})
+    )
+      throw new Error('Adapter output already exists. Choose a new name.');
   }
   write(flags.out, {technique, strength, cases});
 }

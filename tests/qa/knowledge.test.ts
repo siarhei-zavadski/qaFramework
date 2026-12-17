@@ -1,0 +1,167 @@
+/** @fileoverview Check inventory and compare real CLI and MCP responses. */
+
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {cpSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {resolve} from 'node:path';
+import {test} from 'node:test';
+import {knowledgeStats} from '../../src/knowledge.ts';
+
+const root = resolve(import.meta.dirname, '../..');
+
+function cli(args: string[], input = '', cwd = root) {
+  return spawnSync(
+    process.execPath,
+    [resolve(root, 'installer/qa-framework.mjs'), ...args],
+    {
+      cwd,
+      encoding: 'utf8',
+      input,
+    },
+  );
+}
+
+test('knowledge stats counts every source once', () => {
+  const result = cli(['knowledge', 'stats']);
+  assert.equal(result.status, 0, result.stderr);
+  const stats = knowledgeStats();
+  assert.deepEqual(JSON.parse(result.stdout), stats);
+  const {files, count, total} = stats.inventory;
+  assert.equal(count, 17);
+  assert.equal(new Set(files.map(file => file.path)).size, count);
+  const bytes = files.map(file => readFileSync(resolve(root, file.path)));
+  assert.equal(total.utf8Bytes, Buffer.concat(bytes).length);
+  assert.equal(stats.sections.length, 15);
+  assert.notEqual(cli(['knowledge', 'stats', 'extra']).status, 0);
+});
+
+test('match MCP responses by id and compare every guide with CLI', () => {
+  const stats = knowledgeStats();
+  const rows = [...stats.modes, ...stats.sections];
+  const call = (name: string, args: object) => ({
+    method: 'tools/call',
+    params: {name, arguments: args},
+  });
+  const calls = [
+    {method: 'initialize'},
+    {method: 'tools/list'},
+    {method: 'prompts/list'},
+    {method: 'prompts/get', params: {name: 'qa'}},
+    call('qa_workflow', {}),
+    ...rows.map(({mode, section}) => call('qa_workflow', {mode, section})),
+    ...['bva', 'ep', 'pairwise'].map(name =>
+      call(name, {cwd: root, spec: 'fixtures/price-calculation.spec.json'}),
+    ),
+    call('qa_check', {
+      spec: JSON.parse(
+        readFileSync(
+          resolve(root, 'fixtures/price-calculation.spec.json'),
+          'utf8',
+        ),
+      ),
+    }),
+    call('qa_plan', {
+      revision: 'r1',
+      claims: [
+        {
+          id: 'C1',
+          statement: 'Check the price',
+          source: 'fixture',
+          confidence: 'confirmed',
+          risk: 'low',
+        },
+      ],
+    }),
+  ];
+  const input = calls
+    .map((request, id) => JSON.stringify({jsonrpc: '2.0', id, ...request}))
+    .join('\n');
+  const server = cli(['mcp'], input + '\n');
+  assert.equal(server.status, 0, server.stderr);
+  const responses = server.stdout
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+  assert.equal(responses.length, calls.length);
+  function result(id: number) {
+    const response = responses.find(item => item.id === id);
+    assert.ok(response, String(id));
+    assert.equal(response.error, undefined);
+    return response.result;
+  }
+  assert.equal(result(0).serverInfo.name, 'qa-framework');
+  assert.equal(result(1).tools.length, 7);
+  assert.equal(
+    Buffer.byteLength(JSON.stringify(result(1))),
+    stats.discovery.toolsList.utf8Bytes,
+  );
+  assert.equal(
+    Buffer.byteLength(JSON.stringify(result(2))),
+    stats.discovery.promptsList.utf8Bytes,
+  );
+  assert.equal(result(3).messages[0].content.text, result(4).content[0].text);
+  assert.deepEqual(result(4), result(5));
+  assert.equal(cli(['guide']).stdout, cli(['guide', 'design']).stdout);
+  for (const [index, row] of rows.entries()) {
+    const reply = result(index + 5);
+    const args = row.section ? ['section', row.section] : [String(row.mode)];
+    const guide = cli(['guide', ...args]);
+    assert.equal(guide.status, 0, guide.stderr);
+    assert.equal(guide.stdout, reply.content[0].text + '\n');
+    assert.equal(Buffer.byteLength(guide.stdout), row.cli.stdout.utf8Bytes);
+    assert.equal(
+      Buffer.byteLength(JSON.stringify(reply)),
+      row.mcp.result.utf8Bytes,
+    );
+  }
+  for (let id = 5 + rows.length; id < calls.length; id++) {
+    assert.equal(
+      result(id).isError,
+      false,
+      result(id).content[0].text.slice(0, 300),
+    );
+  }
+});
+
+test('portable layout runs from another directory and reports errors', t => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'qa-stats-test-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const pkg = resolve(dir, 'node_modules/qa-framework');
+  for (const path of [
+    'installer',
+    'src',
+    '.cursor',
+    'fixtures',
+    'package.json',
+  ]) {
+    cpSync(resolve(root, path), resolve(pkg, path), {recursive: true});
+  }
+  const bin = resolve(pkg, 'installer/qa-framework.mjs');
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [bin, ...args], {cwd: dir, encoding: 'utf8'});
+  const report = run('knowledge', 'stats');
+  assert.equal(report.status, 0, report.stderr);
+  assert.deepEqual(
+    JSON.parse(report.stdout).inventory,
+    knowledgeStats().inventory,
+  );
+  const bad = run('knowledge', 'stats', 'unknown');
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /error: use knowledge stats/);
+  assert.equal(bad.stdout, '');
+});
+
+test('batch preserves first occurrence and never returns partial output', () => {
+  const names = ['requirements', 'strategy', 'plan'];
+  const expected = names.map(name => cli(['guide', 'section', name]).stdout);
+  const batch = cli(['guide', 'sections', ...names, 'strategy']);
+  assert.equal(batch.status, 0, batch.stderr);
+  assert.equal(batch.stdout, expected.join(''));
+  for (const args of [[], ['plan', '../invalid']]) {
+    const bad = cli(['guide', 'sections', ...args]);
+    assert.equal(bad.status, 1);
+    assert.equal(bad.stdout, '');
+    assert.match(bad.stderr, /error:/);
+  }
+});

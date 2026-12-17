@@ -190,7 +190,7 @@ function configChecks(env) {
     foreign: `${cursor.mcpFile} has a ${PLUGIN} server that is not ours`,
   };
   if (cursor.mcpState === 'ours' && cursor.mcpServer) {
-    checks.push(asCheck('cursor', probe(cursor.mcpServer)));
+    checks.push(asCheck('cursor', probe(cursor.mcpServer, cursor.root)));
   } else {
     checks.push({
       status: cursor.mcpState === 'other-root' ? 'warn' : 'fail',

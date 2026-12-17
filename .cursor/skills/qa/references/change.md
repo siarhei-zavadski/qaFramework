@@ -9,7 +9,7 @@ Keep the evidence inline if files are unavailable. Skip steps that need a checko
 List any unavailable revisions, rules, files and checks. Never infer a pass from missing evidence.
 Without a requirement or base contract, limit the review to supported static findings.
 
-`<change>` is kebab-case (branch or PR number). Output goes to `generated/<change>/`. It chains [repo](repo.md) for the stack and tools, [design](design.md) with `test-spec-reviewer` for the oracle, and `change-judge` for the verdict. Elsewhere, `node src/*.ts` means the `qa-framework` MCP tools.
+`<change>` is kebab-case (branch or PR number). Output goes to `generated/<change>/`. It chains [repo](repo.md) for the stack and tools, [design](design.md) with `test-spec-reviewer` for the oracle, and `change-judge` for the verdict. Resolve `src/` under the trusted CLI package. MCP is optional.
 
 ## Rules
 
@@ -70,7 +70,7 @@ Run `git clone --local <repo> generated/<change>/base` and `.../head`, and check
 - **Behavior change**: run the selection in both copies. Rerun each failure up to two times. A result that changes at the same ref is `flaky`, not a regression. Classify: `regression` (pass to fail), `fixed`, `new`, `removed`, `still failing` or `unchanged`. With a coverage tool, report line and branch coverage of changed lines only.
 - **Oracle**: add one table-driven test to head, in the repo's framework. It gives the `input` of each case to the unit and asserts `expected` plus the model's output invariants (`reported == before - after`, nothing written on refusal).
   - Take the cases from each spec's `.system.json` file with an adapter, else from its cases file.
-  - For `outside the model` items (multi-pass sequences, non-happy terminal states, rendering or infra), add a small companion test or probe.
+  - For `outside the model` items (multi-pass sequences, non-happy terminal states, rendering or infra), report the missing check to the caller.
   - If the entry point is unclear, record the gap and continue with other tests. Otherwise run the same test at base and head. For each case, record the claim ID, case ID, expected result and actual result at each revision.
 - **Mutants** on the changed lines only. Use the repo's mutation tool (Stryker, PIT, mutmut, cargo-mutants), scoped to the changed files with its own option.
   - If there is no tool, make targeted mutants from the oracle spec for each boundary and rule that the change implements. Flip the comparison (`>`/`>=`, `<`/`<=`), move the constant one `step`, drop a rule condition, or swap two outcomes.

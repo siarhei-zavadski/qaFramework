@@ -1,0 +1,74 @@
+{
+  "revision": "sample-r1",
+  "sources": [
+    {
+      "id": "S1",
+      "version": "1",
+      "available": true,
+      "reference": "Synthetic example"
+    }
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "sourceIds": [
+        "S1"
+      ],
+      "statement": "An enabled switch returns on.",
+      "confidence": "confirmed"
+    },
+    {
+      "id": "C2",
+      "sourceIds": [
+        "S1"
+      ],
+      "statement": "A disabled switch returns off.",
+      "confidence": "confirmed"
+    }
+  ],
+  "spec": {
+    "fields": [
+      {
+        "name": "enabled",
+        "type": "enum",
+        "partitions": [
+          {
+            "label": "yes",
+            "values": [
+              true
+            ]
+          },
+          {
+            "label": "no",
+            "values": [
+              false
+            ]
+          }
+        ],
+        "invalid": []
+      }
+    ],
+    "rules": [
+      {
+        "when": {
+          "enabled": "yes"
+        },
+        "expected": "on",
+        "claimIds": [
+          "C1"
+        ],
+        "confidence": "confirmed"
+      },
+      {
+        "when": {
+          "enabled": "no"
+        },
+        "expected": "off",
+        "claimIds": [
+          "C2"
+        ],
+        "confidence": "confirmed"
+      }
+    ]
+  }
+}

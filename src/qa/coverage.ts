@@ -1,6 +1,6 @@
 /** @fileoverview Measure coverage for the supplied set of rows. */
 
-import type {Spec} from '../model/spec.ts';
+import type {Spec, Rule} from '../model/spec.ts';
 import type {Value, Confidence, Row, Domains} from '../model/values.ts';
 import {excludedBy} from '../design/generate.ts';
 import {uncoveredRules} from '../design/rules.ts';
@@ -43,4 +43,16 @@ export function measure(
       rule => spec.rules.indexOf(rule) + 1,
     ),
   };
+}
+
+/** Restrict rules and cases to the claims supported by this snapshot. */
+export function applyEvidence(
+  rules: Pick<Rule, 'claimIds' | 'confidence'>[],
+  confirmed: ReadonlySet<string>,
+) {
+  for (const rule of rules) {
+    if (rule.confidence && rule.confidence !== 'confirmed') continue;
+    if (!rule.claimIds?.length || rule.claimIds.some(id => !confirmed.has(id)))
+      rule.confidence = 'unknown';
+  }
 }

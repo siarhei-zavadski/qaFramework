@@ -14,7 +14,14 @@ if (major < 22 || (major === 22 && minor < 18)) {
 }
 
 const args = process.argv.slice(2);
-const {main} = ['mcp', 'guide', 'check', 'plan'].includes(args[0])
+const {main} = [
+  'mcp',
+  'guide',
+  'check',
+  'plan',
+  'knowledge',
+  'handoff',
+].includes(args[0])
   ? await import('./portable.mjs')
   : await import('./setup.mjs');
 await main(args);

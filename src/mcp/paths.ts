@@ -1,7 +1,8 @@
 /** @fileoverview Resolve worker files and confine file tools to permitted paths. */
 
 import {existsSync, lstatSync, realpathSync} from 'node:fs';
-import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
+import {generatedPath} from '../cli/io.ts';
+import {isAbsolute, relative, resolve} from 'node:path';
 
 export const SRC = resolve(import.meta.dirname, '..');
 export const REFERENCE_SPEC = resolve(
@@ -33,14 +34,10 @@ export function pathError(flags: Record<string, unknown>, cwd: string): string {
     }
   }
   if (flags.out === undefined) return '';
-  const out = resolve(root, String(flags.out));
-  const parent = dirname(out);
-  if (
-    !out.endsWith('.json') ||
-    !inside(out, join(root, 'generated')) ||
-    (existsSync(out) && lstatSync(out).isSymbolicLink()) ||
-    (existsSync(parent) && !inside(realpathSync(parent), root))
-  ) {
+  try {
+    const file = generatedPath(String(flags.out), false, root);
+    if (lstatSync(file, {throwIfNoEntry: false})) return 'out already exists';
+  } catch {
     return 'out must be a .json file under generated/ in cwd';
   }
   return '';

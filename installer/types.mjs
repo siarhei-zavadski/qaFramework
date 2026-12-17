@@ -17,6 +17,7 @@
  * @property {string | undefined} source
  * @property {boolean} yes
  * @property {boolean} dryRun
+ * @property {boolean} [cliOnly]
  * @property {boolean} smoke
  */
 

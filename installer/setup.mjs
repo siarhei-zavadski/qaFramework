@@ -52,9 +52,11 @@ export const USAGE = `Usage: npx github:siarhei-zavadski/qaFramework [command] [
 Commands:
   mcp        Start the MCP server on stdin and stdout
   guide      Print instructions for any LLM. Use guide [auto|brief|design|repo|change]
-             or guide section <name> for one reference
+             or guide section <name> or guide sections <name> ...
+  knowledge  Use stats, list, graph or resolve (JSON on stdin)
   plan       Rank claims and reconcile evidence from stdin
-  check      Read a JSON request from stdin and write the JSON result to stdout
+  handoff    Return QA data from stdin [--summary] [--out generated/name.json]
+  check      Check JSON from stdin [--summary] [--out generated/name.json]
   install    Install for Claude Code, Cursor or both (default)
   update     Update what is installed
   uninstall  Remove the installation
@@ -62,6 +64,8 @@ Commands:
   help       Show this text
 
 Options:
+  --cli-only             Install the native qa skill and agents without MCP.
+                         User scope only. Select --claude or --cursor or both.
   --claude               Claude Code
   --cursor               Cursor (desktop and the agent CLI)
   --scope <scope>        Claude Code scope: user (default), local or project
@@ -104,7 +108,8 @@ export function parseArgs(argv) {
       }
       return next;
     };
-    if (flag === '--claude') options.claude = true;
+    if (arg === '--cli-only') options.cliOnly = true;
+    else if (flag === '--claude') options.claude = true;
     else if (flag === '--cursor') options.cursor = true;
     else if (flag === '--yes' || flag === '-y') options.yes = true;
     else if (flag === '--dry-run') options.dryRun = true;
@@ -248,18 +253,14 @@ async function confirm(options, env, steps) {
  * plugin and an MCP server), so it needs an explicit yes.
  * @param {Options} options
  * @param {Env} env
- * @param {Step[]} steps
+ * @param {boolean} runsCode
  */
-async function trustSource(options, env, steps) {
+async function trustSource(options, env, runsCode) {
   const remote = isRemote(env.source);
   if (!remote || normalizeSource(env.source) === normalizeSource(OWN_REPO)) {
     return true;
   }
-  if (
-    options.yes ||
-    options.dryRun ||
-    !steps.some(step => step.kind === 'run')
-  ) {
+  if (options.yes || options.dryRun || !runsCode) {
     return true;
   }
   if (!env.tty) {
@@ -284,17 +285,28 @@ export async function main(argv) {
       console.log(USAGE);
       return;
     }
+    if (options.cliOnly && !options.claude && !options.cursor)
+      throw new Error('--cli-only requires --claude or --cursor or both');
     const env = detect(options);
     await choose(options, env);
     console.log(
       `qaFramework ${options.command} (${env.mode} mode, source ${env.source})`,
     );
+    const {nativeSetup} = await import('./native.mjs');
+    if (await nativeSetup(options, env, () => trustSource(options, env, true)))
+      return;
     if (options.command === 'doctor') {
       if (!doctor(options, env)) process.exitCode = 1;
       return;
     }
     const steps = planSteps(options, env);
-    if (!(await trustSource(options, env, steps))) {
+    if (
+      !(await trustSource(
+        options,
+        env,
+        steps.some(step => step.kind === 'run'),
+      ))
+    ) {
       console.log('Nothing was changed.');
       return;
     }

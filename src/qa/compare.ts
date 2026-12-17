@@ -7,10 +7,14 @@ import {isRecord, isValue, type Value} from '../model/values.ts';
 import {paramsFromSpec} from '../design/inputs.ts';
 import {generateSuite, maskWarnings} from '../design/generate.ts';
 import {outcomeOf} from '../design/rules.ts';
-import {measure, type Finding} from './coverage.ts';
+import {applyEvidence, measure, type Finding} from './coverage.ts';
 
 /** Generate checks and compare only the observations supplied by the caller. */
-export function check(input: unknown, limit?: number) {
+export function check(
+  input: unknown,
+  limit?: number,
+  confirmed?: ReadonlySet<string>,
+) {
   if (!isRecord(input) || !Object.hasOwn(input, 'spec')) {
     throw new Error('check: provide an inline spec object');
   }
@@ -41,6 +45,7 @@ export function check(input: unknown, limit?: number) {
     domains,
     base: suiteBase,
   } = generateSuite(paramsFromSpec(spec), spec);
+  if (confirmed) applyEvidence(cases, confirmed);
   const observations = new Map<string, Value>();
   const ids = new Set(cases.map(test => test.id));
   for (const [id, value] of Object.entries(actual)) {
@@ -96,8 +101,11 @@ export function check(input: unknown, limit?: number) {
       message: 'No positive case is possible. Review the exclusions.',
     });
   }
-  const base = negative ? suiteBase : undefined;
-  for (const message of maskWarnings(spec, rows, base)) {
+  const negativeBase = negative
+    ? {input: suiteBase, ...outcomeOf(spec, suiteBase)}
+    : undefined;
+  if (negativeBase && confirmed) applyEvidence([negativeBase], confirmed);
+  for (const message of maskWarnings(spec, rows, negativeBase?.input)) {
     findings.push({severity: 'warning', message});
   }
   const unobserved = cases.length - observations.size;
@@ -124,7 +132,7 @@ export function check(input: unknown, limit?: number) {
     },
     findings,
     coverage,
-    ...(base && {negativeBase: {input: base, ...outcomeOf(spec, base)}}),
+    ...(negativeBase && {negativeBase}),
     cases,
   };
 }

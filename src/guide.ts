@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 const SKILL = '.cursor/skills/qa';
-const SECTIONS = new Map([
+const entries: Array<[string, string]> = [
   ['plan', `${SKILL}/references/plan.md`],
   ['brief', `${SKILL}/references/brief.md`],
   ['sources', `${SKILL}/references/sources.md`],
@@ -20,7 +20,28 @@ const SECTIONS = new Map([
   ['review', '.cursor/agents/test-spec-reviewer.md'],
   ['judge', '.cursor/agents/change-judge.md'],
   ['example', 'fixtures/price-calculation.spec.json'],
-]);
+];
+const SECTIONS = new Map(entries);
+if (entries.length !== SECTIONS.size)
+  throw new Error('Duplicate guide section');
+
+/** Public sections and separate native instructions. */
+export function inventory() {
+  return [
+    {name: 'entry', path: `${SKILL}/SKILL.md`, section: false},
+    ...entries.map(([name, path]) => ({name, path, section: true})),
+    {
+      name: 'designer',
+      path: '.cursor/agents/test-case-designer.md',
+      section: false,
+    },
+  ];
+}
+
+/** Count bundled sources once, including agent instructions outside the guide. */
+export function knowledgePaths(): string[] {
+  return [...new Set(inventory().map(item => item.path))];
+}
 
 /** Section names for the MCP schema. Only bundled paths can be read. */
 export const sectionNames = [...SECTIONS.keys()];
