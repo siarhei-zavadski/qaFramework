@@ -38,11 +38,31 @@ test('change inspection retains the consent rule and base procedures', () => {
   const result = route(input);
   assert.match(entry, /Run target code only with explicit consent/);
   assert.match(entry, /base revision/);
-  for (const section of ['change', 'repo', 'design']) {
+  for (const section of ['requirements', 'strategy', 'plan', 'change']) {
     assert.ok(result.required.includes(section));
     assert.ok(entry.includes('(references/' + section + '.md)'));
   }
   assert.ok(!result.required.includes('checks'));
+});
+
+test('find independent criteria and generate cases during read-only reviews', () => {
+  const change = workflowGuide('auto', 'change');
+  assert.match(entry, /Follow linked tickets, acceptance criteria/);
+  assert.match(entry, /Never derive expected behavior from the patch/);
+  assert.match(entry, /Generate cases.*read-only review/);
+  assert.match(
+    entry,
+    /requirements\.md[\s\S]*strategy\.md[\s\S]*checks\.md[\s\S]*qa_handoff/,
+  );
+  assert.match(
+    change,
+    /Follow issue links[\s\S]*Generate cases from the independent oracle/,
+  );
+  assert.match(
+    change,
+    /Without a governing requirement or contract[\s\S]*unverified/,
+  );
+  assert.match(change, /Without consent mark target commands `not run`/);
 });
 
 test('review a changed spec before judging the change, including solo review', () => {
@@ -61,7 +81,7 @@ test('audit requires a contract before checking product behavior', () => {
   const request = {task: 'audit', phase: 'inspection', evidence: 'local'};
   for (const input of [request, {...request, independentContract: false}]) {
     const result = route(input);
-    assert.deepEqual(result.required, ['sources']);
+    assert.deepEqual(result.required, ['sources', 'requirements']);
     assert.equal(result.qualityOnly, true);
     assert.deepEqual(result.final, []);
   }
@@ -75,12 +95,14 @@ test('audit requires a contract before checking product behavior', () => {
 
 test('budget does not suppress repository or stateful audit dependencies', () => {
   const base = {phase: 'inspection', evidence: 'local', budget: 1};
-  assert.ok(route({...base, task: 'repo'}).required.includes('design'));
+  const repo = {...base, task: 'repo'};
+  assert.deepEqual(route(repo).required, ['requirements', 'strategy', 'repo']);
+  assert.ok(route({...repo, phase: 'design'}).required.includes('design'));
   const audit = {...base, task: 'audit', stateful: true};
   assert.ok(
     route({...audit, independentContract: true}).required.includes('relations'),
   );
-  assert.deepEqual(route(audit).required, ['sources']);
+  assert.deepEqual(route(audit).required, ['sources', 'requirements']);
 });
 
 test('guide links methods to observations without restricting domain checks', () => {
@@ -88,8 +110,7 @@ test('guide links methods to observations without restricting domain checks', ()
   assert.match(strategy, /any domain method/);
   assert.match(strategy, /input, action or observation/);
   assert.match(strategy, /no further material risk/);
-  for (const body of [entry, workflowGuide('brief')])
-    assert.match(body, /distinct check or name the gap/);
+  assert.match(entry, /distinct check or name the gap/);
 });
 
 test('a new technique cannot inherit evidence from an earlier check', () => {

@@ -6,7 +6,7 @@ import {expand, manifest, route} from '../../src/routing.ts';
 
 test('manifest distinguishes native assets and rejects invalid graphs', () => {
   const files = manifest(true).files;
-  assert.equal(files.length, 17);
+  assert.equal(files.length, 16);
   assert.deepEqual(
     files.filter(f => !f.section).map(f => f.name),
     ['entry', 'designer'],
@@ -61,22 +61,45 @@ test('budgets cannot remove permissions, dependencies or final checks', () => {
   }
   assert.deepEqual(small.final, ['review', 'judge']);
   assert.ok(!small.required.includes('brief'));
-  assert.deepEqual(route({...input, task: 'unknown'}).final, [
-    'review',
-    'judge',
-  ]);
 });
 
-test('change inspection needs judge without speculative test generation', () => {
-  const result = route({
-    task: 'change',
-    phase: 'inspection',
-    evidence: 'local',
-  });
-  assert.deepEqual(result.final, ['judge']);
-  for (const name of ['plan', 'repo', 'design', 'change'])
-    assert.ok(result.required.includes(name));
-  assert.ok(!result.required.includes('checks'));
+test('load change guidance before the relevant modeling sections', () => {
+  const request = {task: 'change', phase: 'inspection', evidence: 'external'};
+  const inspection = route(request);
+  assert.deepEqual(inspection.required, [
+    'sources',
+    'requirements',
+    'strategy',
+    'plan',
+    'change',
+  ]);
+  assert.deepEqual(inspection.final, ['judge']);
+  const model = {...request, phase: 'design'};
+  const design = route({...model, stateful: false});
+  assert.ok(!design.optional.includes('relations'));
+  assert.ok(route(model).optional.includes('relations'));
+  assert.ok(route({...model, stateful: true}).required.includes('relations'));
+  assert.deepEqual(design.required, [
+    ...inspection.required,
+    'design',
+    'fields',
+    'outcomes',
+    'checks',
+  ]);
+  assert.deepEqual(design.final, ['review', 'judge']);
+  assert.ok(inspection.estimatedTokens < design.estimatedTokens);
+  assert.ok(inspection.estimatedTokens < 6000);
+});
+
+test('unknown evidence requires discovery before task-specific guides', () => {
+  const request = {task: 'unknown', phase: 'inspection', evidence: 'local'};
+  assert.deepEqual(route(request).required, [
+    'sources',
+    'requirements',
+    'strategy',
+  ]);
+  assert.deepEqual(route({...request, specChanged: true}).final, ['review']);
+  assert.throws(() => route({...request, task: 'brief'}), /Invalid task/);
 });
 
 test('every valid route has a separate entry and loadable public sections', () => {
@@ -92,6 +115,8 @@ test('every valid route has a separate entry and loadable public sections', () =
       if (task === 'analysis' && phase !== 'analysis') continue;
       const result = route({task, phase, evidence: 'unknown'});
       assert.equal(result.entry, 'auto');
+      assert.ok(result.required.includes('requirements'), task);
+      assert.equal(new Set(result.required).size, result.required.length);
       assert.ok(workflowGuide(result.entry));
       for (const name of [
         ...result.required,

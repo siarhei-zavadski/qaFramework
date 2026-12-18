@@ -2,11 +2,9 @@
 
 ## Audit an existing suite
 
-Use the supplied suite and the matching spec. If a contract exists without a spec, follow [design](design.md) first.
-For a case without a contract, use the quality review in [sources](sources.md).
-Never replace the original suite with generated cases to obtain full coverage.
-
-Use file `pairwise --verify` for input coverage alone. For assertions, map the original cases to `qa_check` or CLI `check` with this shape.
+Find the independent contract. Without one, use the quality checks in [sources](sources.md).
+Reuse a matching spec or derive one from the contract. Audit the original cases before generation.
+Keep original coverage separate from new cases.
 
 ```json
 {
@@ -21,101 +19,69 @@ Use file `pairwise --verify` for input coverage alone. For assertions, map the o
 }
 ```
 
-- Map only complete positive inputs to spec fields. Keep the original IDs.
-  For several assertions per case, use a unique ID per step and keep the case ID in it.
-  The optional `expected` is the declared scalar assertion. Omit `actual` for this audit.
-- Inspect `summary`, `trace`, `findings` and `coverage`. Here `C17` conflicts with `R2` and no case exercises `R1`.
-  Input hits include wrong and missing assertions. Inspect `assertions.rulesWithoutCorrectAssertions`, conflicts and unresolved assertions separately.
-  A conflict needs a source check of both the model and the case. Fix unreachable rules first. An empty positive domain cannot demonstrate coverage.
-  Formula validation checks the generator samples and any negative base row separately. It adds no coverage and cannot prove correctness for all input values.
-  No system execution is implied. Only exact sample values count toward tuples.
-- Report skipped inputs, missing assertions and unmapped steps separately. Review negative cases and non-scalar effects directly.
-  If you add new cases, measure the original suite and the proposals separately.
+Use `check` or `qa_check` with `verify` to audit assertions. Supply complete positive inputs and original IDs.
+Give each step a unique ID with the case ID. Use `expected` for the supplied scalar assertion. Omit `actual`.
+Review skips, missing assertions, negatives, unmapped steps and non-scalar effects separately.
 
-## Generate or compare
+Inspect `trace`, `findings`, `coverage`, `summary` and `assertions.rulesWithoutCorrectAssertions`.
+Here C17 contradicts R2 and no case covers R1. Check both the test and the spec against the source.
+An input hit can have a wrong assertion. Only exact samples count for tuples.
 
-For observations, compare only case IDs that refer to the same inputs and expected outcomes.
-With an unchanged spec and supplied results, go directly to the comparison. Skip a new design review.
+Formula validation adds no coverage. Check unreachable rules and empty domains.
 
-### 4. Generate and confirm coverage
+## 4. Generate and compare
 
-For an inline check, call `qa_check` with `{"spec": <spec>}`. Read `findings`, `summary`, `coverage` and `cases`. If you have observations for this exact spec, add `actual` with one observed scalar per case ID. Cite the source of each observation. Never copy `expected` into `actual`.
+1. For evidence use CLI `handoff` or MCP `qa_handoff` with `spec`, `revision`, `sources` and `claims`.
+   Each source needs `id`, `available` and a version for verification. Each claim needs `id`, `statement`, `sourceIds` and `confidence`.
+   Include `dependsOn` for prerequisites. Use `verify` for audits only. Omit observations for audits.
+2. For a spec alone use CLI `check` or MCP `qa_check` with `spec` and `revision`.
+   Inspect the generated cases, findings and inconclusive results. Check `coverage.uncoveredCount` and `coverage.uncoveredRulesCount`.
+   Resolve missing tuples, unreachable rules and unsupported assumptions or report them as gaps.
+3. Inspect `negativeBase`. Each negative changes one value of the first valid EP row.
+   If a prior rejection masks a validator, put an activating partition first or split the modes.
+   Check masking warnings and the base outcome even without a catch-all. Never combine faults by hand.
+4. For observations resend the same inputs with the original `suiteId` and `actual` by case ID.
+   For handoff include the original `snapshotId` and `observationSource`. Require both bindings to match.
+   Check revision, scope and inputs independently. Never copy expected values to actual results or match by ordinal ID alone.
+   Keep unbound evidence unverified. For truncated output use the CLI with the same input.
 
-Supply `revision` on generation. Save the returned `suiteId` with the observations and return it for comparison.
-Treat `binding: unbound` as unverified. Never transfer results by ordinal ID alone.
-For uncertain expectations, inspect `summary.inconclusive` and resolve the source before judging the system.
+## File commands
 
-For negative cases, check the input and expected outcome in `negativeBase`. If `truncated` is true, use the CLI for full details. Check `coverage.uncoveredCount` and `coverage.uncoveredRulesCount` before using samples.
-For a full report inspect `coverage.uncoveredRules`. Any missing tuple or rule prevents full input coverage.
-
-For a file check, use these commands or the corresponding MCP tools.
+Use Node 22.18 or later from the trusted package. For MCP use absolute `cwd` and the same options without `--`.
+Keep inputs inside `cwd` or use the reference spec. Use new JSON paths under `generated/` for output.
 
 ```bash
 node src/bva.ts --spec generated/<feature>/spec.json --out generated/<feature>/bva.json
-node src/ep.ts  --spec generated/<feature>/spec.json --out generated/<feature>/ep.json
+node src/ep.ts --spec generated/<feature>/spec.json --out generated/<feature>/ep.json
 node src/pairwise.ts --spec generated/<feature>/spec.json --debug --out generated/<feature>/cases.json
 ```
 
-BVA and EP files are for review. Pairwise gets its values from `--spec`. If you edit the value files, give both `--bva` and `--ep`, plus `--spec` for the rules, with a value for each partition. `--bva` alone has no enum, set and `invalid` values. `--ep` alone drops the BVA edges.
+- Pairwise derives samples from the spec. For edited samples give both `--bva` and `--ep` with `--spec`.
+  Include every partition. BVA alone omits set and invalid values. EP alone omits edges.
+  Use `--strength N` to override strength. Inspect stderr for uncovered tuples, rules and masking warnings.
+- Read `fields` in the BVA and EP reports and `cases` in the pairwise report.
+  Each case contains ID, validity, input and expected result. Inspect optional `claimIds`, `fault` and `formula`.
+  Individual valid values do not prove a combination is possible.
+- With CLI `--adapter` and `--out`, inspect the second file with suffix `.system.json`.
+  Check conversion warnings, invalid JSON and negative cases that become valid. MCP never runs adapters.
+- For input coverage only use `pairwise --spec spec.json --verify existing-cases.json`.
+  This ignores assertions, extra columns, invalid rows and wildcards `"-"` unless the field contains that value.
+  Uncovered tuples or rules give exit 1. MCP returns `uncovered (exit 1)`. Domain warnings alone do not change the exit code.
 
-The report goes to stderr. Continue only on `uncovered: none`, and also on `uncovered rules: none` if there are rules. A count a little above the lower bound is normal. `--strength N` overrides the spec.
+## 5. Review the spec
 
-With rules that end in a catch-all, `--debug` gives a warning in two conditions. The catch-all does not decide the negative base row, or a valid partition that no earlier rule names never gets to the catch-all (masked). Fix the spec order or the rules, or list it as a gap. Without a catch-all, the CLI prints no warning, so check the `negative base row … (expected X)` line yourself.
+Give the requirement, context, spec and cases to `test-spec-reviewer` for a new or changed spec.
+For a solo review use the `review` checklist and label it `self-review`.
+On `revise`, correct the spec and repeat steps 4 and 5. Keep unresolved warnings visible.
 
-With an adapter, add `--adapter generated/<feature>/adapter.mjs`. It is CLI only, not MCP, and needs `--out`. It writes a second file, with `.system.json` in place of `.json`: `--out cases.json` gives `cases.system.json`, and `cases.<mode>.json` gives `cases.<mode>.system.json`. It fails when `toInput` returns an object that is not JSON, or maps a negative onto a valid row, which hides its fault. Nested arrays and objects are permitted. If `toInput` returns a spec field with a different value, stderr gets `toInput changes <field> in N of M cases`, or a warning for a faulty value.
+## 6. Present the cases
 
-Output shapes. Read `cases`, because the files are not arrays:
+Lead with findings by severity. Include claim and case IDs, expected and observed behavior, evidence, impact and next action.
+Report positive and negative counts, tuple and rule coverage, matches, mismatches and missing observations separately.
+Show inputs, outcomes, faults and formulas. For large suites show representative cases and available paths.
 
-- `bva.json`, `ep.json`: `{"technique", "fields": {"<name>": [{"label", "value", "valid", "partition"}]}}`
-- `cases.json`: `{"technique", "strength", "cases": [{"id", "valid", "expected", "claimIds"?, "formula"?, "input": {"<name>": value}, "fault"?}]}`. `expected` is the literal, the computed number (`formula` has the text), `valid` without rules, or `invalid`. `fault` names the invalid value of a negative.
-- `cases.system.json` or `cases.<mode>.system.json`, only with `--adapter`: the same cases, with each `input` replaced by `toInput(input)`. Tests read it. MCP never runs the adapter, and `--verify` audits only suites in spec fields.
+State assumptions and adapter conversions. List each untested claim, skipped check and gap with its reason.
+Distinguish model defects, static findings and observed failures. Generation and audit cannot prove execution.
 
-Positive cases combine only valid values. `valid: true` means each value is valid alone, not that the combination exists. Each negative is the `negative base row` with one value replaced by an invalid value. `--debug` prints that row with its outcome.
-
-If the system rejects that row before it checks the replaced value, all negatives are masked. To prevent this, declare first a partition that gets to the validators. Each field starts at the EP value of its first declared valid partition: the middle of a range, or the first value of a set. Or write one spec for each mode. Never edit cases by hand to combine invalid values.
-
-Single field without a spec: `node src/bva.ts --name price --min 0.01 --max 999.99 --step 0.01`, `node src/bva.ts --name code --type string --min 1 --max 8`, `node src/ep.ts --name country --values PL,BY,DE --invalid XX`.
-
-Audit an existing suite, a JSON array of rows or a cases file: `node src/pairwise.ts --spec generated/<feature>/spec.json --verify existing-cases.json`. In it, `"-"` means any value, unless `"-"` is a field value.
-
-- It exits with code 1 and lists the uncovered tuples and rules (`rule N (<expected>)`). The MCP tool returns that report as a normal result that starts with `uncovered (exit 1)`.
-- It warns `<field>=<value> is in no domain` without a change to the exit code.
-- It ignores other columns, `"-"` cells and `valid: false` rows. It does not check `expected` or invalid coverage.
-
-### 5. Review the spec
-
-Give `test-spec-reviewer` the requirement, context and spec, inline or by path. Without subagents, use `.cursor/agents/test-spec-reviewer.md` or MCP section `review` yourself. Do the same if you are a subagent. Label this review `self-review`. On `revise`, correct the spec and repeat steps 4 and 5. Report unresolved warnings.
-
-### 6. Present the cases
-
-Summarize the findings first. For large suites, show representative cases and give the path to the rest if available. Use `.system.json` if present, else use the cases file or inline results.
-
-```markdown
-Generated 70 cases for price-calculation: 62 positive (all 66 pairs, lower bound 40; all 7 rules at their boundaries) and 8 negative, one invalid value each. Rejection of invalid input is unspecified (open question).
-
-| ID | Valid | price | weight | card | Expected | Formula | Fault |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| TC-066 | no | -0.1 | 2.5 | false | invalid | | price: bva below.max |
-```
-
-List the file paths and the `outside the model` gaps of the model. List each assumption: steps, bound inclusivity, open ends, added invalid values, unit mappings and adapter conversions. List the CLI gaps (impossible positive rows). State that coverage is of the spec, not the system.
-
-#### Findings
-
-After the checks, give the findings in the final answer. Separate test design, static checks and system execution. Report the scope, review method and status of each check. Generation and `--verify` measure the model. They never prove that the system passed.
-
-| Severity | Affected claim and case IDs | Expected | Observed | Evidence | Impact and next action |
-| --- | --- | --- | --- | --- | --- |
-| Severity from the check | Source ID, spec and case IDs if available | Contract or check | Actual result or `not run` | `file:line`, command and exit code, or tool result | What can fail and how to fix or verify it |
-
-Put critical findings and errors first, then warnings and gaps. Distinguish a defect in the spec from a failure of the system. With `qa_check`, report the counts of matches, mismatches and cases without observations. If no check found a defect, say so only for the checks that ran. List each untested claim, skipped check and gap with its reason and the next check to run.
-
-## Errors
-
-`error: <message>` (exit 1) names the field, partition or rule. Fix the spec where it points. These errors are not obvious:
-
-- `is in more than one partition`: an `invalid` or set value is inside a range or length partition. Move it, or use a field without lengths.
-- `reserved field name` (`constructor`, `__proto__`): rename the field.
-- `can never match`: earlier rules or excludes cover the rule. Reorder or remove it.
-- `field x is not an identifier`: a field name that is not an identifier breaks a formula.
-- `exceed the 1000000 budget`: lower the strength, use fewer partitions, or split the spec.
+For errors, check partition overlap, reserved field names, identifiers in formulas and rule order.
+For the tuple limit, reduce strength or split the spec without loss of required interactions.

@@ -51,7 +51,7 @@ export const USAGE = `Usage: npx github:siarhei-zavadski/qaFramework [command] [
 
 Commands:
   mcp        Start the MCP server on stdin and stdout
-  guide      Print instructions for any LLM. Use guide [auto|brief|design|repo|change]
+  guide      Print instructions for any LLM. Use guide [auto|design|repo|change]
              or guide section <name> or guide sections <name> ...
   knowledge  Use stats, list, graph, resolve or select (JSON on stdin)
   plan       Rank claims and reconcile evidence from stdin

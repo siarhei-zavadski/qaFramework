@@ -15,7 +15,7 @@ Use a local path or an authorized reader for the requested revision. Use the ava
 
 ### 1. Inventory
 
-First follow **Target repo instructions** in [design](design.md). Read the root and scoped `AGENTS.md` files, project guides, test conventions and CI workflows. Record the applicable procedures in `components.md` with their scope and `file:line`. Keep them separate from the requirement claims.
+Read the root and scoped `AGENTS.md` files, project guides, test conventions and CI workflows. Record the applicable procedures in `components.md` with their scope and `file:line`. Keep them separate from the requirement claims.
 
 Search the repo with glob and grep. For a large repo, use a read-only explore subagent if available. Require `file:line` evidence.
 

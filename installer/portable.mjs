@@ -36,7 +36,6 @@ const COMMON = [
   '.cursor/skills/qa/SKILL.md',
   '.cursor/skills/qa/references/sources.md',
   '.cursor/skills/qa/references/plan.md',
-  '.cursor/skills/qa/references/brief.md',
   '.cursor/skills/qa/references/requirements.md',
   '.cursor/skills/qa/references/strategy.md',
   '.cursor/skills/qa/references/design.md',

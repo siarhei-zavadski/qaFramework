@@ -6,7 +6,9 @@ A TypeScript CLI with zero dependencies. It turns a requirement into test cases 
 
 For QA, use the single [qa skill](.cursor/skills/qa/SKILL.md).
 For MCP, use the `qa` prompt or call `qa_workflow` without arguments.
-Load each reference only when needed. Start from the user's evidence, with or without a repo.
+
+Find the governing requirements first. Follow linked criteria and inspect base contracts for each change.
+Load each reference only when needed. Reuse the claim map through the final review.
 Apply scoped project procedures and identify the source of each requirement.
 Choose tools by the behavior and the evidence they can provide.
 

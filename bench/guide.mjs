@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 const bin = resolve(import.meta.dirname, '../installer/qa-framework.mjs');
 const count = Number(process.argv[2] ?? 20);
 assert.ok(Number.isSafeInteger(count) && count > 0);
-const modes = ['auto', 'brief', 'design', 'repo', 'change'];
+const modes = ['auto', 'design', 'repo', 'change'];
 const samples = [];
 function start(...args) {
   const child = spawn(process.execPath, [bin, ...args], {

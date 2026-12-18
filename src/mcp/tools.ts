@@ -1,7 +1,7 @@
 /** @fileoverview Public MCP prompt, tool schemas and limits. */
 
 import {inputOptions} from '../cli/io.ts';
-import {sectionNames} from '../guide.ts';
+import {guideModes, sectionNames} from '../guide.ts';
 import {REFERENCE_SPEC} from './paths.ts';
 
 interface InputSchema {
@@ -74,7 +74,7 @@ export const QA_PROMPT = {
     {
       name: 'mode',
       description:
-        'Omit to select steps from the request. Use brief without tools, or design, repo or change for a full guide.',
+        'Omit for the QA workflow. Use design, repo or change for the full text.',
     },
   ],
 };
@@ -178,16 +178,16 @@ export const TOOLS: Tool[] = [
   {
     name: 'qa_workflow',
     description:
-      'Start QA with no arguments for any system or artifact. Interpret requirements, select techniques and tools, audit coverage and find gaps. Load one section at a time.',
+      'Start QA without arguments. Find requirements, plan checks, verify evidence and report gaps.',
     inputSchema: {
       type: 'object',
       properties: {
         mode: {
           type: 'string',
-          enum: ['auto', 'brief', 'design', 'repo', 'change'],
+          enum: guideModes,
           default: 'auto',
           description:
-            'Auto loads references on demand. Brief works without tools. Other modes return full guides.',
+            'Auto starts with requirement discovery. Load each reference as needed.',
         },
         section: {
           type: 'string',

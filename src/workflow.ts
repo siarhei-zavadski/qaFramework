@@ -91,14 +91,14 @@ if (import.meta.main) {
     ) {
       process.stdout.write(workflowGuide('auto', extra) + '\n');
     } else if (command === 'guide' && extra === undefined) {
-      process.stdout.write(workflowGuide(mode ?? 'design') + '\n');
+      process.stdout.write(workflowGuide(mode) + '\n');
     } else if (command === 'mcp-check' && Number.isSafeInteger(Number(mode))) {
       runRequest(Number(mode));
     } else if (command === 'check') {
       runRequest();
     } else {
       throw new Error(
-        'use knowledge stats|list|graph|resolve|select, guide [auto|brief|design|repo|change], guide section <name>, guide sections <name> ..., plan, handoff or check with JSON on stdin',
+        'use knowledge stats|list|graph|resolve|select, guide [auto|design|repo|change], guide section <name>, guide sections <name> ..., plan, handoff or check with JSON on stdin',
       );
     }
   });

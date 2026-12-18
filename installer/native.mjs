@@ -166,6 +166,8 @@ function layout(names) {
 
 const trustedLayouts = new Set([
   layout(paths),
+  // Accept the 0.6.0 inventory so updates can remove both retired guide files.
+  'ea57a51aeddebc72c943e9cb7efef71dc6bc39f803d2c61cb65e9b8d3118acd5',
   '4fbe33e1b9c0e812648c060375e4755588db9ad332ff6b45c0ee5cbec19b0d45',
 ]);
 
@@ -286,7 +288,7 @@ function verify(root) {
       (command === 'guide' &&
         !result.stdout.includes('QA from a single request')) ||
       (command === 'plan' && reply.revision !== 'local') ||
-      (command === 'knowledge' && !reply.required?.includes('design')) ||
+      (command === 'knowledge' && !reply.required?.includes('requirements')) ||
       (command === 'handoff' &&
         (!reply.snapshotId ||
           reply.generatorVersion !== pkg.version ||
