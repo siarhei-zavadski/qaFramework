@@ -80,6 +80,8 @@ const MODULES = [
   'src/qa/compare.ts',
   'src/qa/coverage.ts',
   'src/qa/plan.ts',
+  'src/qa/dependencies.ts',
+  'src/qa/review.ts',
   'src/version.ts',
 ];
 export const RUNTIME = [...COMMON, ...MODULES];

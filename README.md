@@ -108,15 +108,47 @@ This work does not require permission to execute target code. Target execution r
 
 ```mermaid
 flowchart TD
-    A["Read the request and sources"] --> B["Find requirements and dependencies"]
-    B --> C["Assess risks and plan checks"]
-    C --> D["Audit existing tests"]
-    D --> E["Generate cases or check effects directly"]
-    E --> F["Compare the evidence with each claim"]
-    F --> G{"Can another check resolve a gap?"}
-    G -->|Yes| C
-    G -->|No| H["Report findings and unresolved gaps"]
+    A["Sources and requirements"] --> B["Claims and dependencies"]
+    B --> C["Strategy, risks and techniques"]
+    C --> D["Plan"]
+    D -->|Existing tests| E["Audit the original cases"]
+    D -->|No existing tests| F["Generate or check direct effects"]
+    E --> F
+    F --> G["Handoff and analysis"]
+    G --> H{"Can another check resolve a gap?"}
+    H -->|Yes| C
+    H -->|No| I["Final review and report"]
 ```
+
+### Run an ordered review
+
+Use one MCP connection or keep a single `qa-framework review` process open.
+With MCP send the arguments below to `qa_workflow`. With CLI send one JSON object per line on stdin.
+Read each reply before the next request.
+
+```json
+{"step":"start"}
+```
+
+The reply gives a single-use token, the next step and its input instructions.
+For example, replace the token below with the one from the start reply.
+
+```json
+{"step":"sources","token":"<token>","data":{"revision":"r7","existing":false,"sources":[{"id":"S","reference":"Issue 8, criterion 1","version":"v3","available":true}]}}
+```
+
+1. Follow `sources`, `requirements`, `claims`, `strategy`, `risks`, `techniques` and `plan` in order.
+   Each requirement needs a source and at least one claim. Every claim needs a risk, technique and check.
+2. With existing tests, `audit` must precede `generate`. The session reuses the audited spec.
+   For effects outside the generator, explain the direct check. Supply observations or a reason for missing execution at `handoff`.
+3. Give the results for each claim at `analysis`. At `gaps`, send `{"retry":"<gap>"}` as data to repeat from `strategy`.
+   Otherwise list any unresolved gaps in `remaining`. Complete `report` with the final review.
+4. Correct a rejected request with the same token. Successful calls consume their token.
+   A missing contract can end the session with `blocked`. The CLI exits with an error for blocked or incomplete sessions.
+
+Only `complete` confirms the required call order. The host must still verify sources and the truth of reported observations.
+Guide reads, route estimates and standalone calculations cannot advance a session.
+State stays in process memory. If the process ends, start again. No session files are written.
 
 For an explicit request for analysis alone, the agent reports claims, risks and gaps after discovery.
 If the independent contract is unavailable, the agent limits its conclusions to supported findings.

@@ -9,7 +9,11 @@ const entry = workflowGuide('auto');
 
 test('trusted CLI, native links and MCP all retain a usable path', () => {
   assert.match(entry, /trusted.*qa-framework/);
-  assert.match(entry, /guide sections requirements strategy/);
+  assert.match(entry, /guide section <name>/);
+  assert.match(entry, /qa-framework review/);
+  assert.match(entry, /"step":"start"/);
+  assert.match(entry, /latest token/);
+  assert.match(entry, /Only `status:complete` permits a final review/);
   assert.match(entry, /qa_workflow/);
   assert.match(entry, /Without tools.*gaps/);
   assert.match(entry, /not run/);

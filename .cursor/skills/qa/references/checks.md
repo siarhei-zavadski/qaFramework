@@ -1,5 +1,8 @@
 # Generate, verify, review and report
 
+In an ordered review, follow the current step. The session runs the calculations and retains the original IDs.
+Use the standalone commands below only for separate calculations or omitted details.
+
 ## Audit an existing suite
 
 Find the independent contract. Without one, use the quality checks in [sources](sources.md).

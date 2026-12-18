@@ -124,6 +124,11 @@ test('update removes only intact retired files from a 0.6.0 installation', t => 
   const retired = [name, 'qa-framework-cli/.cursor/' + name];
   const content = 'old guide';
   saved.version = '0.6.0';
+  const review = 'qa-framework-cli/src/qa/review.ts';
+  for (const added of [review, 'qa-framework-cli/src/qa/dependencies.ts']) {
+    rmSync(join(root, added));
+    delete saved.hashes[added];
+  }
   for (const file of retired) {
     writeFileSync(join(root, file), content);
     saved.hashes[file] = createHash('sha256').update(content).digest('hex');
@@ -135,6 +140,7 @@ test('update removes only intact retired files from a 0.6.0 installation', t => 
   writeFileSync(join(root, name), content);
   ok('update', '--cursor');
   const updated = JSON.parse(readFileSync(marker, 'utf8'));
+  assert.ok(existsSync(join(root, review)));
   for (const file of retired) {
     assert.ok(!existsSync(join(root, file)));
     assert.ok(!Object.hasOwn(updated.hashes, file));

@@ -4,7 +4,7 @@ import {isRecord, parseConfidence} from '../model/values.ts';
 import {VERSION} from '../version.ts';
 import {audit} from './audit.ts';
 import {check} from './compare.ts';
-import {ordered} from './plan.ts';
+import {ordered} from './dependencies.ts';
 
 function hash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');

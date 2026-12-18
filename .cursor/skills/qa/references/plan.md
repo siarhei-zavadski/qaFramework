@@ -1,7 +1,8 @@
 # Track claims and evidence
 
 Use one row per claim, including unmapped claims and forbidden effects.
-Keep the table inline or send the complete inventory to CLI `plan` or MCP `qa_plan`.
+In an ordered review, supply only the requested checks by claim. The session builds the plan.
+For separate calculations, send the complete inventory to CLI `plan` or MCP `qa_plan`.
 These tools do not fetch sources, run checks, authenticate evidence or save state.
 
 ```json
