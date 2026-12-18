@@ -53,12 +53,15 @@ Run `node replay.mjs generated/evidence.json` with a full report from a trusted 
 import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 
-const p = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+const saved = readFileSync(process.argv[2]);
+const p = JSON.parse(saved.toString('utf8'));
+// Allow for formatting differences and changes in the findings.
+const maxBuffer = 2 * saved.length + 1024 * 1024;
 function send(input) {
   const output = execFileSync(process.execPath, ['installer/qa-framework.mjs', 'handoff'], {
     input: JSON.stringify(input),
     encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
+    maxBuffer,
   });
   return JSON.parse(output);
 }
