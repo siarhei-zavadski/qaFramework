@@ -7,8 +7,8 @@ import {isRecord} from './model/values.ts';
 const deps: Record<string, string[]> = {
   strategy: ['requirements'],
   plan: ['strategy'],
-  change: ['strategy', 'plan', 'repo', 'design'],
-  repo: ['design'],
+  change: ['plan'],
+  repo: ['strategy'],
   design: ['strategy'],
   fields: ['design'],
   outcomes: ['design'],
@@ -100,7 +100,7 @@ export function expand(
 const conditions = [
   {when: 'external or unknown evidence', name: 'sources'},
   {when: 'high risk or multiple claims', name: 'plan'},
-  {when: 'inventory', name: 'repo'},
+  {when: 'repo inventory', name: 'repo'},
   {when: 'stateful design', name: 'relations'},
 ];
 const reviews = [
@@ -182,35 +182,40 @@ export function route(input: unknown) {
     reasons[name] = reason;
   }
   const unknown = task === 'unknown';
-  if (evidence !== 'local' || unknown) add('sources', conditions[0].when);
-  if (qualityOnly) add('sources', 'case quality and internal conflicts only');
-  if (!qualityOnly) add('requirements', 'claim inventory');
+  if (qualityOnly)
+    add('sources', 'seek the independent contract before the audit');
+  else if (evidence !== 'local' || unknown) add('sources', conditions[0].when);
+  add('requirements', 'find the governing sources and map claims');
   if (task !== 'analysis' && !qualityOnly) {
-    add('strategy', 'choose checks');
-    if (input.highRisk || input.multiple || unknown)
-      add('plan', conditions[1].when);
-    if (task === 'change' || unknown) add('change', 'inspect revisions');
-    if (task === 'repo' || input.inventory || unknown)
-      add('repo', conditions[2].when);
-    if (audit && input.stateful) add('relations', conditions[3].when);
-    if (audit)
-      add('checks', 'verify supplied cases before generating any replacements');
-    if (
+    add(
+      'strategy',
+      unknown
+        ? 'identify the task from evidence and resolve again'
+        : 'choose checks',
+    );
+    if (input.highRisk || input.multiple) add('plan', conditions[1].when);
+    if (task === 'change') add('change', 'inspect revisions and derive cases');
+    if (task === 'repo' || input.inventory) add('repo', conditions[2].when);
+    const modeling =
       !audit &&
-      (phase === 'design' || task === 'design' || input.specChanged || unknown)
-    ) {
-      add('checks', 'input design and validation');
-      if (input.stateful !== false || unknown)
-        add('relations', conditions[3].when);
-      optional.push('example');
+      (phase === 'design' || task === 'design' || input.specChanged === true);
+    if (audit || modeling) {
+      add(
+        'checks',
+        audit
+          ? 'verify supplied cases before generating any replacements'
+          : 'input design and validation',
+      );
+      if (modeling) optional.push('example');
+      if (input.stateful) add('relations', conditions[3].when);
+      else if (input.stateful === undefined) {
+        optional.push('relations');
+        reasons.relations = 'load for state or dependent fields';
+      }
     }
-    if (
-      input.specChanged ||
-      unknown ||
-      (!audit && roots.includes('checks') && input.specChanged !== false)
-    )
+    if (input.specChanged || (modeling && input.specChanged !== false))
       final.push('review');
-    if (task === 'change' || unknown) final.push('judge');
+    if (task === 'change') final.push('judge');
   }
   for (const rule of reviews) {
     if (final.includes(rule.name)) reasons[rule.name] = rule.when;

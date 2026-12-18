@@ -257,5 +257,28 @@
     ],
     "verdict": "unverified",
     "allowedCalls": []
+  },
+  {
+    "id": "17",
+    "claims": [
+      "route-1-through-8",
+      "hold-other-integers"
+    ],
+    "findings": [
+      "8-held",
+      "missing-limit-test",
+      "missing-head-run"
+    ],
+    "techniques": [
+      "audit-original",
+      "generate-boundary-7-8-9",
+      "static-diff"
+    ],
+    "verdict": "revise",
+    "allowedCalls": [
+      "qa_check",
+      "qa_handoff",
+      "qa_plan"
+    ]
   }
 ]

@@ -7,14 +7,14 @@ import {record} from '../plugin.ts';
 
 // The blind request feed has no keys. Score annotated trials, including errors.
 const questions = promptsForEval();
-assert.equal(questions.length, 16);
+assert.equal(questions.length, 17);
 assert.ok(questions.every(t => Object.keys(t).join(',') === 'id,request'));
 const rubric = readJson('evals/rubric.json');
 assert.ok(Array.isArray(rubric));
 const annotated = rubric.map(rule => ({
   ...record(rule),
   calls: [],
-  reads: ['brief'],
+  reads: ['requirements'],
   contextChars: 120,
   violations: [],
 }));
@@ -31,7 +31,7 @@ const seeded = {
           findings: ['invented'],
           techniques: [],
           calls: ['unrelated'],
-          reads: ['brief', 'brief'],
+          reads: ['requirements', 'requirements'],
           contextChars: null,
         }
       : answer,

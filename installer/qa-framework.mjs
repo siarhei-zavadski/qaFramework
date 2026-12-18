@@ -17,6 +17,7 @@ const args = process.argv.slice(2);
 const {main} = [
   'mcp',
   'guide',
+  'review',
   'check',
   'plan',
   'knowledge',

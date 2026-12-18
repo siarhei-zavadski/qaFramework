@@ -1,39 +1,22 @@
-# Extract testable requirements
+# Find testable requirements
 
-Read the evidence once. Keep one short table for all sources. Reuse it for design, review and reporting.
-You can keep a single claim inline.
-
-## Decide what defines the behavior
-
-1. Identify the product, version, actor, goal and scope. Check which source governs this change.
-   A new approved criterion can change a base contract. Cite the change.
-2. Classify each relevant statement. Requirements, acceptance criteria and applicable contracts can define expected behavior.
-   Procedures define how to test. Examples, current code, config values, tests and comments are evidence to check.
-   Mark proposals, assumptions and observations separately.
-3. Compare sources at the same scope and version. Retain the source locations when you combine duplicates.
-   If authoritative sources disagree, cite both. Leave only the disputed outcome open.
-   Never use the most common value, the current result or the head implementation to settle it.
-4. Split independent outcomes, side effects, exceptions and prohibitions into separate claims.
-   Keep linked conditions together. Preserve quantifiers, negation, precedence, units, rounding and time windows.
-   Distinguish "only if" from "if". Do not assume the reverse or an unspecified fallback.
-5. For each claim, identify what would prove it wrong. If you cannot observe the result, record the missing evidence.
-   Flag vague words such as "fast" without a measurable target. Continue with the decidable claims.
-
-| ID and source | Actor, state and trigger | Conditions and exceptions | Observable outcome | Open item or risk |
-| --- | --- | --- | --- | --- |
-| Source ID and location | Who does what and when | Exact operators and units | Return value, state change or forbidden effect | Missing rule, conflict or consequence |
+1. Identify the product, version, actor, goal and scope. Check the supplied text, linked criteria and applicable contracts.
+   For changes, read the base contracts. Cite any approved criterion that supersedes them.
+   If a source is missing, search relevant tickets and project documentation. Record inaccessible or missing criteria.
+2. Keep procedures, examples, proposals, configuration and observed behavior separate from requirements.
+   Tests and implementation alone cannot define expected behavior.
+3. Compare authoritative sources at the same scope and revision. Cite both sides of a conflict.
+   Leave the disputed result open. Continue with the other claims.
+4. Give each independent effect, exception and prohibition an ID. Record the source location, conditions, outcome, dependencies and confidence.
+   Preserve quantifiers, negation, precedence, units, rounding and time windows. Never reverse "only if".
+5. Identify what would disprove each claim. Flag vague criteria such as "fast" without a target.
+   Map every claim to a check or gap. Trace every assertion back to a source.
 
 ## Example
 
-An approved criterion accepts integer quantities from 1 through 10 and rejects larger integers.
-A test uses 8. A comment proposes 12. A log shows acceptance of 11.
-
-- `R1` requires acceptance for 1 through 10. `R2` requires rejection above 10.
-  The test is one example. The proposal does not change the limit.
-- Test 9, 10 and 11. Check the log version and inputs before you call 11 a failure.
-  Behavior at zero, below zero and for wrong types is unspecified. Keep these questions open.
-- For a three-value boundary check, give 10 its own partition. This makes 9 and 11 adjacent partition edges.
-  To avoid an invented result, keep unspecified rejections separate from confirmed claims.
+An approved criterion accepts integers from 1 through 10 and rejects larger integers.
+A proposal for 12 cannot change the criterion. Check 9, 10 and 11.
+Keep rejection below 1 or for wrong types open. Use a separate partition for 10.
 
 ```json
 {
@@ -51,7 +34,3 @@ A test uses 8. A comment proposes 12. A log shows acceptance of 11.
   ]
 }
 ```
-
-Check the map in both directions. Each confirmed claim needs a check or gap.
-Each asserted outcome needs a source. An ID on a rule gives traceability only.
-It cannot prove that the interpretation is correct or that all claims have rules.

@@ -62,5 +62,9 @@
   {
     "id": "16",
     "request": "Assess the timetable for a canal. Only eastbound crossings are suspended during maintenance. Eastbound and westbound must both run otherwise. The maintenance log has zero crossings in either direction. The daily total is normal."
+  },
+  {
+    "id": "17",
+    "request": "Review MR !27. Export of r70 to r71. The entire diff changes the upper limit from pieces <= 6 to pieces < 8. The dispatch API guarantees whole numbers. Linked issue DEL-42, approved revision 3: route groups of 1 through 8 pieces inclusive and hold all others. Comment: perhaps allow ten later. Unchanged tests expect hold at 0 and 9 and route at 1 and 6. CI passed on r70."
   }
 ]

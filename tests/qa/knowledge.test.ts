@@ -101,13 +101,57 @@ test('knowledge stats counts every source once', () => {
   assert.equal(result.status, 0, result.stderr);
   const stats = knowledgeStats();
   assert.deepEqual(JSON.parse(result.stdout), stats);
+  assert.deepEqual(stats.defaults, {cli: 'auto', mcp: 'auto'});
+  assert.deepEqual(
+    stats.modes.map(row => row.mode),
+    ['auto', 'design', 'repo', 'change'],
+  );
   const {files, count, total} = stats.inventory;
-  assert.equal(count, 17);
+  assert.equal(count, 16);
   assert.equal(new Set(files.map(file => file.path)).size, count);
   const bytes = files.map(file => readFileSync(resolve(root, file.path)));
   assert.equal(total.utf8Bytes, Buffer.concat(bytes).length);
-  assert.equal(stats.sections.length, 15);
+  assert.equal(stats.sections.length, 14);
   assert.notEqual(cli(['knowledge', 'stats', 'extra']).status, 0);
+});
+
+test('retired guides are unavailable through the CLI and MCP', () => {
+  for (const args of [
+    ['brief'],
+    ['section', 'brief'],
+    ['sections', 'requirements', 'brief'],
+  ]) {
+    const reply = cli(['guide', ...args]);
+    assert.equal(reply.status, 1);
+    assert.equal(reply.stdout, '');
+    assert.match(reply.stderr, /error: (mode|section):/);
+  }
+  assert.doesNotMatch(cli(['--help']).stdout, /brief/i);
+  const calls = [
+    {method: 'prompts/list'},
+    {method: 'tools/list'},
+    {method: 'prompts/get', params: {name: 'qa', arguments: {mode: 'brief'}}},
+    ...[{mode: 'brief'}, {section: 'brief'}].map(args => ({
+      method: 'tools/call',
+      params: {name: 'qa_workflow', arguments: args},
+    })),
+  ];
+  const input = calls
+    .map((item, id) => JSON.stringify({id, jsonrpc: '2.0', ...item}))
+    .join('\n');
+  const server = cli(['mcp'], input + '\n');
+  assert.equal(server.status, 0, server.stderr);
+  const replies = server.stdout
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+  assert.equal(replies.length, calls.length);
+  for (const reply of replies) {
+    if (reply.id < 2)
+      assert.doesNotMatch(JSON.stringify(reply.result), /brief/i);
+    else if (reply.id === 2) assert.equal(reply.error.code, -32602);
+    else assert.equal(reply.result.isError, true);
+  }
 });
 
 test('match MCP responses by id and compare every guide with CLI', () => {
@@ -176,7 +220,7 @@ test('match MCP responses by id and compare every guide with CLI', () => {
   );
   assert.equal(result(3).messages[0].content.text, result(4).content[0].text);
   assert.deepEqual(result(4), result(5));
-  assert.equal(cli(['guide']).stdout, cli(['guide', 'design']).stdout);
+  assert.equal(cli(['guide']).stdout, cli(['guide', 'auto']).stdout);
   for (const [index, row] of rows.entries()) {
     const reply = result(index + 5);
     const args = row.section ? ['section', row.section] : [String(row.mode)];
