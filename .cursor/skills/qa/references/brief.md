@@ -16,7 +16,7 @@ Run target code only with explicit consent. Apply relevant project rules if avai
    Distinguish allowed, required and attempted actions. Zero events alone cannot prove an outage or ban. Seek an eligible attempt or effective state.
    Record the exact input, expected effect and actual evidence or `not run`.
    Without tools, give proposed checks and gaps. Never claim generation, execution or measured coverage.
-4. Find an incorrect result that could still pass. Recheck affected claims when evidence changes.
+4. What fault could still pass? Add a distinct check or name the gap. Recheck affected claims when evidence changes.
    Challenge high risks independently. Label a solo review `self-review`.
    Report issues first with severity, source and case IDs, expected and observed behavior, evidence, impact and next action.
    List untested claims. Missing evidence cannot justify approval.

@@ -17,12 +17,15 @@ interface Tool {
   inputSchema: InputSchema;
 }
 
+export const SERVER_INSTRUCTIONS =
+  'For QA tasks start with the qa prompt or call qa_workflow without arguments. Follow its steps once. Reuse existing specs and report untested claims separately.';
+
 export const TIMEOUT_MS = 120_000;
 export const MAX_RESPONSE_CHARS = 100_000;
 
 const FLAGS: Record<string, string> = {
   spec: 'Spec file inside cwd, or the reference spec.',
-  out: 'Output .json file under generated/ in cwd. Without it, the tool returns the JSON.',
+  out: 'New relative .json file under generated/ in cwd. Unicode letters and internal spaces are allowed. Existing files are never replaced. Omit to return JSON.',
   name: 'Single-field shorthand without a spec: the field name.',
   type: 'Single-field shorthand: number, string or enum.',
   min: 'Single-field shorthand: the minimum, or minLength for a string.',
@@ -83,6 +86,59 @@ const LIMITS =
   'use `out` for large results.';
 
 export const TOOLS: Tool[] = [
+  {
+    name: 'qa_handoff',
+    description:
+      'Return QA evidence only. Resend the spec and original inputs for select. No files or session storage.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        spec: {type: 'object', required: ['fields']},
+        verify: {
+          type: 'array',
+          items: {type: 'object', required: ['id', 'input']},
+        },
+        revision: {type: 'string'},
+        sources: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'available'],
+            properties: {
+              id: {type: 'string'},
+              available: {type: 'boolean'},
+              version: {type: 'string'},
+              reference: {type: 'string'},
+            },
+          },
+        },
+        claims: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['id', 'statement', 'confidence', 'sourceIds'],
+            properties: {
+              id: {type: 'string'},
+              statement: {type: 'string'},
+              confidence: {
+                enum: ['confirmed', 'assumed', 'unknown', 'conflicting'],
+              },
+              sourceIds: {type: 'array', items: {type: 'string'}},
+              dependsOn: {type: 'array', items: {type: 'string'}},
+            },
+          },
+        },
+        actual: {type: 'object'},
+        observationSource: {type: 'string'},
+        suiteId: {type: 'string'},
+        snapshotId: {type: 'string'},
+        view: {enum: ['full', 'summary', 'select']},
+        caseIds: {type: 'array', items: {type: 'string'}},
+      },
+      required: ['spec'],
+      additionalProperties: false,
+    },
+  },
   {
     name: 'bva',
     description:

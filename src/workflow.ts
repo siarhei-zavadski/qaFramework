@@ -4,6 +4,7 @@
  */
 
 import {readFileSync} from 'node:fs';
+import {outputCheck, parseOutput, save} from './cli/summary.ts';
 import {run, write} from './cli/io.ts';
 import {workflowGuide} from './guide.ts';
 import {boundedResult, boundedPlan} from './mcp/report.ts';
@@ -15,19 +16,69 @@ import {plan} from './plan.ts';
 export {audit, check};
 
 function runRequest(limit?: number) {
+  const options = parseOutput(limit === undefined ? process.argv.slice(3) : []);
   const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
   const result =
     isRecord(input) && Object.hasOwn(input, 'verify')
       ? audit(input, limit)
       : check(input, limit);
-  if (limit === undefined) return write(undefined, result);
+  if (limit === undefined) return outputCheck(result, options);
   process.stdout.write(boundedResult(result, limit));
 }
 
 if (import.meta.main) {
-  run(() => {
+  run(async () => {
     const [command, mode, extra, rest] = process.argv.slice(2);
-    if (command === 'plan' && mode === undefined) {
+    if (command === 'handoff' || command === 'mcp-handoff') {
+      const mcp = command === 'mcp-handoff';
+      const options = parseOutput(mcp ? [] : process.argv.slice(3), 'handoff');
+      const request: unknown = JSON.parse(readFileSync(0, 'utf8'));
+      if (!isRecord(request)) throw new Error('Expected a handoff object');
+      if (options.summary) {
+        if (request.view !== undefined && request.view !== 'summary')
+          throw new Error('Conflicting handoff views');
+        request.view = 'summary';
+      }
+      const {handoff, boundedHandoff} = await import('./qa/handoff.ts');
+      if (mcp) {
+        const limit = Number(mode);
+        if (!Number.isSafeInteger(limit) || limit < 1024)
+          throw new Error('Invalid response limit');
+        process.stdout.write(boundedHandoff(request, limit));
+      } else {
+        const {output, full} = handoff(request);
+        if (options.out) save(options.out, full);
+        if (!options.out) write(undefined, output);
+        else if (output.view === 'full')
+          write(undefined, {out: options.out, snapshotId: full.snapshotId});
+        else write(undefined, {...output, out: options.out});
+      }
+    } else if (command === 'knowledge') {
+      if (extra !== undefined)
+        throw new Error('use knowledge stats, list, graph, resolve or select');
+      if (mode === 'stats') {
+        const {knowledgeStats} = await import('./knowledge.ts');
+        write(undefined, knowledgeStats());
+      } else {
+        const {manifest, route, selectKnowledge} = await import('./routing.ts');
+        if (mode === 'resolve' || mode === 'select') {
+          const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
+          if (mode === 'select')
+            process.stdout.write(JSON.stringify(selectKnowledge(input)) + '\n');
+          else write(undefined, route(input));
+        } else if (mode === 'list' || mode === 'graph')
+          write(undefined, manifest(mode === 'graph'));
+        else
+          throw new Error(
+            'use knowledge stats, list, graph, resolve or select',
+          );
+      }
+    } else if (command === 'guide' && mode === 'sections') {
+      const names = [...new Set(process.argv.slice(4))];
+      if (!names.length) throw new Error('use guide sections <name> ...');
+      const bodies = names.map(name => workflowGuide('auto', name));
+      process.stdout.write(bodies.join('\n') + '\n');
+    } else if (command === 'plan' && mode === undefined) {
       write(undefined, plan(JSON.parse(readFileSync(0, 'utf8'))));
     } else if (command === 'mcp-plan' && Number.isSafeInteger(Number(mode))) {
       const result = plan(JSON.parse(readFileSync(0, 'utf8')));
@@ -43,11 +94,11 @@ if (import.meta.main) {
       process.stdout.write(workflowGuide(mode ?? 'design') + '\n');
     } else if (command === 'mcp-check' && Number.isSafeInteger(Number(mode))) {
       runRequest(Number(mode));
-    } else if (command === 'check' && mode === undefined) {
+    } else if (command === 'check') {
       runRequest();
     } else {
       throw new Error(
-        'use guide [auto|brief|design|repo|change], guide section <name>, plan or check with JSON on stdin',
+        'use knowledge stats|list|graph|resolve|select, guide [auto|brief|design|repo|change], guide section <name>, guide sections <name> ..., plan, handoff or check with JSON on stdin',
       );
     }
   });

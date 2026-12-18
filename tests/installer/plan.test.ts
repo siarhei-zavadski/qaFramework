@@ -1,6 +1,10 @@
 /** @fileoverview Choose setup steps from detected state. */
 
 import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+import {verifyResult} from '../../installer/verify.mjs';
+import {tempDir} from '../helpers.ts';
+import {join} from 'node:path';
 import {
   choose,
   doctor,
@@ -74,6 +78,18 @@ const fakeEnv = (over: Partial<Env> = {}): Env => ({
 });
 const withCursor = (over: Partial<Env['cursor']>) =>
   fakeEnv({cursor: {...cursorEnv(), ...over}});
+
+const cached = tempDir('qaf-old-cursor-');
+writeFileSync(
+  join(cached, 'package.json'),
+  JSON.stringify({name: 'qa-framework', version: '0.5.4', qaRuntimeLayout: 2}),
+);
+const stale = verifyResult(
+  {kind: 'verify', harness: 'cursor', mode: 'config'},
+  withCursor({root: cached}),
+);
+assert.equal(stale.ok, false);
+assert.match(stale.message, /0\.5\.4.*refresh/i);
 const userPlugin = {
   id: 'qa-framework@siarhei-zavadski',
   scope: 'user',
@@ -112,7 +128,7 @@ assert.deepEqual(runs(both), [
   `claude plugin install qa-framework --marketplace ${repo} --scope user -y --json`,
 ]);
 assert.deepEqual(edits(both), [
-  `mcp /usr/bin/node ${repo}/src/mcp.ts`,
+  `mcp /usr/bin/node ${join(repo, 'src', 'mcp.ts')}`,
   `link ${home}/skills/qa ${repo}/.cursor/skills/qa`,
   `link ${home}/agents/change-judge.md ${repo}/.cursor/agents/change-judge.md`,
 ]);
@@ -147,7 +163,10 @@ assert.deepEqual(runs(fromGithub), [
   'claude plugin install qa-framework --marketplace siarhei-zavadski/qaFramework --scope user -y --json',
   `git clone --quiet https://github.com/siarhei-zavadski/qaFramework.git ${copyDir}`,
 ]);
-assert.equal(edits(fromGithub)[0], `mcp /usr/bin/node ${copyDir}/src/mcp.ts`);
+assert.equal(
+  edits(fromGithub)[0],
+  `mcp /usr/bin/node ${join(copyDir, 'src', 'mcp.ts')}`,
+);
 assert.deepEqual(
   runs(plan(['--claude', '--scope', 'project'], github)).map(r =>
     r.split(' ').slice(1, 4).join(' '),
@@ -240,7 +259,10 @@ assert.equal(pluginRoot(inPlace), repo);
 assert.deepEqual(runs(plan(['update', '--claude'], withClaude([inPlace]))), []);
 
 // Cursor config in place: install skips, uninstall removes only ours.
-const ourServer = {command: '/opt/node', args: [`${repo}/src/mcp.ts`]};
+const ourServer = {
+  command: '/opt/node',
+  args: [`${join(repo, 'src', 'mcp.ts')}`],
+};
 const configured = withCursor({
   mcpState: 'ours',
   mcpServer: ourServer,
@@ -255,14 +277,14 @@ assert.deepEqual(edits(plan(['uninstall', '--cursor'], configured)), [
 // A Node upgrade left a dead command: install and update rewrite it.
 const staleNode = withCursor({
   mcpState: 'stale-node',
-  mcpServer: {command: '/gone/node', args: [`${repo}/src/mcp.ts`]},
+  mcpServer: {command: '/gone/node', args: [`${join(repo, 'src', 'mcp.ts')}`]},
   links: links(repo, 'ours'),
 });
 assert.deepEqual(edits(plan(['--cursor'], staleNode)), [
-  `mcp /usr/bin/node ${repo}/src/mcp.ts`,
+  `mcp /usr/bin/node ${join(repo, 'src', 'mcp.ts')}`,
 ]);
 assert.deepEqual(edits(plan(['update', '--cursor'], staleNode)), [
-  `mcp /usr/bin/node ${repo}/src/mcp.ts`,
+  `mcp /usr/bin/node ${join(repo, 'src', 'mcp.ts')}`,
 ]);
 // The checkout moved: dangling entries are replaced, then removed on uninstall.
 const moved = withCursor({
@@ -271,7 +293,7 @@ const moved = withCursor({
   links: links(repo, 'dangling'),
 });
 assert.deepEqual(edits(plan(['--cursor'], moved)), [
-  `mcp /usr/bin/node ${repo}/src/mcp.ts`,
+  `mcp /usr/bin/node ${join(repo, 'src', 'mcp.ts')}`,
   `unlink ${home}/skills/qa`,
   `link ${home}/skills/qa ${repo}/.cursor/skills/qa`,
   `unlink ${home}/agents/change-judge.md`,
@@ -465,7 +487,7 @@ assert.equal(
 );
 assert.equal(
   resolveSource(repo, 'checkout', './src', {}).source,
-  `${repo}/src`,
+  join(repo, 'src'),
 );
 assert.throws(
   () => resolveSource(repo, 'checkout', './missing', {}),

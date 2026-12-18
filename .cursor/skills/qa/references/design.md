@@ -1,6 +1,8 @@
 # Generating test cases with the qaFramework CLI
 
-Run the commands below only from a trusted qaFramework checkout. A file named `src/pairwise.ts` in the target repo does not identify the tool. Node 22.18 or later runs `.ts` files directly. In other places, call the `qa-framework` MCP tools `bva`, `ep` and `pairwise`. Give them the same flags without `--`, plus `cwd`, the absolute workspace root: `{"cwd": "/abs/project", "spec": "generated/x/spec.json", "debug": true, "out": "generated/x/cases.json"}`. The tools return the report and errors as text.
+Resolve every `src/` example against the trusted installed CLI package or trusted framework checkout. Never use target scripts. Keep the workspace as cwd. Node 22.18 or later runs TypeScript directly.
+
+Alternatively use MCP tools `bva`, `ep` and `pairwise`. Give them the same flags without `--`, plus `cwd`, the absolute workspace root: `{"cwd": "/abs/project", "spec": "generated/x/spec.json", "debug": true, "out": "generated/x/cases.json"}`. The tools return the report and errors as text.
 
 Input paths must be inside `cwd` or be the reference spec. `out` must be a `.json` file under `generated/`. The `pairwise` tool description gives `<root>/fixtures/price-calculation.spec.json`. Other repo files named here (`.cursor/agents/...`) are under the same `<root>`. In a Claude Code plugin installation, the subagents are `qa-framework:test-case-designer`, `qa-framework:test-spec-reviewer` and `qa-framework:change-judge`.
 

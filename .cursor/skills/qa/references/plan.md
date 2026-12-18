@@ -39,6 +39,13 @@ The tool does not read sources, invoke tools, authenticate evidence or save stat
 `revise` means a conflict, mismatch or challenge gap. `unverified` means evidence is incomplete.
 Limit `pass` to the submitted inventory. Check for source omissions separately.
 
+For example, a reconciliation can preserve the total while assigning amounts to the wrong accounts.
+Compare amounts by account ID as a separate check when the source requires that mapping.
+Show how each method affects the check. Adding a name alone provides no coverage.
+
+Keep technique labels stable. Renaming a technique changes the check key and makes earlier results stale.
+Use a fresh result for a changed check. Keep proposals, generated case IDs and observed evidence distinct.
+
 In each check, `declared` preserves the supplied assertion and `assertion` reports its status.
 Review counts for mapped checks, correct assertions, current results and verified claims separately.
 A current result can be wrong. For a truncated reply use CLI `plan` with the same input.

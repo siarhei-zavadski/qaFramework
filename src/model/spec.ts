@@ -376,7 +376,7 @@ function parseField(raw: unknown): Field {
   const field: Field = {name, type, step, partitions: [], firstValid};
   const ranges = declared.filter(p => !p.values);
   const sets = declared.filter(p => p.values);
-  const invalid = raw.invalid ?? info.defaultInvalid;
+  const invalid = raw.invalid === undefined ? info.defaultInvalid : raw.invalid;
   if (!Array.isArray(invalid) || !invalid.every(isValue)) {
     throw new Error(`${name}.invalid must be an array of values`);
   }
@@ -386,9 +386,8 @@ function parseField(raw: unknown): Field {
       `${name}.invalidConfidence`,
     );
   }
-  if (raw.invalid !== undefined && raw.invalid !== null)
-    field.explicitInvalid = new Set(invalid);
-  const autoInvalid = raw.autoInvalid ?? true;
+  if (raw.invalid !== undefined) field.explicitInvalid = new Set(invalid);
+  const autoInvalid = raw.autoInvalid === undefined ? true : raw.autoInvalid;
   if (typeof autoInvalid !== 'boolean') {
     throw new Error(`${name}.autoInvalid must be a boolean`);
   }
@@ -509,7 +508,11 @@ function parseRules(
       ['when', 'expected', 'claimIds', 'confidence'],
       where,
     );
-    const when = parseWhen(rule.when ?? {}, fields, where);
+    const when = parseWhen(
+      rule.when === undefined ? {} : rule.when,
+      fields,
+      where,
+    );
     const parsed: Rule = {when, expected: rule.expected};
     if (rule.confidence !== undefined)
       parsed.confidence = parseConfidence(
@@ -613,7 +616,7 @@ export function parseSpec(raw: unknown): Spec {
     if (names.has(name)) throw new Error(`duplicate field name: ${name}`);
     names.add(name);
   }
-  const strength = raw.strength ?? 2;
+  const strength = raw.strength === undefined ? 2 : raw.strength;
   if (
     typeof strength !== 'number' ||
     !Number.isInteger(strength) ||

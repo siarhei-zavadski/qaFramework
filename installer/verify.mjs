@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {basename, dirname, join} from 'node:path';
-import {hasRuntime} from './portable.mjs';
+import {hasRuntime, runtimeIdentity} from './portable.mjs';
 import {
   PLUGIN,
   PLUGIN_ID,
@@ -31,14 +31,26 @@ export const TOOLS = [
   'qa_workflow',
   'qa_check',
   'qa_plan',
+  'qa_handoff',
 ];
+
+/** @param {string} root */
+function runtimeProblem(root) {
+  const pkg = readJson(join(root, 'package.json'));
+  if (isRecord(pkg) && pkg.name === PLUGIN && pkg.version === '0.5.4')
+    return 'QA 0.5.4 has no qa_handoff. Refresh the installed plugin and run doctor again.';
+  return hasRuntime(root) ? undefined : 'Incomplete QA runtime';
+}
 
 /**
  * Exercise the guide and inline workers on synthetic data before cleanup.
  * @param {McpServer} server
+ * @param {string} [root]
  * @returns {Result}
  */
-export function probe(server) {
+export function probe(server, root = join(import.meta.dirname, '..')) {
+  const problem = runtimeProblem(root);
+  if (problem) return {ok: false, message: problem};
   const rpc = (/** @type {number} */ id, /** @type {string} */ method) =>
     JSON.stringify({jsonrpc: '2.0', id, method, params: {}});
   const call = (
@@ -65,6 +77,11 @@ export function probe(server) {
       JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}),
       rpc(2, 'tools/list'),
       call(3, 'qa_workflow', {}),
+      call(6, 'qa_handoff', {
+        spec: {
+          fields: [{name: 'sample', type: 'enum', values: ['ok'], invalid: []}],
+        },
+      }),
       call(4, 'qa_check', {
         spec: {
           fields: [{name: 'sample', type: 'enum', values: ['ok'], invalid: []}],
@@ -92,9 +109,13 @@ export function probe(server) {
     };
   /** @type {string[]} */
   let names = [];
+  const pkg = readJson(join(root, 'package.json'));
+  if (!isRecord(pkg) || typeof pkg.version !== 'string')
+    return {ok: false, message: 'Invalid QA version'};
   let initialized = false;
   let hasGuide = false;
   let hasCheck = false;
+  let hasHandoff = false;
   let hasPlan = false;
   for (const line of (child.stdout ?? '').split('\n')) {
     /** @type {unknown} */
@@ -114,7 +135,8 @@ export function probe(server) {
         isRecord(ready.capabilities) &&
         isRecord(ready.capabilities.tools) &&
         isRecord(ready.serverInfo) &&
-        ready.serverInfo.name === PLUGIN;
+        ready.serverInfo.name === PLUGIN &&
+        ready.serverInfo.version === pkg.version;
     }
     const result = message.id === 2 ? message.result : undefined;
     if (
@@ -133,7 +155,7 @@ export function probe(server) {
         );
     }
     if (
-      (message.id === 4 || message.id === 5) &&
+      (message.id === 4 || message.id === 5 || message.id === 6) &&
       isRecord(message.result) &&
       !message.result.isError
     ) {
@@ -144,7 +166,12 @@ export function probe(server) {
           /** @type {unknown} */
           const reply = JSON.parse(first.text);
           if (isRecord(reply) && isRecord(reply.summary)) {
-            if (message.id === 4)
+            if (message.id === 6)
+              hasHandoff =
+                reply.generatorVersion === pkg.version &&
+                typeof reply.snapshotId === 'string' &&
+                reply.summary.positive === 1;
+            else if (message.id === 4)
               hasCheck =
                 reply.summary.positive === 1 && reply.summary.negative === 0;
             else
@@ -165,13 +192,17 @@ export function probe(server) {
   if (!initialized) missing.push('MCP initialization');
   if (!hasGuide) missing.push('QA guide');
   if (!hasCheck) missing.push('qa_check response');
+  if (!hasHandoff) missing.push('qa_handoff response');
   if (!hasPlan) missing.push('qa_plan response');
   return missing.length
     ? {
         ok: false,
         message: `missing ${missing.join(', ')}; ${child.stderr.trim() || 'no output'}`,
       }
-    : {ok: true, message: `MCP server answers: ${names.join(', ')}`};
+    : {
+        ok: true,
+        message: `MCP server answers: ${names.join(', ')} ${runtimeIdentity(root)}`,
+      };
 }
 
 /**
@@ -182,7 +213,8 @@ export function probe(server) {
  * @returns {Result}
  */
 export function handshake(root, harness) {
-  if (!hasRuntime(root)) return {ok: false, message: 'Incomplete QA runtime'};
+  const problem = runtimeProblem(root);
+  if (problem) return {ok: false, message: problem};
   const manifest =
     harness === 'claude'
       ? readJson(join(root, '.claude-plugin', 'plugin.json'))
@@ -203,10 +235,13 @@ export function handshake(root, harness) {
     harness === 'claude' ? '${CLAUDE_PLUGIN_ROOT}' : '${CURSOR_PLUGIN_ROOT}';
   const expand = (/** @type {unknown} */ value) =>
     String(value).split(variable).join(root);
-  return probe({
-    command: expand(server.command),
-    args: server.args.map(expand),
-  });
+  return probe(
+    {
+      command: expand(server.command),
+      args: server.args.map(expand),
+    },
+    root,
+  );
 }
 
 /**
@@ -217,17 +252,15 @@ export function handshake(root, harness) {
 export function verifyResult(step, env) {
   const home = join(homedir(), '.cursor');
   if (step.harness === 'cursor' && step.mode === 'config') {
+    const problem = runtimeProblem(env.cursor.root);
+    if (problem) return {ok: false, message: problem};
     const {mcpServer, mcpState} = readMcpFile(
       join(home, 'mcp.json'),
       env.cursor.root,
       env.node,
     );
     const qa = join(home, 'skills', 'qa');
-    if (
-      !hasRuntime(env.cursor.root) ||
-      classifyLink(qa, env.cursor.root).state !== 'ours' ||
-      !hasQaEntry(qa)
-    ) {
+    if (classifyLink(qa, env.cursor.root).state !== 'ours' || !hasQaEntry(qa)) {
       return {ok: false, message: `Missing or unrelated QA skill: ${qa}`};
     }
     const broken = env.cursor.links.find(
@@ -241,7 +274,8 @@ export function verifyResult(step, env) {
         ok: false,
         message: `Missing or unrelated Cursor link: ${broken.path}`,
       };
-    if (mcpServer && mcpState === 'ours') return probe(mcpServer);
+    if (mcpServer && mcpState === 'ours')
+      return probe(mcpServer, env.cursor.root);
     return {
       ok: false,
       message: `the ${PLUGIN} server in ~/.cursor/mcp.json is ${mcpState}, not started`,

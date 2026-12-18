@@ -1,6 +1,16 @@
 /** @fileoverview Read CLI arguments and JSON files and write results. */
 
-import {readFileSync, writeFileSync} from 'node:fs';
+import {
+  readFileSync,
+  writeFileSync,
+  closeSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  realpathSync,
+  unlinkSync,
+} from 'node:fs';
+import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {parseSpec, type Spec, type Result} from '../model/spec.ts';
 import type {Value} from '../model/values.ts';
@@ -61,8 +71,66 @@ export function readJson(file: string): unknown {
   }
 }
 
+export function generatedPath(path: string, create: boolean, cwd = '.') {
+  const parts = path.replaceAll('\\', '/').split('/');
+  if (parts[0] === '.') parts.shift();
+  if (parts.shift() !== 'generated' || !parts.length)
+    throw new Error('Expected generated/ output');
+  const name = filename('generated/' + parts.pop());
+  let dir = realpathSync(cwd);
+  for (const part of ['generated', ...parts]) {
+    dir = join(dir, component(part));
+    if (!lstatSync(dir, {throwIfNoEntry: false})) {
+      if (!create) continue;
+      mkdirSync(dir, {recursive: true});
+    }
+    const stat = lstatSync(dir);
+    if (
+      !stat.isDirectory() ||
+      stat.isSymbolicLink() ||
+      realpathSync(dir) !== dir
+    )
+      throw new Error('generated must be a local directory without links');
+  }
+  return join(dir, name);
+}
+
+function component(name: string) {
+  if (
+    !/^[\p{L}\p{N}_-][\p{L}\p{M}\p{N}_. -]*$/u.test(name) ||
+    /[. ]$/.test(name) ||
+    /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)/i.test(name)
+  )
+    throw new Error('Invalid generated path');
+  return name;
+}
+
+export function filename(path: string) {
+  const match = /^generated\/([^/]+\.json)$/.exec(path);
+  if (!match) throw new Error('out must be generated/<name>.json');
+  return component(match[1]);
+}
+
+export function save(path: string, report: unknown) {
+  const file = generatedPath(path, true);
+  const fd = openSync(file, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, JSON.stringify(report, null, 2) + '\n');
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    unlinkSync(file);
+    throw error;
+  }
+}
+
+export const mcpOutput = process.env.QA_MCP_OUTPUT === '1';
+
 /** Writes JSON to `out`, or to stdout when `out` is not set. */
 export function write(out: string | undefined, data: unknown): void {
+  if (out && mcpOutput) return save(out, data);
   const json = JSON.stringify(data, null, 2) + '\n';
   if (out) writeFileSync(out, json);
   else process.stdout.write(json);

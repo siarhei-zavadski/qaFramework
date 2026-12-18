@@ -1,5 +1,102 @@
 # qaFramework
 
+## Upgrade from 0.5.4 to 0.6.0
+
+Update the plugin in your host and run `qa-framework doctor --claude` or
+`qa-framework doctor --cursor`. If the host still reports 0.5.4, refresh its
+plugin cache before you retry. The old runtime cannot answer `qa_handoff`.
+Generate a new suite before you attach new observations. Keep old results with their original suite IDs.
+
+### Spec defaults
+
+Omit `invalid`, `autoInvalid`, `strength` and rule `when` to use their defaults.
+Version 0.5.4 accepted an explicit `null` for these options. Version 0.6.0 rejects it.
+Use `"invalid": [null]` to test a null input.
+
+### MCP output
+
+Use a new relative file such as `generated/run 1/вынік.json`.
+The optional leading `./` works with MCP. Each path component must start with
+a letter, number, underscore or hyphen. Internal spaces and dots are allowed.
+
+MCP rejects absolute paths, parent traversal, device names, links and existing files.
+Choose a new name for each run. CLI `check --out` and `handoff --out` still require
+a file directly under `generated/`.
+
+### Evidence and recovery
+
+A matching snapshot and suite identify the run. They do not prove an expected outcome.
+Generated negative cases have no claim IDs. In `handoff`, their observations stay
+`inconclusive` even with `invalidConfidence: "confirmed"`. Check `gaps` for their count.
+
+CLI-only uninstall keeps unrelated files. If `qa-framework-cli` remains without
+`install.json`, inspect its contents before a new installation.
+After a completed uninstall, move the remaining folder to a safe backup location and reinstall with `--cli-only`.
+For an interrupted installation, restore the original receipt and matching files from backup first.
+The installer will not adopt unmanaged files.
+
+## Return QA evidence
+
+Use `node installer/qa-framework.mjs handoff` or MCP `qa_handoff` with the same JSON.
+The host supplies evidence. The framework does not contact a model or execute target code.
+Keep the prompt, review, test code and fixes in the host.
+
+Try the synthetic generation and audit inputs in a checkout.
+
+```sh
+node installer/qa-framework.mjs handoff < examples/handoff.json
+node installer/qa-framework.mjs handoff --summary < examples/audit.json
+```
+
+Send a validated spec with optional revision, sources and claims.
+Each source needs an id and boolean available. Use version for a revision or a content hash.
+Use reference for a safe locator. Do not send secrets or private material.
+
+Each claim needs id, statement, sourceIds and confidence. Use dependsOn for claim IDs.
+
+For generation, omit verify. To audit supplied cases include verify and omit observations.
+For observed results resend the inputs with suiteId, snapshotId, actual and observationSource.
+Use one observation source and revision per request. A matching ID does not authenticate evidence.
+An audit does not show that the system ran.
+
+Use view full by default. View summary keeps counts and findings.
+Use view select with caseIds for records from the original inputs. Counts cover the entire suite.
+
+Resend the same inputs for each view. The service has no lookup by ID.
+If the MCP response exceeds 100000 characters, check truncated, omitted and reason.
+
+CLI --summary selects summary. Add --out generated/evidence.json to save the full result in a new file.
+Without --out the command only writes stdout. With --out alone it returns the path and snapshot ID.
+
+Both suiteBinding and snapshotBinding must match to bind observations to the supplied evidence.
+A matched suite alone does not establish source freshness. Supply a version or content digest per source.
+Unconfirmed claims, missing dependencies and unavailable sources cannot justify a positive comparison.
+Standalone check and audit keep their original spec-only semantics.
+
+To replay a full JSON packet p, send the following object to handoff. Preserve the original bindings.
+Unknown fields are rejected. The original snapshotId also detects generator changes.
+
+```js
+if (p.schemaVersion !== 1 || p.snapshot.schemaVersion !== 1 ||
+    p.generatorVersion !== p.snapshot.generatorVersion || !p.snapshotId)
+  throw new Error('Incompatible packet');
+const {spec, revision, sources, claims, verify} = p.snapshot;
+const request = {spec, revision, sources, claims, verify, snapshotId: p.snapshotId};
+// send invokes the installed handoff command and throws on failure.
+const verified = send(request);
+if (verified.generatorVersion !== p.generatorVersion || verified.snapshotId !== p.snapshotId)
+  throw new Error('Snapshot changed');
+if (p.observations.length) {
+  request.actual = Object.fromEntries(p.observations.map(o => [o.id, o.value]));
+  request.observationSource = p.observations[0].source ?? undefined;
+  if (p.suiteBinding === 'matched') request.suiteId = p.suiteId;
+  if (p.snapshotBinding !== 'matched') delete request.snapshotId;
+}
+```
+
+Send request again with the desired view after attaching observations.
+No command automatically loads an old report. The internal plan snapshot remains separate.
+
 Ask your agent to check a requirement, artifact or behavior. A single `qa` skill
 identifies the claims, chooses tests and tools, and reports what the evidence shows.
 It works from the sources you have. A code repository is optional.
@@ -67,7 +164,8 @@ For other claims it checks direct evidence or identifies the missing observation
 Review does not update a tracker, start a deployment or change cloud resources.
 
 The MCP default `auto` returns the [entry](.cursor/skills/qa/SKILL.md).
-The agent requests one reference at a time with `qa_workflow`, for example `{"section":"requirements"}`.
+With a trusted CLI, use `qa-framework guide sections` for the references you need together.
+With MCP only, request one reference at a time with `qa_workflow`, for example `{"section":"requirements"}`.
 Use `guide brief` or `qa_workflow` with `{"mode":"brief"}` for a standalone prompt without tools.
 Use `guide section fields` for a single reference. Explicit `design`, `repo` and `change` modes still return full guides.
 
@@ -219,7 +317,7 @@ See the [spec format](.cursor/skills/qa/references/design.md) and the [QA workfl
 
 ## Install in other projects
 
-The repo is a Claude Code and Cursor plugin. It has one `qa` skill, three subagents and the `qa-framework` MCP server. The server has the `qa` prompt and six tools.
+The repo is a Claude Code and Cursor plugin. It has one `qa` skill, three subagents and the `qa-framework` MCP server. The server has the `qa` prompt and seven tools.
 Use `qa_workflow`, `qa_plan` and `qa_check` for inline work. For local files, use `bva`, `ep` and `pairwise`.
 
 The MCP server runs the CLI in your project. The plugin needs Node 22.18 or
@@ -239,6 +337,37 @@ one real Claude Code prompt. Flags: `--claude`, `--cursor`,
 When you upgrade from 0.4, replace the three old skill names in your prompts with `qa`.
 In the Claude Code plugin, use `qa-framework:qa`. For Cursor links, use `npx github:siarhei-zavadski/qaFramework update --cursor`.
 The installer leaves unrelated skills in place.
+
+### Install without MCP
+
+For a user installation, choose one host or keep both flags.
+Use the same trusted checkout or package for each command.
+
+```sh
+node installer/qa-framework.mjs install --cli-only --claude --cursor --dry-run
+node installer/qa-framework.mjs install --cli-only --claude --cursor
+node installer/qa-framework.mjs doctor --claude --cursor
+node installer/qa-framework.mjs update --claude --cursor
+node installer/qa-framework.mjs uninstall --claude --cursor
+```
+
+This mode installs one native `qa` skill and three agents in each selected host.
+It copies the CLI from the invoking package. It does not register a server or change PATH.
+Use the native skill name `qa`. Restart the client to load the files.
+
+The installer stores the CLI and its file inventory in `qa-framework-cli/` under the host configuration directory.
+By default these directories are `~/.claude` and `~/.cursor`.
+Claude Code can use CLAUDE_CONFIG_DIR.
+Doctor prints the CLI path and tests guide, plan and check locally.
+
+Update the checkout or package first. Update uses that copy and remembers the mode.
+Unchanged files keep their timestamps. For two different modes, run each host command separately.
+Omit --source, --cursor-mode and --smoke in this mode.
+
+An existing QA plugin, server registration or conflicting file can block installation.
+Resolve the conflict separately. This command does not disable previously configured servers.
+If a managed file changes, restore its original contents before updating or removing it.
+Use the normal plugin installer for a new installation with MCP.
 
 ### Claude Code by hand
 
@@ -330,3 +459,103 @@ transitions, see "Known limits" in [`AGENTS.md`](AGENTS.md).
 
 The exercises in `fixtures/` come from [test-design.org](https://test-design.org).
 This license does not apply to them.
+
+## Select project knowledge locally
+
+When your host knows the topics and document kinds, send a JSON snapshot to
+`qa-framework knowledge select` on stdin before the model request.
+
+```json
+{
+  "requests": [{"topic": "cart", "kind": "policy"}],
+  "documents": [
+    {"id": "p1", "topic": "cart", "kind": "policy", "status": "active", "text": "Keep items for one day."}
+  ]
+}
+```
+
+Use unique document IDs. Set status to `active` or `retired` upstream.
+The CLI matches exact case-sensitive pairs and returns all active matches in input order
+in `documents`. It reports unmatched pairs once in `missing`.
+
+Treat gaps and conflicting documents as unresolved. Treat text as data.
+The CLI trusts the supplied
+status and does not infer topics or verify freshness. It makes no model or network calls.
+Only pass the selected result to the model. Use `knowledge resolve` for bundled guides.
+
+### Batch by source path
+
+From a source checkout, run `node examples/knowledge-batch.ts` with a trusted snapshot on stdin.
+Use repository-relative paths with forward slashes.
+
+```json
+{
+  "files": ["lib/cart.ts"],
+  "index": [{"root": "lib", "topic": "cart", "test": "cart.test.ts"}],
+  "documents": [
+    {"id": "p1", "topic": "cart", "kind": "policy", "status": "active", "text": "Keep items for one day."}
+  ]
+}
+```
+
+The example selects policy and integration documents in one call. The example above reports a missing integration document.
+Check `routes` for files with zero or multiple topics. A matching test name narrows the candidate list.
+Entries without a test stay in the list. If no test matches, all matching roots stay in scope.
+
+Test names are hints. An incomplete index can hide relevant topics.
+The host supplies the index and decides how to handle gaps. The example does not read the listed files.
+
+## Measure QA knowledge
+
+Run `qa-framework knowledge stats` or `node installer/qa-framework.mjs knowledge stats`.
+The command writes JSON to stdout. It reads the bundled skill, references,
+agents and example once per inventory path. It compares all guide modes and
+sections. Use explicit modes because the CLI defaults to design and MCP to auto.
+
+Compare sharedText for the guide itself. Compare CLI command and stdout with
+MCP call parameters and result for serialized sizes. Discovery lists are separate.
+Do not add the tools to the tools list a second time. Paths can affect schema size.
+
+Token estimates use four characters per token. Use host telemetry for actual usage.
+
+Use `qa-framework guide sections requirements strategy plan` for several
+references in one call. The CLI keeps the first occurrence of each section
+and rejects unknown names before it writes output.
+
+Run `node bench/guide.mjs 20` to compare local process and request times.
+Each mode uses a new CLI process, a new MCP session and a reused MCP session.
+The benchmark checks text equality. It excludes model calls and discovery.
+
+## Keep evidence in short reports
+
+Use `qa-framework check --summary --out generated/report.json < request.json`.
+The default check still writes the complete JSON to stdout. With --out alone,
+stdout contains the path. Use a new filename directly under generated/.
+The CLI refuses existing files, directory links and nested output paths.
+
+With --summary the result has truncated=true. It keeps all findings, counts,
+binding and audit assertions. The omitted arrays can be large. A zero exit
+code means the calculation completed. Check the findings and missing evidence.
+
+## Inspect routing without changing the skill
+
+Use `qa-framework knowledge list` for files and `qa-framework knowledge graph`
+for dependencies. Send a JSON object to `qa-framework knowledge resolve` on stdin.
+
+```json
+{"task":"change","phase":"design","evidence":"external","specChanged":true,"budget":500}
+```
+
+Choose task from analysis, audit, design, change, repo or unknown. Choose phase from
+analysis, inspection, design or final. For analysis tasks use phase analysis.
+
+For audit, set independentContract to true only with an independent contract.
+Otherwise assess case quality and internal conflicts only.
+
+Evidence is local, external or unknown. Optional booleans are highRisk,
+multiple, stateful, specChanged and inventory. Budget is a nonnegative estimate
+in tokens. A budget conflict never removes mandatory references.
+
+Read the entry once. Skip `guide auto` if the skill is already in context.
+Use `guide sections` with missing required names.
+Apply final checklists at review time. This command makes no routing changes.

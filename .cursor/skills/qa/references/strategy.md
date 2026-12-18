@@ -16,7 +16,11 @@
 
 ## Choose a technique for each risk
 
-Combine methods when they expose different failures. These are examples. Use a domain method when it gives stronger evidence.
+Start with the simplest check that exposes the risk. Show an input or action and the observation that distinguishes success from failure.
+For static reviews, identify the artifact and comparison criterion. Keep unknown expectations open.
+
+The table is a starting point. Choose any domain method beyond it when the risk calls for one.
+Combine methods on one check only if each changes the input, action or observation. Use separate checks for distinct effects.
 
 | Property of the claim | Candidate technique | Challenge |
 | --- | --- | --- |
@@ -52,7 +56,9 @@ Keep other checks in the same report. Never turn arbitrary objects into enum val
    Separate missing requirements, missing checks, missing execution and observed failures.
 2. Try to describe an incorrect result that could still pass every check.
    Look for missing states, weak assertions, a shared error in the oracle, or a difference in scope.
-3. Add a distinct check for the highest risk gap when possible. If results contradict a premise, revisit that premise.
+3. Choose a check that distinguishes this faulty behavior from the requirement. If none is possible, record the missing evidence.
+   Reuse a check that already exposes the fault. Stop adding methods when they expose no further material risk.
+   If results contradict a premise, revisit that premise.
    Reuse unaffected work. Stop when each claim has adequate evidence or a named gap with a next action.
 4. Report counts for claims, modeled combinations and observed results separately.
    Never turn tuple coverage or a successful tool exit into a product verdict.

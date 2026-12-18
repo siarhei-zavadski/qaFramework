@@ -5,16 +5,21 @@ import {isRecord, isValue, isRow, type Row} from '../model/values.ts';
 import {paramsFromSpec, validDomains} from '../design/inputs.ts';
 import {validateAuditModel} from '../design/generate.ts';
 import {isExcluded, matchRule, outcomeOf} from '../design/rules.ts';
-import {measure, type Finding} from './coverage.ts';
+import {applyEvidence, measure, type Finding} from './coverage.ts';
 
 /** Audit only mapped tracker cases. Never generate replacements or infer a run. */
-export function audit(request: Record<string, unknown>, limit?: number) {
+export function audit(
+  request: Record<string, unknown>,
+  limit?: number,
+  confirmed?: ReadonlySet<string>,
+) {
   for (const key of Object.keys(request)) {
     if (key !== 'spec' && key !== 'verify') {
       throw new Error(`verify: cannot combine with ${key}`);
     }
   }
   const spec = parseSpec(request.spec);
+  if (confirmed) applyEvidence(spec.rules, confirmed);
   if (!Array.isArray(request.verify))
     throw new Error('verify: expected an array of cases');
   const params = paramsFromSpec(spec);
