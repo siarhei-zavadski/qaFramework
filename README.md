@@ -15,7 +15,7 @@ Use `"invalid": [null]` to test a null input.
 
 ### MCP output
 
-Use a new relative file such as `generated/run 1/вынік.json`.
+Use a new relative file such as `generated/run 1/result.json`.
 The optional leading `./` works with MCP. Each path component must start with
 a letter, number, underscore or hyphen. Internal spaces and dots are allowed.
 
@@ -37,65 +37,21 @@ The installer will not adopt unmanaged files.
 
 ## Return QA evidence
 
-Use `node installer/qa-framework.mjs handoff` or MCP `qa_handoff` with the same JSON.
-The host supplies evidence. The framework does not contact a model or execute target code.
-Keep the prompt, review, test code and fixes in the host.
+Use `handoff` to prepare a report for your agent. The host supplies the evidence.
+The framework does not run your application or contact a model.
 
-Try the synthetic generation and audit inputs in a checkout.
+From the repository root, save a full report or print an audit summary.
 
 ```sh
-node installer/qa-framework.mjs handoff < examples/handoff.json
+node installer/qa-framework.mjs handoff --out generated/evidence.json < examples/handoff.json
 node installer/qa-framework.mjs handoff --summary < examples/audit.json
 ```
 
-Send a validated spec with optional revision, sources and claims.
-Each source needs an id and boolean available. Use version for a revision or a content hash.
-Use reference for a safe locator. Do not send secrets or private material.
+Choose a new output file for each run. Give the saved JSON to your agent for review.
+MCP clients can send the same input to `qa_handoff`.
+See [QA handoff](docs/handoff.md) to attach observations or replay a saved report.
 
-Each claim needs id, statement, sourceIds and confidence. Use dependsOn for claim IDs.
-
-For generation, omit verify. To audit supplied cases include verify and omit observations.
-For observed results resend the inputs with suiteId, snapshotId, actual and observationSource.
-Use one observation source and revision per request. A matching ID does not authenticate evidence.
-An audit does not show that the system ran.
-
-Use view full by default. View summary keeps counts and findings.
-Use view select with caseIds for records from the original inputs. Counts cover the entire suite.
-
-Resend the same inputs for each view. The service has no lookup by ID.
-If the MCP response exceeds 100000 characters, check truncated, omitted and reason.
-
-CLI --summary selects summary. Add --out generated/evidence.json to save the full result in a new file.
-Without --out the command only writes stdout. With --out alone it returns the path and snapshot ID.
-
-Both suiteBinding and snapshotBinding must match to bind observations to the supplied evidence.
-A matched suite alone does not establish source freshness. Supply a version or content digest per source.
-Unconfirmed claims, missing dependencies and unavailable sources cannot justify a positive comparison.
-Standalone check and audit keep their original spec-only semantics.
-
-To replay a full JSON packet p, send the following object to handoff. Preserve the original bindings.
-Unknown fields are rejected. The original snapshotId also detects generator changes.
-
-```js
-if (p.schemaVersion !== 1 || p.snapshot.schemaVersion !== 1 ||
-    p.generatorVersion !== p.snapshot.generatorVersion || !p.snapshotId)
-  throw new Error('Incompatible packet');
-const {spec, revision, sources, claims, verify} = p.snapshot;
-const request = {spec, revision, sources, claims, verify, snapshotId: p.snapshotId};
-// send invokes the installed handoff command and throws on failure.
-const verified = send(request);
-if (verified.generatorVersion !== p.generatorVersion || verified.snapshotId !== p.snapshotId)
-  throw new Error('Snapshot changed');
-if (p.observations.length) {
-  request.actual = Object.fromEntries(p.observations.map(o => [o.id, o.value]));
-  request.observationSource = p.observations[0].source ?? undefined;
-  if (p.suiteBinding === 'matched') request.suiteId = p.suiteId;
-  if (p.snapshotBinding !== 'matched') delete request.snapshotId;
-}
-```
-
-Send request again with the desired view after attaching observations.
-No command automatically loads an old report. The internal plan snapshot remains separate.
+## Use the QA skill
 
 Ask your agent to check a requirement, artifact or behavior. A single `qa` skill
 identifies the claims, chooses tests and tools, and reports what the evidence shows.
