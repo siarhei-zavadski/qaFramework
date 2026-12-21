@@ -1,0 +1,224 @@
+/** @fileoverview Preserve source, audit and execution gaps across review steps. */
+
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {isRecord, type Confidence} from '../../src/model/values.ts';
+import {plan} from '../../src/plan.ts';
+import {handoff} from '../../src/qa/handoff.ts';
+import {Reviews} from '../../src/qa/review.ts';
+
+const source = {id: 'S', available: true, version: 'v1', reference: 'Policy'};
+const sources = {revision: 'r2', existing: false, sources: [source]};
+const requirement = {
+  id: 'R1',
+  source: 'S',
+  statement: 'Plans A and B have basic access',
+  confidence: 'confirmed',
+};
+const claim = {
+  id: 'C',
+  requirement: 'R1',
+  statement: requirement.statement,
+  dependsOn: [],
+};
+const spec = {
+  fields: [{name: 'plan', type: 'enum', values: ['A', 'B'], invalid: []}],
+  rules: [{expected: 'basic', claimIds: ['C']}],
+};
+const verify = [
+  {id: 'testA', input: {plan: 'A'}, expected: 'basic'},
+  {id: 'testB', input: {plan: 'B'}, expected: 'premium'},
+];
+
+function calculate(request: Record<string, unknown>) {
+  return 'spec' in request ? handoff(request).output : plan(request);
+}
+
+function session() {
+  const reviews = new Reviews();
+  let reply = reviews.submit({step: 'start'}, calculate);
+  return function send(step: string, data: object) {
+    assert.ok('token' in reply);
+    assert.equal(reply.next, step);
+    reply = reviews.submit({step, token: reply.token, data}, calculate);
+    return reply;
+  };
+}
+
+function strategy(send: ReturnType<typeof session>, ids = ['C']) {
+  function byClaim(value: (id: string) => unknown) {
+    return {byClaim: Object.fromEntries(ids.map(id => [id, value(id)]))};
+  }
+  send('strategy', {approach: 'Compare each entitlement with the policy'});
+  send(
+    'risks',
+    byClaim(() => ({risk: 'medium', failure: 'Unexpected access'})),
+  );
+  send(
+    'techniques',
+    byClaim(() => 'Partition by plan'),
+  );
+  send(
+    'plan',
+    byClaim(id => [{id: 'check-' + id, input: 'A or B', need: 'access'}]),
+  );
+}
+
+function prepare(existing = false, confidence: Confidence = 'confirmed') {
+  const send = session();
+  send('sources', {...sources, existing});
+  send('requirements', {items: [{...requirement, confidence}]});
+  send('claims', {items: [claim]});
+  strategy(send);
+  return send;
+}
+
+function finish(send: ReturnType<typeof session>, remaining: string[] = []) {
+  send('gaps', {remaining});
+  const reply = send('report', {review: 'Compared the available evidence'});
+  assert.ok('summary' in reply && reply.summary);
+  assert.equal(reply.status, 'complete');
+  return reply;
+}
+
+function inspect(send: ReturnType<typeof session>) {
+  send('generate', {direct: 'Inspect both access paths'});
+  const byClaim = {C: 'Both branches select basic access'};
+  send('handoff', {byClaim});
+  send('analysis', {byClaim, review: 'Compared the source branches'});
+}
+
+test('reject duplicate source IDs even for different versions', () => {
+  const send = session();
+  const duplicate = {...source, version: 'v2'};
+  assert.throws(
+    () => send('sources', {...sources, sources: [source, duplicate]}),
+    /Duplicate id/,
+  );
+});
+
+test('a known but unavailable source cannot support a requirement', () => {
+  const send = session();
+  send('sources', {...sources, sources: [{...source, available: false}]});
+  assert.throws(
+    () => send('requirements', {items: [requirement]}),
+    /available source/,
+  );
+});
+
+test('direct evidence leaves an assumed claim unconfirmed', () => {
+  const send = prepare(false, 'assumed');
+  inspect(send);
+  assert.deepEqual(finish(send).remaining, ['Unconfirmed: C']);
+});
+
+test('medium risk accepts both unresolved reasons from the reviewer', () => {
+  const send = prepare();
+  inspect(send);
+  const gaps = ['Missing integration run', 'Missing exception rule'];
+  assert.deepEqual(finish(send, [...gaps]).remaining, gaps);
+});
+
+test('a direct retry keeps the original second-case conflict and drops the old model', () => {
+  const send = prepare(true);
+  send('audit', {spec, verify});
+  send('generate', {});
+  send('handoff', {notRun: 'No target access'});
+  send('analysis', {byClaim: {C: 'Conflict in testB'}, review: 'Inspect B'});
+  send('gaps', {retry: 'Inspect the access paths directly'});
+  strategy(send);
+  send('audit', {direct: 'Compared both original tests to the policy'});
+  inspect(send);
+  const {summary, remaining} = finish(send);
+  assert.equal(summary.originalAudit?.supplied, 2);
+  assert.equal(summary.originalAudit?.conflicts, 1);
+  assert.deepEqual(remaining, ['Review gaps in the supplied tests']);
+  assert.deepEqual(summary.latestAudit, {mode: 'direct'});
+  assert.deepEqual(summary.generation, {mode: 'direct'});
+  assert.deepEqual(summary.execution, {status: 'direct'});
+});
+
+test('one bound match does not close the gap for a second case', () => {
+  const send = prepare();
+  const generated = send('generate', {spec});
+  assert.ok('result' in generated && isRecord(generated.result));
+  const {suiteId, snapshotId} = generated.result;
+  send('handoff', {
+    suiteId,
+    snapshotId,
+    actual: {'TC-001': 'basic'},
+    observationSource: 'First case only',
+  });
+  send('analysis', {byClaim: {C: 'One case missing'}, review: 'Partial run'});
+  const {summary, remaining} = finish(send);
+  assert.equal(summary.execution?.binding, 'matched');
+  assert.equal(summary.execution?.matched, 1);
+  assert.equal(summary.execution?.decisive, 1);
+  assert.equal(summary.execution?.unobserved, 1);
+  assert.deepEqual(remaining, ['Missing or inconclusive observations']);
+});
+
+for (const confidence of ['confirmed', 'conflicting']) {
+  test(
+    'resolve a later ' + confidence + ' prerequisite before its consumer',
+    () => {
+      const send = session();
+      send('sources', sources);
+      const other = {
+        id: 'R2',
+        source: 'S',
+        confidence,
+        statement: 'Plan B is active',
+      };
+      send('requirements', {items: [other, requirement]});
+      const claims = send('claims', {
+        items: [
+          {...claim, statement: 'B has basic access', dependsOn: ['B']},
+          {...claim, id: 'A', statement: 'A has basic access'},
+          {...claim, id: 'B', requirement: 'R2', statement: other.statement},
+        ],
+      });
+      assert.ok('result' in claims && Array.isArray(claims.result));
+      assert.ok(claims.result.includes('B'));
+      assert.ok(claims.result.indexOf('B') < claims.result.indexOf('C'));
+      strategy(send, ['A', 'B', 'C']);
+      send('generate', {direct: 'Inspect the access conditions'});
+      const byClaim = {A: 'Basic', B: 'See activation policy', C: 'Requires B'};
+      send('handoff', {byClaim});
+      send('analysis', {byClaim, review: 'Checked access and activation'});
+      const {summary, remaining} = finish(send);
+      const ready = confidence === 'confirmed';
+      assert.deepEqual(summary.sources, {
+        requirements: 2,
+        readyRequirements: ready ? 2 : 0,
+        claims: 3,
+        readyClaims: ready ? 3 : 1,
+        unavailableSources: 0,
+      });
+      assert.deepEqual(
+        remaining,
+        ready ? [] : ['Unconfirmed: B', 'Unconfirmed: C'],
+      );
+    },
+  );
+}
+
+test('two audits with equal totals and different inputs stay distinct', () => {
+  const send = prepare(true);
+  for (const prefix of ['old-', 'new-']) {
+    if (prefix === 'new-') {
+      send('gaps', {retry: 'Audit the other cases'});
+      strategy(send);
+    }
+    send('audit', {
+      spec,
+      verify: verify.map(row => ({...row, id: prefix + row.id})),
+    });
+    send('generate', {});
+    send('handoff', {notRun: 'No target access'});
+    send('analysis', {byClaim: {C: 'Conflicting case'}, review: 'Inspect B'});
+  }
+  const {summary} = finish(send);
+  assert.equal(summary.originalAudit?.conflicts, 1);
+  assert.equal(summary.latestAudit?.conflicts, 1);
+});

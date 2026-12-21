@@ -1,7 +1,7 @@
 /** @fileoverview Evidence ledger for a host model. No tool execution or persistent state. */
 
 import {createHash} from 'node:crypto';
-import {ordered} from './dependencies.ts';
+import {ordered, readiness} from './dependencies.ts';
 import {
   isRecord,
   isValue,
@@ -242,6 +242,7 @@ function assessCheck(
 
 function assessClaim(
   claim: Claim,
+  supported: boolean,
   states: ReadonlyMap<string, State>,
   request: Request,
 ) {
@@ -258,7 +259,7 @@ function assessClaim(
   ]);
 
   const mapped = claim.checks.map(check =>
-    assessCheck(check, basis, claim.confidence === 'confirmed', request),
+    assessCheck(check, basis, supported, request),
   );
   const reviewKey = digest([basis, claim.risk, mapped]);
   const review = challenges.get(claim.id);
@@ -337,8 +338,15 @@ export function plan(input: unknown) {
   const request = parseRequest(input);
   const {claims, previous, revision} = request;
   const states = new Map<string, State>();
-  const entries = ordered(claims).map(claim => {
-    const {entry, state} = assessClaim(claim, states, request);
+  const sequence = ordered(claims);
+  const supported = readiness(sequence);
+  const entries = sequence.map(claim => {
+    const {entry, state} = assessClaim(
+      claim,
+      supported.has(claim.id),
+      states,
+      request,
+    );
     states.set(state.id, state);
     return entry;
   });

@@ -17,15 +17,15 @@ import {
   maskWarnings,
   generateSuite,
 } from '../design/generate.ts';
-import {parseResult, type Spec} from '../model/spec.ts';
-import {isRecord, isRow, type Row} from '../model/values.ts';
+import {parseResult, partitionOf, type Spec} from '../model/spec.ts';
+import {isRecord, isRow, type Row, type Domains} from '../model/values.ts';
 import {
   paramsFromSpec,
   merge,
   validDomains,
   type Params,
 } from '../design/inputs.ts';
-import {isExcluded, outcomeOf, uncoveredRules} from '../design/rules.ts';
+import {outcomeOf, uncoveredRules} from '../design/rules.ts';
 import {cell, report, type Report} from '../design/tuples.ts';
 
 /** Marks a cell as "any value" in a hand-written suite passed to --verify. */
@@ -49,12 +49,14 @@ function printReport(
     keys.length ? keys.map(k => `\n  ${k}`).join('') : ' none';
   const lines = [
     `${strength}-tuples covered: ${totalTuples - uncovered.length}/${totalTuples}`,
-    `positive cases: ${newTuplesPerCase.length} (lower bound ${lowerBound})`,
+    `positive cases: ${rows.length} (lower bound ${lowerBound})`,
     `new tuples per case: ${newTuplesPerCase.join(' ')}`,
     `uncovered:${list(uncovered)}`,
   ];
   if (excludedTuples) lines.splice(1, 0, `excluded tuples: ${excludedTuples}`);
-  let complete = !uncovered.length;
+  const partial = newTuplesPerCase.length - rows.length;
+  if (partial) lines.splice(-2, 0, `partial cases: ${partial}`);
+  let complete = totalTuples > 0 && !uncovered.length;
   if (spec?.rules.length) {
     const missed = uncoveredRules(spec, rows).map(
       rule => `rule ${spec.rules.indexOf(rule) + 1} (${rule.expected})`,
@@ -83,6 +85,59 @@ function parseSuite(raw: unknown, file: string): Row[] {
   throw new Error(
     `${file}: expected an array of rows or a pairwise output file`,
   );
+}
+
+/** Credit known tuples in feasible wildcard rows. Only full rows can hit rules. */
+function verifyRows(rows: Row[], domains: Domains, spec?: Spec) {
+  const columns = Object.entries(domains).map(([name, values]) => ({
+    name,
+    samples: new Set(values),
+    field: spec?.fields.find(f => f.name === name),
+  }));
+  const excluded = excludedBy(spec, domains);
+  const unknown = new Set<string>();
+  const kept: Row[] = [];
+  const complete: Row[] = [];
+  let skipped = 0;
+  for (const row of rows) {
+    const input: Row = {};
+    let invalid = false;
+    for (const {name, samples, field} of columns) {
+      if (!Object.hasOwn(row, name)) {
+        invalid = true;
+        continue;
+      }
+      const value = row[name];
+      const sampled = samples.has(value);
+      const partition = field && partitionOf(field, value);
+      if (
+        value === DONT_CARE &&
+        !sampled &&
+        !partition?.valid &&
+        !partition?.values
+      )
+        continue;
+      if (!sampled) unknown.add(cell(name, value));
+      if (field ? !partition?.valid : !sampled) invalid = true;
+      input[name] = value;
+    }
+    if (invalid) {
+      skipped++;
+      continue;
+    }
+    if (excluded?.(input)) {
+      console.error(`warning: ${JSON.stringify(row)} is excluded`);
+      continue;
+    }
+    kept.push(input);
+    if (Object.keys(input).length === columns.length) complete.push(input);
+  }
+  for (const key of unknown) console.error(`warning: ${key} is in no domain`);
+  if (skipped)
+    console.error(
+      `warning: skipped ${skipped} rows with missing or invalid values`,
+    );
+  return {kept, complete, excluded};
 }
 
 /** Throws when the value files have no value for a partition of the spec. */
@@ -138,34 +193,13 @@ export async function main() {
     if (flags.adapter) throw new Error('--verify does not take --adapter');
     if (spec) validateAuditModel(spec, domains, params, strength);
     const rows = parseSuite(readJson(flags.verify), flags.verify);
-    const known = new Map(
-      Object.entries(domains).map(([name, values]) => [name, new Set(values)]),
-    );
-    const unknown = new Set<string>();
-    for (const row of rows) {
-      for (const [name, value] of Object.entries(row)) {
-        const domain = known.get(name);
-        if (domain && value !== DONT_CARE && !domain.has(value)) {
-          unknown.add(cell(name, value));
-        }
-      }
-    }
-    for (const key of unknown) {
-      console.error(`warning: ${key} is in no domain`);
-    }
-    const kept = rows.filter(row => {
-      const excluded = spec !== undefined && isExcluded(spec, row);
-      if (excluded) {
-        console.error(`warning: ${JSON.stringify(row)} is excluded`);
-      }
-      return !excluded;
-    });
-    const coverage = report(domains, kept, strength, excludedBy(spec, domains));
+    const {kept, complete, excluded} = verifyRows(rows, domains, spec);
+    const coverage = report(domains, kept, strength, excluded);
     if (!coverage.totalTuples)
       console.error(
         'warning: No positive case is possible. Review the exclusions.',
       );
-    if (!printReport(coverage, spec, kept)) process.exitCode = 1;
+    if (!printReport(coverage, spec, complete)) process.exitCode = 1;
     return;
   }
 

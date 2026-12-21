@@ -4,7 +4,7 @@ import {isRecord, parseConfidence} from '../model/values.ts';
 import {VERSION} from '../version.ts';
 import {audit} from './audit.ts';
 import {check} from './compare.ts';
-import {ordered} from './dependencies.ts';
+import {readiness} from './dependencies.ts';
 
 function hash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -86,17 +86,15 @@ function metadata(input: Record<string, unknown>, gaps: Set<string>) {
   );
   const claimIds = new Set(ids(claims.map(c => c.id)));
   if (!claimIds.size) gaps.add('No claims supplied');
-  const available = new Set(sources.filter(s => s.available).map(s => s.id));
-  const confirmed = new Set<string>();
-  for (const c of ordered(new Map(claims.map(claim => [claim.id, claim])))) {
-    if (
-      c.confidence === 'confirmed' &&
-      c.sourceIds.length &&
-      c.sourceIds.every(id => available.has(id)) &&
-      c.dependsOn.every(id => confirmed.has(id))
-    )
-      confirmed.add(c.id);
-    else if (c.confidence === 'confirmed')
+  const available = new Set(
+    sources.filter(s => s.available && s.version !== undefined).map(s => s.id),
+  );
+  const confirmed = readiness(
+    claims,
+    c => c.sourceIds.length > 0 && c.sourceIds.every(id => available.has(id)),
+  );
+  for (const c of claims) {
+    if (c.confidence === 'confirmed' && !confirmed.has(c.id))
       gaps.add('Unsupported claim: ' + c.id);
   }
   return {sources, claims, claimIds, confirmed};
@@ -204,6 +202,15 @@ export function handoff(value: unknown, limit?: number) {
   const {coverage, findings, summary} = result;
   const counts = {
     cases: rows.length,
+    totalTuples: coverage.totalTuples,
+    boundaryPoints: coverage.boundaryNeighbours.total,
+    missedBoundaries:
+      coverage.boundaryNeighbours.total - coverage.boundaryNeighbours.covered,
+    skippedEdges: coverage.boundaryNeighbours.skipped,
+    totalRules: coverage.totalRules,
+    totalClaims: claimIds.size,
+    mappedClaims: used.size,
+    supportedClaims: confirmed.size,
     unmappedCases,
     observations: observations.length,
     findings: findings.length,

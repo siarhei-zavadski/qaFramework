@@ -11,6 +11,9 @@
    Preserve quantifiers, negation, precedence, units, rounding and time windows. Never reverse "only if".
 5. Identify what would disprove each claim. Flag vague criteria such as "fast" without a target.
    Map every claim to a check or gap. Trace every assertion back to a source.
+6. Check the map in both directions. Each criterion needs at least one effect. Each effect needs a source.
+   Keep the full set of declared criteria in the denominator. One unsupported effect blocks its requirement.
+   A dependent effect needs every prerequisite. Source support alone gives no execution credit.
 
 ## Example
 
