@@ -34,13 +34,13 @@ function calculate(request: Record<string, unknown>) {
   return 'spec' in request ? handoff(request).output : plan(request);
 }
 
-function session() {
+function session(run = calculate) {
   const reviews = new Reviews();
-  let reply = reviews.submit({step: 'start'}, calculate);
+  let reply = reviews.submit({step: 'start'}, run);
   return function send(step: string, data: object) {
     assert.ok('token' in reply);
     assert.equal(reply.next, step);
-    reply = reviews.submit({step, token: reply.token, data}, calculate);
+    reply = reviews.submit({step, token: reply.token, data}, run);
     return reply;
   };
 }
@@ -221,4 +221,36 @@ test('two audits with equal totals and different inputs stay distinct', () => {
   const {summary} = finish(send);
   assert.equal(summary.originalAudit?.conflicts, 1);
   assert.equal(summary.latestAudit?.conflicts, 1);
+});
+
+test('preserve the chosen technique and case-sensitive observation reference', () => {
+  const calls: string[] = [];
+  const send = session(request => {
+    const result = calculate(request);
+    if ('entries' in result) {
+      calls.push('plan');
+      const check = result.entries[0].checks[0];
+      assert.equal(check.technique, 'Partition by plan');
+    }
+    if ('actual' in request) {
+      calls.push('handoff');
+      const {observations} = handoff(request).full;
+      assert.equal(observations[0].source, 'Run-A/Result.JSON');
+    }
+    return result;
+  });
+  send('sources', sources);
+  send('requirements', {items: [requirement]});
+  send('claims', {items: [claim]});
+  strategy(send);
+  const generated = send('generate', {spec});
+  assert.ok('result' in generated && isRecord(generated.result));
+  const {suiteId, snapshotId} = generated.result;
+  send('handoff', {
+    suiteId,
+    snapshotId,
+    actual: {'TC-001': 'basic'},
+    observationSource: 'Run-A/Result.JSON',
+  });
+  assert.deepEqual(calls, ['plan', 'handoff']);
 });
