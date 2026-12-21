@@ -31,6 +31,15 @@ Here C17 contradicts R2 and no case covers R1. Check both the test and the spec 
 An input hit can have a wrong assertion. Only exact samples count for tuples.
 
 Formula validation adds no coverage. Check unreachable rules and empty domains.
+Before generation, list each changed limit and the nearest steps on both sides.
+Compare this list with the original cases and the generated suite separately.
+
+Check `coverage.boundaryNeighbours` for feasible numeric inputs at each range edge and one step from it.
+It counts each field and value once. It shows at most five missing points.
+Check `omitted` for other points and `skipped` for edges outside the safe numeric grid.
+
+For more points, reconstruct the list from the spec. Check invalid classes, strings and interactions separately.
+If a changed limit lacks a case, split the partition or check it directly. Keep the original target list fixed.
 
 ## 4. Generate and compare
 
@@ -68,8 +77,10 @@ node src/pairwise.ts --spec generated/<feature>/spec.json --debug --out generate
 - With CLI `--adapter` and `--out`, inspect the second file with suffix `.system.json`.
   Check conversion warnings, invalid JSON and negative cases that become valid. MCP never runs adapters.
 - For input coverage only use `pairwise --spec spec.json --verify existing-cases.json`.
-  This ignores assertions, extra columns, invalid rows and wildcards `"-"` unless the field contains that value.
-  Uncovered tuples or rules give exit 1. MCP returns `uncovered (exit 1)`. Domain warnings alone do not change the exit code.
+  A missing field or invalid value disqualifies the row. Extra columns and assertions do not affect this check.
+  Use `"-"` as a wildcard unless the field declares that value.
+  Only feasible partial rows count for known tuples. Only complete valid rows count for rules.
+  No feasible tuples, uncovered tuples or uncovered rules give exit 1. MCP returns `uncovered (exit 1)`.
 
 ## 5. Review the spec
 
@@ -80,7 +91,11 @@ On `revise`, correct the spec and repeat steps 4 and 5. Keep unresolved warnings
 ## 6. Present the cases
 
 Lead with findings by severity. Include claim and case IDs, expected and observed behavior, evidence, impact and next action.
+Read the full list at `gaps`. The final `remaining` repeats up to five reasons. Check `omittedRemaining`.
 Report positive and negative counts, tuple and rule coverage, matches, mismatches and missing observations separately.
+
+Use `N/A` for an empty denominator. Keep unsupported claims, unresolved assertions and unbound results open.
+
 Show inputs, outcomes, faults and formulas. For large suites show representative cases and available paths.
 
 State assumptions and adapter conversions. List each untested claim, skipped check and gap with its reason.

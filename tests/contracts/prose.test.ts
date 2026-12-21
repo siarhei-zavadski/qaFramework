@@ -96,6 +96,7 @@ assert.deepEqual(steProblems("Don't use and/or; use one.\n"), [
 const steFiles = [
   'README.md',
   'docs/handoff.md',
+  'docs/coverage.md',
   'AGENTS.md',
   'evals/qa.md',
   ...readdirSync('.cursor/skills')

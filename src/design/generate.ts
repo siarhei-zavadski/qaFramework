@@ -56,7 +56,12 @@ export function excludedBy(
     for (const value of domains[name]) {
       labels.set(value, field && partitionOf(field, value)?.label);
     }
-    return {name, labels, samples: partitionSamples(spec, domains, name)};
+    return {
+      name,
+      field,
+      labels,
+      samples: partitionSamples(spec, domains, name),
+    };
   });
   // ponytail: backtracking over one sample per partition of the named fields,
   // memoized by their labels; exponential in the named field count, fine for
@@ -64,9 +69,11 @@ export function excludedBy(
   const known = new Map<string, boolean>();
   const blocked = (row: Partial<Row>): boolean => {
     const key = JSON.stringify(
-      columns.map(({name, labels}) => {
+      columns.map(({name, field, labels}) => {
         const value = row[name];
-        return value === undefined ? null : labels.get(value);
+        if (value === undefined) return null;
+        // A valid input outside the EP/BVA samples still fixes a partition.
+        return labels.get(value) ?? (field && partitionOf(field, value)?.label);
       }),
     );
     const cached = known.get(key);

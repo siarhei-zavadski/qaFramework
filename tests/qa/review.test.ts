@@ -5,6 +5,7 @@ import {once} from 'node:events';
 import {createInterface} from 'node:readline';
 import {test} from 'node:test';
 import {Reviews} from '../../src/qa/review.ts';
+import {reviewCalculation} from '../../src/mcp/worker.ts';
 import {plan} from '../../src/plan.ts';
 import {entry} from '../plugin.ts';
 
@@ -154,16 +155,28 @@ for (const command of ['review', 'mcp']) {
       assert.equal(reply.result.revision, 'r2');
       assert.deepEqual(reply.result.result.cases[0].claimIds, ['C']);
       assert.equal(reply.result.snapshot, undefined);
+      const {suiteId, snapshotId} = reply.result;
+      const observed = {
+        actual: {'TC-001': 'premium'},
+        observationSource: 'run 2',
+        suiteId,
+        snapshotId,
+      };
+      for (const key of ['suiteId', 'snapshotId']) {
+        const stale = await send({
+          step: 'handoff',
+          token: reply.token,
+          data: {...observed, [key]: 'old'},
+        });
+        assert.match(stale.error, new RegExp(key + ' mismatch'));
+      }
       const failed = await send({
         step: 'handoff',
         token: reply.token,
         data: {actual: {other: 'x'}, observationSource: 'run'},
       });
       assert.match(failed.error, /unknown case/);
-      await submit('handoff', {
-        actual: {'TC-001': 'premium'},
-        observationSource: 'run 2',
-      });
+      await submit('handoff', observed);
       assert.equal(reply.result.snapshotBinding, 'matched');
       assert.equal(reply.result.suiteBinding, 'matched');
       assert.equal(reply.result.summary.mismatches, 1);
@@ -177,7 +190,18 @@ for (const command of ['review', 'mcp']) {
       await submit('gaps', {remaining: []});
       await submit('report', {review: 'Unverified, no target access'});
       assert.equal(reply.status, 'complete');
-      assert.deepEqual(reply.remaining, ['Not run: No target access']);
+      assert.deepEqual(reply.remaining, [
+        'Review mismatches from earlier attempts',
+        'Review gaps in the supplied tests',
+        'Not run: No target access',
+      ]);
+      assert.equal(reply.summary.priorMismatchAttempts, 1);
+      assert.equal(reply.summary.originalAudit.conflicts, 1);
+      assert.equal(reply.summary.generation.totalRules, 1);
+      assert.equal(reply.summary.execution.status, 'not-run');
+      assert.equal(reply.summary.sources.readyRequirements, 1);
+      assert.equal(reply.summary.latestAudit, undefined);
+      assert.equal(reply.omittedRemaining, 0);
       assert.equal(reply.verdict, undefined);
       child.stdin.end();
       assert.equal((await exit)[0], 0);
@@ -222,6 +246,15 @@ test('bad evidence leaves the session at the same step', () => {
   push('techniques', {byClaim: {C: 'direct', C2: 'direct'}});
   assert.throws(() => push('plan', strategy[3][1]), /Missing claim: C2/);
   const check = {id: 'T1', need: 'access', input: 'free'};
+  for (const assertion of ['basic', false, null]) {
+    assert.throws(
+      () =>
+        push('plan', {
+          byClaim: {C: [{...check, assertion}], C2: [{...check, id: 'T2'}]},
+        }),
+      /assertion requires a supplied test/,
+    );
+  }
   push('plan', {byClaim: {C: [check], C2: [{...check, id: 'T2'}]}});
   push('generate', {direct: 'Check the screen reader output'});
   assert.throws(
@@ -289,4 +322,57 @@ test('missing contracts, early EOF and invalid session IDs cannot produce a comp
   assert.equal(interrupted.status, 1);
   assert.match(interrupted.stderr, /Review incomplete/);
   assert.doesNotMatch(interrupted.stdout, /"status":"complete"/);
+});
+
+test('unbound observations and original gaps stay visible in a short report', () => {
+  const sessions = new Reviews();
+  let reply = sessions.submit({step: 'start'}, reviewCalculation);
+  function push(step: string, data: object) {
+    if (!('token' in reply)) throw new Error('Review ended');
+    reply = sessions.submit(
+      {step, token: reply.token, data},
+      reviewCalculation,
+    );
+    return reply;
+  }
+  for (const [step, data] of [...discovery, ...strategy]) push(step, data);
+  push('audit', {
+    spec,
+    verify: [...audit.verify, {id: 'skip', input: {plan: 'other'}}],
+  });
+  push('generate', {});
+  const result = push('handoff', {
+    actual: {'TC-001': 'basic'},
+    observationSource: 'Different run',
+  });
+  assert.ok('result' in result);
+  assert.partialDeepStrictEqual(result.result, {
+    suiteBinding: 'unbound',
+    snapshotBinding: 'unbound',
+  });
+  push('analysis', analysis);
+  const remaining = ['a', 'b', 'c', 'd', 'e', 'f', 'f'];
+  const gaps = push('gaps', {remaining});
+  assert.ok('result' in gaps && Array.isArray(gaps.result));
+  assert.equal(gaps.result.length, 8);
+  assert.ok(gaps.result.includes('f'));
+  const report = push('report', {
+    review: 'Check the original cases and run IDs',
+  });
+  assert.ok('summary' in report && report.summary);
+  assert.partialDeepStrictEqual(report.summary.originalAudit, {
+    conflicts: 1,
+    skipped: 1,
+    correct: 0,
+  });
+  assert.partialDeepStrictEqual(report.summary.execution, {
+    binding: 'unbound',
+    matched: 1,
+  });
+  assert.equal(report.remaining.length, 5);
+  assert.equal(report.omittedRemaining, 3);
+  assert.equal(report.summary.execution?.decisive, 0);
+  assert.ok(report.remaining.includes('Unbound observations'));
+  assert.ok(report.remaining.includes('Review gaps in the supplied tests'));
+  assert.ok(!JSON.stringify(report).includes('TC-001'));
 });

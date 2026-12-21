@@ -1,5 +1,13 @@
 # qaFramework
 
+Give your agent the change or requirement. It checks the context, compares evidence and reports gaps.
+For a read-only review, try this request.
+
+> Review this MR against the linked criteria and existing tests. Start with the available sources.
+> Report the first failing example, uncovered effects and next checks. Do not run the target.
+
+See [coverage and evidence](docs/coverage.md) for the calculation and a worked example.
+
 ## Upgrade from 0.6.0 to 0.7.0
 
 The CLI and MCP now start with the same QA workflow. Remove calls to the retired `brief` mode and section.
@@ -142,9 +150,14 @@ For example, replace the token below with the one from the start reply.
 2. With existing tests, `audit` must precede `generate`. The session reuses the audited spec.
    For effects outside the generator, explain the direct check. Supply observations or a reason for missing execution at `handoff`.
 3. Give the results for each claim at `analysis`. At `gaps`, send `{"retry":"<gap>"}` as data to repeat from `strategy`.
-   Otherwise list any unresolved gaps in `remaining`. Complete `report` with the final review.
+   Otherwise list any unresolved gaps in `remaining`. Read all reasons before you complete `report`.
+   The final reply repeats five reasons at most. Check `omittedRemaining` and `summary` for the other counts.
 4. Correct a rejected request with the same token. Successful calls consume their token.
    A missing contract can end the session with `blocked`. The CLI exits with an error for blocked or incomplete sessions.
+
+Supply `assertion` only for an existing test.
+At `handoff`, send the original `suiteId` and `snapshotId` with `actual` and `observationSource`.
+Stale IDs stop the step. Missing IDs leave observations unbound. Never add current IDs to an old result.
 
 Only `complete` confirms the required call order. The host must still verify sources and the truth of reported observations.
 Guide reads, route estimates and standalone calculations cannot advance a session.

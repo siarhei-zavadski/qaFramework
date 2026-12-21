@@ -2,11 +2,11 @@
 
 import {randomUUID} from 'node:crypto';
 import {isRecord, parseConfidence, type Confidence} from '../model/values.ts';
-import {ordered} from './dependencies.ts';
+import {ordered, readiness} from './dependencies.ts';
 
 const prompts = {
   sources:
-    'Read linked issues, acceptance criteria and applicable base contracts. Send {revision, sources:[{id,reference,version,available}], existing:boolean}. Set existing for supplied tests. Use available:false for missing sources.',
+    'Inspect the workspace and available readers. Read linked issues, approved criteria, original tests and base contracts. Send {revision, sources:[{id,reference,version,available}], existing:boolean}. Set existing for supplied tests. Use available:false for missing sources.',
   requirements:
     'Extract independent criteria. Send {items:[{id,source,statement,confidence}]} with a source ID and confirmed, assumed, unknown or conflicting. If none are available, send {blocked:reason}.',
   claims:
@@ -16,19 +16,19 @@ const prompts = {
   risks:
     'Send {byClaim:{C1:{risk:"high",failure:text}}} for every claim. Use high, medium or low.',
   techniques:
-    'Choose methods for each failure. Send {byClaim:{C1:text}} for every claim.',
+    'Combine complementary methods. Include changed limits and adjacent values when relevant. Send {byClaim:{C1:text}} for every claim.',
   plan: 'Send {byClaim:{C1:[{id,input,need,expected}]}} for every claim. Use unique check IDs and text inputs. Include assertion only for a supplied test. Omit unknown expected values.',
   audit:
     'Audit the original tests. Send {spec,verify:[{id,input,expected}]} with claimIds on rules. For non-modelable tests send {direct:original findings}.',
   generate:
     'Send {} for the audited spec. Otherwise send {spec} with claimIds on rules. For effects outside the generator send {direct:reason}.',
   handoff:
-    'Send {actual:{caseID:value},observationSource:text} for observed cases or {notRun:reason}. For direct checks send {byClaim:{C1:evidence}}.',
+    'Send {actual:{caseID:value},observationSource:text,suiteId,snapshotId} with the original run IDs. Omit unknown IDs for unbound evidence. Otherwise send {notRun:reason}. For direct checks send {byClaim:{C1:evidence}}.',
   analysis:
     'Review the spec and compare the results with each claim. Send {review:text,byClaim:{C1:finding or gap}}.',
-  gaps: 'Challenge the result. Send {retry:actionable gap} to repeat from strategy or {remaining:[unresolved reasons]} when further checks cannot help. Use [] only for no gaps.',
+  gaps: 'Check original assertions, uncovered rules, boundary neighbours, dependencies and run IDs. Send {retry:actionable gap} to repeat from strategy or {remaining:[unresolved reasons]} when further checks cannot help. Use [] only for no gaps.',
   report:
-    'Apply the final checklist, change-judge last for changes. Send {review:evidence and conclusion}. Completion confirms the sequence only.',
+    'Apply the final checklist, change-judge last for changes. Send {review:evidence and conclusion}. Give counts and unresolved risks first. Completion confirms the sequence only.',
 };
 
 type Step = keyof typeof prompts;
@@ -63,6 +63,13 @@ interface Session {
   sources: Source[];
   requirements: Requirement[];
   claims: Claim[];
+  owners: Map<string, string>;
+  priorMismatchAttempts: number;
+  originalAudit?: Data;
+  originalAuditId?: string;
+  latestAudit?: Data;
+  generation?: Data;
+  execution?: Data;
   risks: Map<string, string>;
   techniques: Map<string, string>;
   spec?: Data;
@@ -138,10 +145,12 @@ function criteria(s: Session, value: unknown) {
 
 function effects(s: Session, value: unknown) {
   const missing = new Set(s.requirements.map(r => r.id));
+  s.owners = new Map();
   const claims = items(value).map(({row, id}) => {
     const req = s.requirements.find(r => r.id === row.requirement);
     if (!req) throw new Error(id + ': unknown requirement');
     missing.delete(req.id);
+    s.owners.set(id, req.id);
     const dependsOn = strings(row.dependsOn, 'dependsOn');
     if (new Set(dependsOn).size !== dependsOn.length)
       throw new Error(id + ': duplicate dependency');
@@ -182,6 +191,8 @@ function buildPlan(s: Session, data: Data) {
     checks: list(value, claim.id).map(item => {
       const row = record(item, 'check');
       keys(row, ['id', 'input', 'need', 'expected', 'assertion']);
+      if (!s.existing && Object.hasOwn(row, 'assertion'))
+        throw new Error('assertion requires a supplied test');
       return {
         ...row,
         input: text(row.input, 'input'),
@@ -190,6 +201,72 @@ function buildPlan(s: Session, data: Data) {
     }),
   }));
   return {revision: s.revision, claims};
+}
+
+/** An unsupported effect blocks its whole requirement, including dependents. */
+function sourceSummary(s: Session) {
+  const ready = readiness(s.claims);
+  const blocked = new Set<string>();
+  for (const [claim, requirement] of s.owners)
+    if (!ready.has(claim)) blocked.add(requirement);
+  return {
+    requirements: s.requirements.length,
+    readyRequirements: s.requirements.length - blocked.size,
+    claims: s.claims.length,
+    readyClaims: ready.size,
+    unavailableSources: s.sources.filter(source => !source.available).length,
+  };
+}
+
+/** Keep counts even when the worker omits details. Never carry the full suite. */
+function inventory(result: Data) {
+  const counts = record(result.counts, 'counts');
+  return {
+    cases: counts.cases,
+    mappedClaims: counts.mappedClaims,
+    unmappedCases: counts.unmappedCases,
+    totalTuples: counts.totalTuples,
+    uncovered: counts.uncovered,
+    totalRules: counts.totalRules,
+    uncoveredRules: counts.uncoveredRules,
+    boundaryPoints: counts.boundaryPoints,
+    missedBoundaries: counts.missedBoundaries,
+    skippedEdges: counts.skippedEdges,
+    warnings: counts.warnings,
+    ...(result.truncated === true && {detailsOmitted: true}),
+  };
+}
+
+function auditGaps(evidence?: Data) {
+  if (!evidence) return [];
+  const gaps: string[] = [];
+  if (
+    evidence.conflicts ||
+    evidence.skipped ||
+    evidence.unresolved ||
+    evidence.rulesWithoutCorrectAssertionsCount ||
+    evidence.uncovered ||
+    evidence.missedBoundaries ||
+    evidence.skippedEdges ||
+    evidence.unmappedCases
+  )
+    gaps.push('Review gaps in the supplied tests');
+  if (evidence.detailsOmitted) gaps.push('Inspect the omitted audit output');
+  return gaps;
+}
+
+/** Audit problems stay separate from the outcome of any generated case. */
+function rememberAudit(s: Session, result: Data) {
+  const summary = record(result.summary, 'audit summary');
+  const assertions = record(result.assertions, 'assertions');
+  const evidence = {...inventory(result), ...summary, ...assertions};
+  const id = text(result.snapshotId, 'audit snapshotId');
+  if (!s.originalAudit) {
+    s.originalAudit = evidence;
+    s.originalAuditId = id;
+  }
+  s.latestAudit = id === s.originalAuditId ? s.originalAudit : evidence;
+  s.remaining = [...s.remaining, ...auditGaps(evidence)];
 }
 
 /** Execute the expensive calculation in the host's bounded worker. */
@@ -237,18 +314,24 @@ function advance(s: Session, data: Data, calculate: Calculate) {
         'strategy',
         s.claims.map(c => c.id),
       );
-    case 'strategy':
+    case 'strategy': {
       keys(data, ['approach']);
+      const ready = readiness(s.claims);
       s.remaining = [
+        ...(s.priorMismatchAttempts
+          ? ['Review mismatches from earlier attempts']
+          : []),
+        ...auditGaps(s.originalAudit),
         ...s.sources
           .filter(source => !source.available)
           .map(source => 'Missing source: ' + source.id),
         ...s.claims
-          .filter(c => c.confidence !== 'confirmed')
+          .filter(c => !ready.has(c.id))
           .map(c => 'Unconfirmed: ' + c.id),
       ];
       text(data.approach, 'approach');
       return next('risks');
+    }
     case 'risks':
       keys(data, ['byClaim']);
       s.risks = new Map(
@@ -277,31 +360,43 @@ function advance(s: Session, data: Data, calculate: Calculate) {
         s.existing ? 'audit' : 'generate',
         calculate(buildPlan(s, data)).summary,
       );
-    case 'audit':
+    case 'audit': {
       if (Object.hasOwn(data, 'direct')) {
         keys(data, ['direct']);
         text(data.direct, 'direct');
+        s.latestAudit = {mode: 'direct'};
+        s.originalAudit ??= s.latestAudit;
         return next('generate');
       }
       keys(data, ['spec', 'verify']);
       s.spec = reviewSpec(s, data.spec);
-      return next(
-        'generate',
-        calculate({
-          ...input,
-          spec: s.spec,
-          verify: list(data.verify, 'verify'),
-        }),
-      );
+      const audit = calculate({
+        ...input,
+        spec: s.spec,
+        verify: list(data.verify, 'verify'),
+      });
+      rememberAudit(s, audit);
+      return next('generate', audit);
+    }
     case 'generate': {
       if (!s.spec && Object.hasOwn(data, 'direct')) {
         keys(data, ['direct']);
         const reason = text(data.direct, 'direct');
+        s.generation = {mode: 'direct'};
         return next('handoff', {generation: 'outside the model', reason});
       }
       keys(data, s.spec ? [] : ['spec']);
       s.spec = s.spec ?? reviewSpec(s, data.spec);
       const result = calculate({...input, spec: s.spec});
+      const generated = inventory(result);
+      s.generation = generated;
+      if (generated.missedBoundaries || generated.skippedEdges)
+        s.remaining = [
+          ...s.remaining,
+          'Inspect missing or skipped boundary neighbours',
+        ];
+      if (generated.uncovered || generated.uncoveredRules)
+        s.remaining = [...s.remaining, 'Inspect uncovered tuples or rules'];
       if (Array.isArray(result.gaps))
         s.remaining = [...s.remaining, ...strings(result.gaps, 'gaps')];
       if (result.truncated)
@@ -317,28 +412,48 @@ function advance(s: Session, data: Data, calculate: Calculate) {
           ...s.remaining,
           'Not run: ' + text(data.notRun, 'notRun'),
         ];
+        s.execution = {status: 'not-run'};
         return next('analysis', {execution: 'not run'});
       }
       if (!s.spec) {
         keys(data, ['byClaim']);
         for (const {claim, value} of byClaim(s, data.byClaim))
           text(value, claim.id);
+        s.execution = {status: 'direct'};
         return next('analysis', {evidence: 'direct'});
       }
-      keys(data, ['actual', 'observationSource']);
+      keys(data, ['actual', 'observationSource', 'suiteId', 'snapshotId']);
+      // Only the producer can supply the IDs that accompanied the observations.
+      if (data.suiteId !== undefined && data.suiteId !== s.suiteId)
+        throw new Error('suiteId mismatch');
+      if (data.snapshotId !== undefined && data.snapshotId !== s.snapshotId)
+        throw new Error('snapshotId mismatch');
       const actual = record(data.actual, 'actual');
       if (!Object.keys(actual).length)
         throw new Error('Supply observations or notRun');
       const result = calculate({
         ...input,
         spec: s.spec,
-        suiteId: s.suiteId,
-        snapshotId: s.snapshotId,
+        suiteId: data.suiteId,
+        snapshotId: data.snapshotId,
         actual,
         observationSource: text(data.observationSource, 'observationSource'),
         view: 'summary',
       });
       const summary = record(result.summary, 'summary');
+      const decisive =
+        result.binding === 'matched' &&
+        typeof summary.matched === 'number' &&
+        typeof summary.mismatches === 'number'
+          ? summary.matched + summary.mismatches
+          : 0;
+      s.execution = {binding: result.binding, decisive, ...summary};
+      if (result.binding !== 'matched')
+        s.remaining = [...s.remaining, 'Unbound observations'];
+      if (summary.mismatches)
+        s.remaining = [...s.remaining, 'Observed mismatches'];
+      if (result.reason === 'response-limit')
+        s.remaining = [...s.remaining, 'Inspect the omitted comparison output'];
       if (summary.unobserved || summary.inconclusive)
         s.remaining = [...s.remaining, 'Missing or inconclusive observations'];
       return next('analysis', result);
@@ -353,6 +468,11 @@ function advance(s: Session, data: Data, calculate: Calculate) {
       if (Object.hasOwn(data, 'retry')) {
         keys(data, ['retry']);
         text(data.retry, 'retry');
+        if (s.execution?.binding === 'matched' && s.execution.mismatches)
+          s.priorMismatchAttempts++;
+        s.latestAudit = undefined;
+        s.generation = undefined;
+        s.execution = undefined;
         s.spec = undefined;
         s.suiteId = undefined;
         s.snapshotId = undefined;
@@ -370,7 +490,19 @@ function advance(s: Session, data: Data, calculate: Calculate) {
       return {
         status: 'complete',
         revision: s.revision,
-        remaining: s.remaining,
+        // The gaps step already returned all reasons. Avoid repeating a large list.
+        remaining: s.remaining.slice(0, 5),
+        omittedRemaining: Math.max(0, s.remaining.length - 5),
+        summary: {
+          sources: sourceSummary(s),
+          priorMismatchAttempts: s.priorMismatchAttempts,
+          originalAudit: s.originalAudit,
+          ...(s.latestAudit !== s.originalAudit && {
+            latestAudit: s.latestAudit,
+          }),
+          generation: s.generation,
+          execution: s.execution,
+        },
         scope:
           'Step order only. Check the evidence before any product verdict.',
       };
@@ -398,6 +530,8 @@ export class Reviews {
         sources: [],
         requirements: [],
         claims: [],
+        owners: new Map(),
+        priorMismatchAttempts: 0,
         risks: new Map(),
         techniques: new Map(),
         remaining: [],
