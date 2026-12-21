@@ -1,5 +1,21 @@
 # qaFramework
 
+Give your agent the change or requirement. It checks the context, compares evidence and reports gaps.
+For a read-only review, try this request.
+
+> Review this MR against the linked criteria and existing tests. Start with the available sources.
+> Report the first failing example, uncovered effects and next checks. Do not run the target.
+
+See [coverage and evidence](docs/coverage.md) for the calculation and a worked example.
+
+## Upgrade from 0.6.0 to 0.7.0
+
+The CLI and MCP now start with the same QA workflow. Remove calls to the retired `brief` mode and section.
+Use `guide` with access to the references. For the previous complete CLI output, use `guide design`.
+
+Update the plugin in your host. For CLI-only installations run `qa-framework update` for the installed host.
+Keep previous reports with the original generator version. A version change affects the snapshot ID.
+
 ## Upgrade from 0.5.4 to 0.6.0
 
 Update the plugin in your host and run `qa-framework doctor --claude` or
@@ -94,10 +110,61 @@ The command starts the server without a checkout or a separate API key.
 Use the single `qa` skill or MCP prompt. Give it a link, ID, text or export and the result you need.
 For a client with tools only, ask the agent to start with `qa_workflow` without arguments.
 
-> Use qa to review this MR against the linked ticket and existing cases.
-> Show the most important failures and gaps first.
+The agent first finds the requirements for every review. For a change it follows linked issues and checks contracts at base.
+It compares the original tests with the criteria and generates cases for supported inputs.
+This work does not require permission to execute target code. Target execution requires explicit consent.
 
-The same approach applies beyond these examples.
+```mermaid
+flowchart TD
+    A["Sources and requirements"] --> B["Claims and dependencies"]
+    B --> C["Strategy, risks and techniques"]
+    C --> D["Plan"]
+    D -->|Existing tests| E["Audit the original cases"]
+    D -->|No existing tests| F["Generate or check direct effects"]
+    E --> F
+    F --> G["Handoff and analysis"]
+    G --> H{"Can another check resolve a gap?"}
+    H -->|Yes| C
+    H -->|No| I["Final review and report"]
+```
+
+### Run an ordered review
+
+Use one MCP connection or keep a single `qa-framework review` process open.
+With MCP send the arguments below to `qa_workflow`. With CLI send one JSON object per line on stdin.
+Read each reply before the next request.
+
+```json
+{"step":"start"}
+```
+
+The reply gives a single-use token, the next step and its input instructions.
+For example, replace the token below with the one from the start reply.
+
+```json
+{"step":"sources","token":"<token>","data":{"revision":"r7","existing":false,"sources":[{"id":"S","reference":"Issue 8, criterion 1","version":"v3","available":true}]}}
+```
+
+1. Follow `sources`, `requirements`, `claims`, `strategy`, `risks`, `techniques` and `plan` in order.
+   Each requirement needs a source and at least one claim. Every claim needs a risk, technique and check.
+2. With existing tests, `audit` must precede `generate`. The session reuses the audited spec.
+   For effects outside the generator, explain the direct check. Supply observations or a reason for missing execution at `handoff`.
+3. Give the results for each claim at `analysis`. At `gaps`, send `{"retry":"<gap>"}` as data to repeat from `strategy`.
+   Otherwise list any unresolved gaps in `remaining`. Read all reasons before you complete `report`.
+   The final reply repeats five reasons at most. Check `omittedRemaining` and `summary` for the other counts.
+4. Correct a rejected request with the same token. Successful calls consume their token.
+   A missing contract can end the session with `blocked`. The CLI exits with an error for blocked or incomplete sessions.
+
+Supply `assertion` only for an existing test.
+At `handoff`, send the original `suiteId` and `snapshotId` with `actual` and `observationSource`.
+Stale IDs stop the step. Missing IDs leave observations unbound. Never add current IDs to an old result.
+
+Only `complete` confirms the required call order. The host must still verify sources and the truth of reported observations.
+Guide reads, route estimates and standalone calculations cannot advance a session.
+State stays in process memory. If the process ends, start again. No session files are written.
+
+For an explicit request for analysis alone, the agent reports claims, risks and gaps after discovery.
+If the independent contract is unavailable, the agent limits its conclusions to supported findings.
 
 | Example input | What the agent checks |
 | --- | --- |
@@ -119,16 +186,15 @@ For input domains it uses equivalence partitioning, boundary value analysis, dec
 For other claims it checks direct evidence or identifies the missing observation.
 Review does not update a tracker, start a deployment or change cloud resources.
 
-The MCP default `auto` returns the [entry](.cursor/skills/qa/SKILL.md).
+The default `auto` in CLI and MCP returns the [entry](.cursor/skills/qa/SKILL.md).
 With a trusted CLI, use `qa-framework guide sections` for the references you need together.
 With MCP only, request one reference at a time with `qa_workflow`, for example `{"section":"requirements"}`.
-Use `guide brief` or `qa_workflow` with `{"mode":"brief"}` for a standalone prompt without tools.
 Use `guide section fields` for a single reference. Explicit `design`, `repo` and `change` modes still return full guides.
 
 ### Use a prompt or a pipeline without MCP
 
-Send the output of `guide` and your requirement to the model. The CLI default is `design`. Use `guide auto` only with access to the references. Ask it for
-a JSON request with a `spec` field. Pass that request to `check` on stdin.
+For a model without access to the references, send the output of `guide design` and your requirement.
+Ask for a JSON request with a `spec` field. Pass that request to `check` on stdin.
 Send the result back to the model for review.
 
 ```bash
@@ -466,7 +532,7 @@ The host supplies the index and decides how to handle gaps. The example does not
 Run `qa-framework knowledge stats` or `node installer/qa-framework.mjs knowledge stats`.
 The command writes JSON to stdout. It reads the bundled skill, references,
 agents and example once per inventory path. It compares all guide modes and
-sections. Use explicit modes because the CLI defaults to design and MCP to auto.
+sections. The CLI and MCP both default to `auto`.
 
 Compare sharedText for the guide itself. Compare CLI command and stdout with
 MCP call parameters and result for serialized sizes. Discovery lists are separate.
@@ -505,8 +571,14 @@ for dependencies. Send a JSON object to `qa-framework knowledge resolve` on stdi
 Choose task from analysis, audit, design, change, repo or unknown. Choose phase from
 analysis, inspection, design or final. For analysis tasks use phase analysis.
 
-For audit, set independentContract to true only with an independent contract.
-Otherwise assess case quality and internal conflicts only.
+For an unknown task, find the governing sources first. Repeat the request with the task that the evidence identifies.
+For changes, start with inspection. Use inventory for a wider component search.
+For supported inputs, continue to the design phase. Reuse the sections you already have.
+
+Set stateful to true for state or dependent fields. Without this flag, check whether you need the optional relations section.
+
+For an audit, look for independent criteria first. Set independentContract to true only with an independent contract.
+If none is available, assess case quality and internal conflicts only.
 
 Evidence is local, external or unknown. Optional booleans are highRisk,
 multiple, stateful, specChanged and inventory. Budget is a nonnegative estimate

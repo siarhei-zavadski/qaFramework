@@ -144,7 +144,7 @@ assert.throws(
   /unknown check/,
 );
 for (const [args, expected] of [
-  [['guide', 'brief'], workflowGuide('brief')],
+  [['guide'], workflowGuide()],
   [['guide', 'section', 'fields'], workflowGuide('auto', 'fields')],
 ] as const) {
   const output = spawnSync(process.execPath, [entry, ...args], {
@@ -152,9 +152,7 @@ for (const [args, expected] of [
   });
   assert.equal(output.stdout.trim(), expected);
 }
-assert.ok(
-  workflowGuide('brief').length < 2000 && workflowGuide().length <= 3303,
-);
+assert.ok(workflowGuide().length <= 3303);
 const planCli = spawnSync(process.execPath, [entry, 'plan'], {
   input: JSON.stringify(reviewed),
   encoding: 'utf8',

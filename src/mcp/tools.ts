@@ -1,7 +1,7 @@
 /** @fileoverview Public MCP prompt, tool schemas and limits. */
 
 import {inputOptions} from '../cli/io.ts';
-import {sectionNames} from '../guide.ts';
+import {guideModes, sectionNames} from '../guide.ts';
 import {REFERENCE_SPEC} from './paths.ts';
 
 interface InputSchema {
@@ -18,7 +18,7 @@ interface Tool {
 }
 
 export const SERVER_INSTRUCTIONS =
-  'For QA tasks start with the qa prompt or call qa_workflow without arguments. Follow its steps once. Reuse existing specs and report untested claims separately.';
+  'For a QA review read the qa entry once. Call qa_workflow with step=start. Follow each returned next step with its token until complete or blocked.';
 
 export const TIMEOUT_MS = 120_000;
 export const MAX_RESPONSE_CHARS = 100_000;
@@ -74,7 +74,7 @@ export const QA_PROMPT = {
     {
       name: 'mode',
       description:
-        'Omit to select steps from the request. Use brief without tools, or design, repo or change for a full guide.',
+        'Omit for the QA workflow. Use design, repo or change for the full text.',
     },
   ],
 };
@@ -178,16 +178,27 @@ export const TOOLS: Tool[] = [
   {
     name: 'qa_workflow',
     description:
-      'Start QA with no arguments for any system or artifact. Interpret requirements, select techniques and tools, audit coverage and find gaps. Load one section at a time.',
+      'Read the entry without arguments. For reviews send step=start, then step, token and data for each next step. Mode and section only read references.',
     inputSchema: {
       type: 'object',
       properties: {
+        step: {
+          type: 'string',
+          description: 'Use start or the exact returned next step.',
+        },
+        token: {
+          type: 'string',
+          description: 'Single-use token from the last successful step.',
+        },
+        data: {
+          type: 'object',
+          description: 'Supply the requested evidence for this step only.',
+        },
         mode: {
           type: 'string',
-          enum: ['auto', 'brief', 'design', 'repo', 'change'],
-          default: 'auto',
+          enum: guideModes,
           description:
-            'Auto loads references on demand. Brief works without tools. Other modes return full guides.',
+            'Defaults to auto for guide reads. Omit for review steps.',
         },
         section: {
           type: 'string',

@@ -29,7 +29,31 @@ function runRequest(limit?: number) {
 if (import.meta.main) {
   run(async () => {
     const [command, mode, extra, rest] = process.argv.slice(2);
-    if (command === 'handoff' || command === 'mcp-handoff') {
+    if (command === 'review' && mode === undefined) {
+      const {createInterface} = await import('node:readline');
+      const {Reviews} = await import('./qa/review.ts');
+      const {reviewCalculation} = await import('./mcp/worker.ts');
+      const sessions = new Reviews();
+      let complete = false;
+      for await (const line of createInterface({input: process.stdin})) {
+        try {
+          const request: unknown = JSON.parse(line);
+          if (sessions.active && isRecord(request) && request.step === 'start')
+            throw new Error('Review already started');
+          const reply = sessions.submit(request, reviewCalculation);
+          process.stdout.write(JSON.stringify(reply) + '\n');
+          if ('status' in reply) {
+            complete = reply.status === 'complete';
+            break;
+          }
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          process.stdout.write(JSON.stringify({error: message}) + '\n');
+        }
+      }
+      if (!complete || sessions.active) throw new Error('Review incomplete');
+    } else if (command === 'handoff' || command === 'mcp-handoff') {
       const mcp = command === 'mcp-handoff';
       const options = parseOutput(mcp ? [] : process.argv.slice(3), 'handoff');
       const request: unknown = JSON.parse(readFileSync(0, 'utf8'));
@@ -91,14 +115,14 @@ if (import.meta.main) {
     ) {
       process.stdout.write(workflowGuide('auto', extra) + '\n');
     } else if (command === 'guide' && extra === undefined) {
-      process.stdout.write(workflowGuide(mode ?? 'design') + '\n');
+      process.stdout.write(workflowGuide(mode) + '\n');
     } else if (command === 'mcp-check' && Number.isSafeInteger(Number(mode))) {
       runRequest(Number(mode));
     } else if (command === 'check') {
       runRequest();
     } else {
       throw new Error(
-        'use knowledge stats|list|graph|resolve|select, guide [auto|brief|design|repo|change], guide section <name>, guide sections <name> ..., plan, handoff or check with JSON on stdin',
+        'use review, knowledge stats|list|graph|resolve|select, guide [auto|design|repo|change], guide section <name>, guide sections <name> ..., plan, handoff or check with JSON on stdin',
       );
     }
   });

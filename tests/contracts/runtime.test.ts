@@ -37,6 +37,7 @@ const requests = [
     name: 'pairwise',
     arguments: {cwd: caller, name: 'plan', values: 'free,pro'},
   }),
+  rpc(4, 'tools/call', {name: 'qa_workflow', arguments: {step: 'start'}}),
 ];
 const child = spawnSync(process.execPath, [join(installed, entry), 'mcp'], {
   cwd: caller,
@@ -52,6 +53,7 @@ assert.equal(replies.length, requests.length);
 for (const reply of replies)
   assert.equal(reply.isError, false, reply.content[0].text);
 assert.equal(JSON.parse(replies[1].content[0].text).summary.unobserved, 3);
+assert.equal(JSON.parse(replies[3].content[0].text).next, 'sources');
 assert.deepEqual(readdirSync(caller), []);
 
 rmSync(join(installed, 'src', 'qa', 'audit.ts'));

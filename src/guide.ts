@@ -3,10 +3,11 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
+export const guideModes = ['auto', 'design', 'repo', 'change'];
+
 const SKILL = '.cursor/skills/qa';
 const entries: Array<[string, string]> = [
   ['plan', `${SKILL}/references/plan.md`],
-  ['brief', `${SKILL}/references/brief.md`],
   ['sources', `${SKILL}/references/sources.md`],
   ['requirements', `${SKILL}/references/requirements.md`],
   ['strategy', `${SKILL}/references/strategy.md`],
@@ -74,15 +75,8 @@ export function workflowGuide(
       throw new Error('section: omit mode for a single section');
     return reference(section);
   }
-  if (mode === 'brief') return reference('brief');
-  if (
-    mode !== 'auto' &&
-    mode !== 'design' &&
-    mode !== 'repo' &&
-    mode !== 'change'
-  ) {
-    throw new Error('mode: expected auto, brief, design, repo or change');
-  }
+  if (typeof mode !== 'string' || !guideModes.includes(mode))
+    throw new Error('mode: expected one of ' + guideModes.join(', '));
   const entry = readBundled(`${SKILL}/SKILL.md`);
   if (mode === 'auto') return entry;
   const sections = ['sources', 'requirements', 'strategy', 'plan'];

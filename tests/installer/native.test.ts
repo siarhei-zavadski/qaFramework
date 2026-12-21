@@ -1,6 +1,7 @@
 /** @fileoverview Exercise CLI-only setup with isolated host profiles. */
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {
   cpSync,
   existsSync,
@@ -97,7 +98,7 @@ for (const hosts of [['claude'], ['cursor'], ['claude', 'cursor']]) {
         env: {...process.env, PATH: ''},
       });
       assert.equal(result.status, 0, result.stderr);
-      assert.equal(JSON.parse(result.stdout).inventory.count, 17);
+      assert.equal(JSON.parse(result.stdout).inventory.count, 16);
       writeFileSync(join(root, 'agents/keep.md'), 'mine');
     }
     assert.equal(run('doctor', '--smoke', ...flags).status, 1);
@@ -112,6 +113,40 @@ for (const hosts of [['claude'], ['cursor'], ['claude', 'cursor']]) {
     }
   });
 }
+
+test('update removes only intact retired files from a 0.6.0 installation', t => {
+  const {dir, ok, run} = sandbox(t);
+  ok('install', '--cli-only', '--cursor');
+  const root = join(dir, '.cursor');
+  const marker = join(root, 'qa-framework-cli/install.json');
+  const saved = JSON.parse(readFileSync(marker, 'utf8'));
+  const name = 'skills/qa/references/brief.md';
+  const retired = [name, 'qa-framework-cli/.cursor/' + name];
+  const content = 'old guide';
+  saved.version = '0.6.0';
+  const review = 'qa-framework-cli/src/qa/review.ts';
+  for (const added of [review, 'qa-framework-cli/src/qa/dependencies.ts']) {
+    rmSync(join(root, added));
+    delete saved.hashes[added];
+  }
+  for (const file of retired) {
+    writeFileSync(join(root, file), content);
+    saved.hashes[file] = createHash('sha256').update(content).digest('hex');
+  }
+  writeFileSync(marker, JSON.stringify(saved));
+  writeFileSync(join(root, name), 'user edit');
+  assert.equal(run('update', '--cursor').status, 1);
+  assert.equal(readFileSync(join(root, name), 'utf8'), 'user edit');
+  writeFileSync(join(root, name), content);
+  ok('update', '--cursor');
+  const updated = JSON.parse(readFileSync(marker, 'utf8'));
+  assert.ok(existsSync(join(root, review)));
+  for (const file of retired) {
+    assert.ok(!existsSync(join(root, file)));
+    assert.ok(!Object.hasOwn(updated.hashes, file));
+  }
+  ok('doctor', '--cursor');
+});
 
 test('reinstall after uninstall preserves unmanaged runtime files', t => {
   const {dir, ok, run} = sandbox(t);

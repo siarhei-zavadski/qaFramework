@@ -39,6 +39,8 @@ function runtimeProblem(root) {
   const pkg = readJson(join(root, 'package.json'));
   if (isRecord(pkg) && pkg.name === PLUGIN && pkg.version === '0.5.4')
     return 'QA 0.5.4 has no qa_handoff. Refresh the installed plugin and run doctor again.';
+  if (isRecord(pkg) && pkg.name === PLUGIN && pkg.version === '0.6.0')
+    return 'QA 0.6.0 has no ordered reviews. Refresh the installed plugin and run doctor again.';
   return hasRuntime(root) ? undefined : 'Incomplete QA runtime';
 }
 

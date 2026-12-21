@@ -2,7 +2,12 @@
 
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {knowledgePaths, sectionNames, workflowGuide} from './guide.ts';
+import {
+  guideModes,
+  knowledgePaths,
+  sectionNames,
+  workflowGuide,
+} from './guide.ts';
 import {QA_PROMPT, SERVER_INSTRUCTIONS, TOOLS} from './mcp/tools.ts';
 
 function measure(text: string) {
@@ -64,10 +69,8 @@ export function knowledgeStats() {
         ...measure(JSON.stringify(tool)),
       })),
     },
-    defaults: {cli: 'design', mcp: 'auto'},
-    modes: ['auto', 'brief', 'design', 'repo', 'change'].map(mode =>
-      compare({mode}),
-    ),
+    defaults: {cli: 'auto', mcp: 'auto'},
+    modes: guideModes.map(mode => compare({mode})),
     sections: sectionNames.map(section => compare({section})),
   };
 }

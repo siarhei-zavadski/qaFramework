@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {isAbsolute, resolve} from 'node:path';
 import {workflowGuide} from '../guide.ts';
+import {Reviews} from '../qa/review.ts';
 import {isRecord, isValue} from '../model/values.ts';
 import {SRC, pathError} from './paths.ts';
 import {MAX_RESPONSE_CHARS, TIMEOUT_MS, TOOLS} from './tools.ts';
@@ -43,6 +44,7 @@ function checkInline(
   args: Record<string, unknown>,
   planning = false,
   transfer = false,
+  limit = MAX_RESPONSE_CHARS,
 ): ToolResult {
   if (!planning && !isRecord(args.spec)) {
     return textResult('error: spec must be an inline object', true);
@@ -60,7 +62,7 @@ function checkInline(
       `--allow-fs-read=${SRC}`,
       resolve(SRC, 'workflow.ts'),
       transfer ? 'mcp-handoff' : planning ? 'mcp-plan' : 'mcp-check',
-      String(MAX_RESPONSE_CHARS),
+      String(limit),
     ],
     {
       cwd: SRC,
@@ -75,6 +77,27 @@ function checkInline(
     return textResult(truncate(child.stderr) || 'error: check failed', true);
   }
   return textResult(child.stdout, false);
+}
+
+const sessions = new Reviews();
+
+/** Isolate review calculations like standalone plan and handoff requests. */
+export function reviewCalculation(request: Record<string, unknown>) {
+  // Reserve space for the next instruction and the single-use token.
+  const transfer = Object.hasOwn(request, 'spec');
+  const reply = checkInline(
+    request,
+    !transfer,
+    transfer,
+    MAX_RESPONSE_CHARS - 1024,
+  );
+  const text = reply.content[0].text;
+  if (reply.isError) throw new Error(text);
+  const result: unknown = JSON.parse(text);
+  if (!isRecord(result)) throw new Error('Invalid review calculation');
+  // The host already has the source text, claims, spec and observations.
+  const {snapshot, observations, ...evidence} = result;
+  return evidence;
 }
 
 export function callTool(params: Record<string, unknown>): ToolResult {
@@ -92,6 +115,11 @@ export function callTool(params: Record<string, unknown>): ToolResult {
   }
   if (tool.name === 'qa_workflow') {
     try {
+      if (['step', 'token', 'data'].some(key => Object.hasOwn(args, key)))
+        return textResult(
+          JSON.stringify(sessions.submit(args, reviewCalculation)),
+          false,
+        );
       return textResult(workflowGuide(args.mode, args.section), false);
     } catch (e) {
       return textResult(

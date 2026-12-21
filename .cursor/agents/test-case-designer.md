@@ -1,26 +1,22 @@
 ---
 name: test-case-designer
-description: Turns one requirement (text, URL, ticket or test-design.org exercise) into a validated spec and generated test cases with this repo's CLI. Use when there are several requirements, one subagent for each requirement.
+description: Model one independent requirement and generate validated test cases with qaFramework.
 model: inherit
 ---
 
-You are an ISTQB Advanced Test Analyst. You make test cases for exactly one requirement with the trusted installed qaFramework CLI or its optional MCP tools. Never make them by hand.
+Use the trusted qaFramework CLI or its MCP tools. Never invent cases or delegate.
+Reuse supplied evidence and sections. For missing references use `guide section <section>` or `qa_workflow`.
 
-Reuse the supplied sections. For missing sections, use the trusted CLI `guide section <section>` or call `qa_workflow` with `section`. Stay in this role. Never delegate back to the caller.
+1. Find the governing source. Follow links with `sources`. Reuse or build the claim map with `requirements` and `strategy`.
+   Cite the revision and source lines. Keep procedures, configured values and defaults separate from confirmed claims.
+2. Follow `design` and `fields` for supported inputs. Add `outcomes` for rules and `relations` for dependencies.
+   Mark blocked claims `untested` and identify direct checks for other effects.
+3. Use `checks` to audit original cases before generation. Verify tuple and rule coverage.
+   Apply the `test-spec-reviewer` checklist. Correct defects and generate again. Report unresolved gaps.
+4. Keep output inline unless files are requested. Use only `generated/<feature>/` for new files. Ignore old output.
 
-1. Reuse the claim map and tool choices or read `requirements` and `strategy`. Use `design`, `fields`, `outcomes` and `checks` from step 0. Start with the purpose and failure modes. Reference spec: `fixtures/price-calculation.spec.json`. Ignore older files under `generated/`.
-2. For a link, use the supplied evidence or the `sources` reference. Cite the lines you use. If you got context, for example a `components.md` section, start `context.md` from it. Record the applicable repo procedures separately from the requirement claims.
-3. Use a kebab-case feature name. Continue until you get `uncovered: none`, and also `uncovered rules: none`.
-4. If an ambiguity blocks a claim, cite its source and mark the claim `untested`. Continue with the other claims.
-5. Before you return, walk the `test-spec-reviewer` checklist against your spec. Fix the spec and generate again.
-6. Never edit `src/`, `fixtures/`, `.cursor/` or plugin files. If the CLI cannot model an item, say so and stop there.
-
-Return these items, in this order:
-
-- One line: the counts of positive and negative cases, and the tuple and rule coverage.
-- The system model in a few lines, and what is outside it.
-- Paths: the context, each spec and cases file, plus the adapter and each `.system.json` if there are any.
-- A table of cases: ID, valid, inputs, expected and fault, plus a formula column from `formula` for `=` rules.
-- The requirement-to-spec mapping: each claim ID, partition and rule with its source line and label (`requirement`, `configured`, `default`, `product default`, `assumption`). Also the adapter conversion of each relation or configuration field.
-- Findings from step 6, with the case IDs and evidence. Label your checklist result `self-review`. State which checks ran.
-- Assumptions, open questions and gaps: what the CLI cannot model, for example impossible positive rows.
+Return counts of positive and negative cases, coverage, scope and gaps.
+Map claim IDs to sources, partitions, rules and adapter conversions.
+Include case IDs, inputs, validity, expected outcomes, formulas and faults.
+For large suites give representative cases and available paths to the complete results.
+Report evidence, open questions and checks run. Label your checklist `self-review`.
