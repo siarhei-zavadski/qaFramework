@@ -9,33 +9,28 @@ Compare simple drafts directly. Score only competing examples, troubleshooting n
 
 Use a nonnegative integer budget, positive integer costs and weights, unique block IDs and known case names. The optional `required` flag is boolean. Duplicate JSON keys are invalid.
 
-Example with illustrative word costs
+Example
 
 ```json
-{
-  "budget": 100, "unit": "words",
-  "weights": {"basic": 1, "blank": 1, "quoted": 1, "unicode": 1},
-  "blocks": [
-    {"id": "core", "required": true, "cost": 60, "covers": ["basic"]},
-    {"id": "long", "cost": 38, "covers": ["basic", "blank", "quoted"]},
-    {"id": "short", "cost": 20, "covers": ["blank", "quoted"]},
-    {"id": "names", "cost": 16, "covers": ["unicode"]}
-  ]
-}
+{"budget":100,"unit":"words","weights":{"basic":1,"blank":1,"quoted":1,"unicode":1},
+"blocks":[{"id":"core","required":true,"cost":60,"covers":["basic"]},
+{"id":"long","cost":38,"covers":["basic","blank","quoted"]},
+{"id":"short","cost":20,"covers":["blank","quoted"]},
+{"id":"names","cost":16,"covers":["unicode"]}]}
 ```
 
-Expect core, short and names at 96 words with four cases. For an infeasible core, exit 2 reports the shortfall. For invalid input, exit 1 reports the problem.
+Expect core, short and names, 96 words and four cases. Exit 2 reports core shortfalls. Exit 1 reports invalid input.
 
-## What the result means
+## Results
 
-For a fixed core and additive costs, maximize total covered weight. Count each case once, including core cases. Break ties by lower cost, then fewer blocks. Each block adds only missing cases. With fixed coverage and positive weights, this gain cannot grow as selection expands. This excludes interactions that need two separate optional blocks.
+With fixed core and additive costs, maximize covered weight, counting each case once including core cases. Prefer lower cost, then fewer blocks. Fixed coverage and positive weights make marginal gains nonincreasing. Jointly necessary options violate this model.
 
 Discard options that cannot fit beside the core or add no cases. The script reports `exact` for these searches.
 
 - Up to 16 viable options, search feasible subsets or use an equivalent shortcut.
 - For equal costs and disjoint gains, take the highest weights that fit.
 - For up to 64 options and 12 distinct new cases, keep the cheapest prefix per coverage set. Prefer fewer blocks on ties.
-- For larger searches, let `k` count the cheapest options that fit, as many as possible. Search if at most 65,536 subsets have sizes zero through `k`. These include all feasible subsets.
+- Otherwise, fit as many cheapest options as possible (`k`). Search if at most 65,536 subsets have size ≤ `k`. These include every feasible subset.
 
 Otherwise `greedy+singleton` adds feasible blocks by marginal weight per cost. It removes redundant options, refills freed space and compares the result with the best single addition. This heuristic can miss the optimum. Without Python, use the same heuristic and label it as such.
 

@@ -1,50 +1,46 @@
 # Analyzing a system repository
 
-Use a local path or an authorized reader at the requested revision. Report access gaps.
+Use a local path or authorized reader at the requested revision. Report access gaps.
 Never run, build or install from the target repo. Read templates such as `.env.example`, never a real `.env`.
-Never copy keys, passwords, tokens or connection strings with credentials.
+Never copy keys, passwords, tokens or credentialed connection strings.
 
-- Cite each technology, value and doc item by repo `file:line`, official versioned doc URL or user answer.
-  Treat unsupported items as questions. Include only detected technologies and their cases.
-- Separate versioned docs from repo settings (TTL, limits, replicas) per component.
+- Cite each technology, value and doc item by `file:line`, official versioned URL or user answer.
+  Question unsupported items. Include only detected technologies and their cases.
+- Separate versioned docs from settings per component.
   Label settings `configured, confirm as requirement` and defaults `product default, not configured in repo`.
-  Treat both as assumptions until the user confirms them.
-- Keep results inline unless the user requests files and file access is available.
-  Rebuild requested files under the caller's `generated/` each run. Use the folder name in kebab-case for `<project>`.
-  Never store analyzed system details in the qaFramework repo.
+  Assume both until user confirmation.
+- Keep results inline unless files are requested and available.
+  Rebuild files each run under the caller's `generated/`. Use the kebab-case folder name for `<project>`.
+  Never store target details in the qaFramework repo.
 
 ### 1. Inventory
 
-Read root and scoped `AGENTS.md` files, project guides, test conventions and CI workflows. In `components.md`, list applicable procedures with scope and `file:line` separately from requirement claims.
+Read root and scoped `AGENTS.md` files, guides, test conventions and CI workflows.
+In `components.md`, separate applicable procedures with scope and `file:line` from requirement claims.
 
-Search with glob and grep. For large repos, use a read-only explore subagent if available. Require `file:line` evidence.
+Use glob and grep. For large repos, use an available read-only explore subagent with `file:line` evidence.
 
-| Look in | For |
+| Source | Check |
 | --- | --- |
-| `docker-compose*`, `Dockerfile` | services, images and versions, ports, env templates |
-| k8s manifests, helm charts | replicas, probes, resources, HPA, Ingress, Services |
+| `docker-compose*`, `Dockerfile` | services, images, versions, ports, env templates |
+| k8s, helm | replicas, probes, resources, HPA, Ingress, Services |
 | terraform (`*.tf`) | load balancers, caches, databases, queues, multi-AZ |
 | nginx, HAProxy, Envoy | upstreams, timeouts, rate limits, caching, TLS |
-| dependency manifests (`package.json`, `pom.xml`, `go.mod`, ...) | Redis, Kafka, AMQP, DB drivers, HTTP frameworks |
-| app config (`application.yml`, `settings.*`, `.env.example`) | TTLs, pool sizes, retries, timeouts, flags |
-| OpenAPI or Swagger | endpoints, field types, `minLength`/`maxLength`, `enum`, required |
-| DB migrations, schemas | column types, lengths, scale, `NOT NULL`, `CHECK`, unique keys, other readers of a column |
+| dependency manifests | Redis, Kafka, AMQP, DB drivers, HTTP frameworks |
+| app config | TTLs, pool sizes, retries, timeouts, flags |
+| OpenAPI or Swagger | endpoints, types, `minLength`/`maxLength`, `enum`, required |
+| DB migrations, schemas | types, lengths, scale, `NOT NULL`, `CHECK`, unique keys, other column readers |
 
-Use OpenAPI and migrations to identify partitions. Cite any conflict with the requirement and mark unresolved outcomes as gaps.
+Derive partitions from OpenAPI and migrations. Cite requirement conflicts. Record unresolved outcomes as gaps.
 
-For files, start `generated/<project>/components.md` with a stack table of role, product, version and evidence `file:line`.
-For each component, include a section with these items.
-
-- product, version and evidence
-- trust boundary for untrusted, typed or schema-validated inputs
-- configured values with `file:line` and label
-- questions
-
-For an unknown version, record a question. In step 2 use the latest docs as an explicit assumption.
+Start requested `generated/<project>/components.md` with a stack table of role, product, version and `file:line`.
+Give each component a section with product, version, evidence, labeled settings with `file:line` and questions.
+Identify the input trust boundary (untrusted, typed or schema-validated).
+Question unknown versions. In step 2, label latest docs for these as assumptions.
 
 ### 2. Read the docs for each technology
 
-For each technology, read the official docs for the detected version and add:
+For each detected version, read official docs and add the following.
 
 ```markdown
 #### Docs: <product> <version>
@@ -54,36 +50,37 @@ For each technology, read the official docs for the detected version and add:
 - Gap: <what the CLI can't model: sequences, timing, execution>
 ```
 
-Drop each Dimension, Failure mode or Question that has no source. If normal traffic fires a mechanism without its trigger, the mechanism is the primary failure mode. The trigger is then a separate failure mode ([design](design.md) step 0, failure chain).
+Drop unsourced dimensions, failure modes and questions.
+If normal traffic activates the mechanism without its trigger, list the mechanism as primary and the trigger separately.
+See [design](design.md) step 0, failure chain.
 
 ### 3. Design tests for each component
 
 Use [strategy](strategy.md) for direct checks. For each component with input domains, use one `test-case-designer`.
 Supply the component section, applicable procedures and feature `<project>/<component>`.
-Without subagents, follow [design](design.md) for each component in turn.
-For files, use `generated/<project>/<component>/`. Select applicable patterns.
+Without subagents, follow [design](design.md) per component in turn.
+For files, use `generated/<project>/<component>/`.
 
-1. **Scenario parameters as inputs**. A fixed script ("write, wait `d` ms, read from a replica") is one case. Open-ended sequences are gaps.
-2. **Fix one side of a comparison** ("age vs TTL"). Assume the constant from `components.md`. Model the other side as bands at TTL-1, TTL and TTL+1. Use one spec per configuration.
-3. **Small cross domains** (W and R with N = 3). List combinations as rules.
-4. **A single transition** is a decision table over reachable configurations ([design](design.md) step 2). Sequences are gaps.
-5. **Computed values** (availability, capacity, traffic share) are `=` formulas. Threshold outcomes are literal rules.
-6. **Shared negative sets**: put injection strings, malformed names and oversized inputs in `invalid`, with one fault for each case. For string length limits, see step 2 of [design](design.md).
-7. **Simultaneous expiry**. A bulk start, restart or shared notice sets a common timeout, TTL or lease.
-   Vary the item count and expiry window. Record the cost per expiry, such as a persisted or replicated write.
+1. Model scenario parameters as inputs. A fixed script is one case. Open sequences are gaps.
+2. Fix one comparison side from `components.md` as an assumption. Model bands at TTL-1, TTL and TTL+1 per configuration spec.
+3. For small cross domains, list combinations as rules.
+4. Model one transition over reachable configurations with a decision table ([design](design.md) step 2). Report sequences as gaps.
+5. Use `=` formulas for computed values and literal rules for thresholds.
+6. Put injection strings, malformed names and oversized inputs in `invalid` with one fault per case.
+   For string lengths, see [design](design.md) step 2.
+7. For simultaneous expiry after bulk starts, restarts or shared notices, vary item count and expiry window.
+   Record cost per timeout, TTL or lease expiry, including replication.
 
 Use `when` for equality with a label or list of alternatives. The engine cannot model comparisons, `pow`, `mod`, time or sequences.
 
 ### 4. Review
 
-Run `test-spec-reviewer` on each spec with the requirement and component context. Without subagents, use `.cursor/agents/test-spec-reviewer.md` or MCP section `review` and label the result `self-review`. On `revise`, fix the spec and generate again.
+Run `test-spec-reviewer` per spec with the requirement and component context.
+Without subagents, use `.cursor/agents/test-spec-reviewer.md` or MCP section `review` and label the result `self-review`.
+On `revise`, fix the spec and generate again.
 
 ### 5. Report
 
-Follow step 6 of [checks](checks.md) across components. Sort findings by severity and identify each affected claim, component and case.
-Report system execution as `not run` for this read-only review. Include:
-
-- the stack table and the `components.md` path
-- for each component, the cases and the paths
-- each `configured` and `product default` value to confirm, with its source
-- the questions and gaps
+Follow [checks](checks.md) step 6 across components. Sort findings by severity. Identify each affected claim, component and case.
+Report system execution as `not run`. Include the stack table, `components.md` path, cases and paths per component, questions and gaps.
+List each `configured` and `product default` value to confirm with its source.

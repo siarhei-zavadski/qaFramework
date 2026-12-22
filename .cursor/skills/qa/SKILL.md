@@ -12,12 +12,12 @@ Run target code only with explicit consent. Keep repo inventory read-only.
 2. Follow each `instruction`. Send `{"step":"<next>","token":"<token>","data":{...}}` with the latest token. Wait for replies. Reuse the token on error.
 3. Only `status:complete` permits a final review. It confirms order only. Without tools or if interrupted, report incomplete work and gaps.
 
-Read sections once via links, CLI `guide section <name>` or MCP `qa_workflow` with `section`.
+Read sections once via links, `guide section <name>` or `qa_workflow` with `section`.
 
 Identify workspace, revision and authorized readers. Read [sources](references/sources.md) and [requirements](references/requirements.md).
 Follow linked tickets, acceptance criteria and applicable contracts. Map effects, exceptions and dependencies.
 Without an independent contract, assess only case quality and static findings.
-For analysis alone, report claims, risks and gaps, then stop.
+For analysis alone report claims, risks and gaps, then stop.
 
 ## Target repo instructions
 
@@ -38,7 +38,7 @@ For cases, trace or negativeBase inspect full output. Report inline unless asked
 ## Report
 
 Use `test-spec-reviewer` for new or changed specs and `change-judge` last for changes.
-Without subagents, mark completed checklists `self-review`.
+Without subagents, label completed checklists `self-review`.
 For missing checklists report `review not run`. Keep the gap open.
 
 Seek missed faults, adjacent values and missing effects. Use `retry` for a distinct check or name the gap.

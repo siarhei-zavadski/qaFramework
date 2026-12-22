@@ -1,4 +1,7 @@
-"""Replay frozen o200k_base costs and check the selected files. Run from a full clone.
+"""Replay the historical per-file experiment at 28c7b91.
+
+For the current aggregate experiment, run python3 bench/replay_sweep.py.
+Replay frozen o200k_base costs and check the selected files. Run from a full clone.
 
 Use python3 bench/replay_instructions.py --inputs to print the exact selector
 requests. The fixture records line ranges against a commit, with inclusive ends.
@@ -65,7 +68,10 @@ def replay(row, base, inputs, counts):
         require((original in selected) != (compact in selected), path)
         result.extend((gap, text if original in selected else short))
     assembled = "".join(result) + tail
-    require(assembled == (ROOT / path).read_text(), path)
+    historical = subprocess.check_output(
+        ["git", "show", "905eb62c1c29c9b23c52ded8abadc8e26505b274:" + path], cwd=ROOT
+    ).decode()
+    require(assembled == historical, path)
     require(row["after"] <= row["target"] and answer["cost"] <= row["budget"], path)
     counts.append((assembled, row["after"]))
     if not inputs:

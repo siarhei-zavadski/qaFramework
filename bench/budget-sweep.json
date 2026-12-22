@@ -1,0 +1,302 @@
+{
+  "main": "8ae7225433868f9b5d9efb52e27abec6e0fc1dbf",
+  "branchBase": "28c7b9163fc104b5d7844d0d0bbd398883e3f38b",
+  "tokenizer": "js-tiktoken@1.0.21 o200k_base",
+  "baseline": 16935,
+  "applied": "90",
+  "guideOrder": [
+    "auto",
+    "design",
+    "repo",
+    "change"
+  ],
+  "baselineMetrics": {
+    "commonTokens": 16015,
+    "guideTokens": [
+      586,
+      9582,
+      11118,
+      12731
+    ],
+    "promptTokens": 10011,
+    "responseTokens": 735,
+    "decisions": 8,
+    "quality": 24,
+    "lost": []
+  },
+  "weights": {
+    "ci": 5,
+    "style": 5,
+    "price": 5,
+    "scope": 5,
+    "migration": 5,
+    "patch": 5,
+    "access": 5,
+    "spec": 5,
+    "annuity": 1,
+    "tuple-counts": 1,
+    "mcp-limits": 1,
+    "file-validation": 1,
+    "field-extension": 1,
+    "mcp-coverage": 1
+  },
+  "probes": {
+    "annuity": [
+      "AGENTS.md",
+      "12th",
+      "4,744",
+      "5,315,415,000"
+    ],
+    "tuple-counts": [
+      "AGENTS.md",
+      "19,000",
+      "1,140,000"
+    ],
+    "mcp-limits": [
+      "AGENTS.md",
+      "100,000",
+      "120 s"
+    ],
+    "file-validation": [
+      ".cursor/rules/typescript-style.mdc",
+      "parseSpec(readJson(file))"
+    ],
+    "field-extension": [
+      ".cursor/rules/typescript-style.mdc",
+      "minKey",
+      "maxKey",
+      "floor",
+      "toValue",
+      "toPoint",
+      "defaultInvalid"
+    ],
+    "mcp-coverage": [
+      ".cursor/skills/qa/references/checks.md",
+      "uncovered (exit 1)"
+    ]
+  },
+  "candidates": {
+    "70": {
+      "commonTokens": 10339,
+      "guideTokens": [
+        541,
+        6434,
+        7214,
+        8443
+      ],
+      "promptTokens": 7006,
+      "responseTokens": 669,
+      "decisions": 8,
+      "quality": 24,
+      "lost": [
+        "annuity",
+        "tuple-counts",
+        "mcp-limits",
+        "file-validation",
+        "field-extension",
+        "mcp-coverage"
+      ],
+      "tokens": [
+        94,
+        505,
+        348,
+        503,
+        437,
+        218,
+        455,
+        345,
+        613,
+        816,
+        1035,
+        543,
+        475,
+        345,
+        486,
+        756,
+        767,
+        375,
+        398,
+        434,
+        576,
+        827,
+        438
+      ]
+    },
+    "80": {
+      "commonTokens": 12053,
+      "guideTokens": [
+        562,
+        7354,
+        8421,
+        9711
+      ],
+      "promptTokens": 7583,
+      "responseTokens": 683,
+      "decisions": 8,
+      "quality": 24,
+      "lost": [
+        "annuity",
+        "tuple-counts",
+        "file-validation"
+      ],
+      "tokens": [
+        94,
+        505,
+        348,
+        503,
+        498,
+        270,
+        550,
+        395,
+        697,
+        816,
+        1163,
+        553,
+        706,
+        479,
+        543,
+        1000,
+        1054,
+        375,
+        398,
+        434,
+        600,
+        904,
+        618
+      ]
+    },
+    "90": {
+      "commonTokens": 13624,
+      "guideTokens": [
+        562,
+        8254,
+        9428,
+        10862
+      ],
+      "promptTokens": 8273,
+      "responseTokens": 669,
+      "decisions": 8,
+      "quality": 24,
+      "lost": [],
+      "tokens": [
+        94,
+        614,
+        388,
+        517,
+        518,
+        271,
+        614,
+        440,
+        784,
+        951,
+        1306,
+        643,
+        886,
+        658,
+        553,
+        1149,
+        1161,
+        428,
+        408,
+        456,
+        603,
+        1110,
+        685
+      ]
+    }
+  },
+  "files": {
+    ".agents/skills/optimize-instructions/agents/openai.yaml": {
+      "tokens": 94,
+      "sha256": "c32c90b6c1ff3949d26d28962ed2a6ebb4b64e09e24d982adb3728fcde36a0a8"
+    },
+    ".agents/skills/optimize-instructions/references/budget.md": {
+      "tokens": 614,
+      "sha256": "10b887a75c8d111c60530a623d25b12349d1a92a120881775887030860ca65b3"
+    },
+    ".agents/skills/optimize-instructions/references/checks.md": {
+      "tokens": 388,
+      "sha256": "616d63c5c6742ee3c36a4b1d4ef08e6893642fa1240652e5c90989819794224e"
+    },
+    ".agents/skills/optimize-instructions/SKILL.md": {
+      "tokens": 517,
+      "sha256": "c93cf98e5ffcecce108a447eef517e42ce35f9bbeaa71db2dceeeb2004288f5e"
+    },
+    ".cursor/agents/change-judge.md": {
+      "tokens": 518,
+      "sha256": "cf936236379f9aa2f24d32ccb4cecd82f501107b05ac4af61699c66d4562055c"
+    },
+    ".cursor/agents/test-case-designer.md": {
+      "tokens": 271,
+      "sha256": "3a47c67c39a6372581726f6160ddd20cfed98082fcb01e8e8e9f3f448414118b"
+    },
+    ".cursor/agents/test-spec-reviewer.md": {
+      "tokens": 614,
+      "sha256": "60a2794a2b906c26a8553d5da5df90c550766d6217faaa325660e18d9e4d751a"
+    },
+    ".cursor/rules/typescript-style.mdc": {
+      "tokens": 440,
+      "sha256": "698fb9694f63d38deb258dae1c36c779307fdf1a1e2257df7aa228ff87d6a62b"
+    },
+    ".cursor/rules/writing-ste.mdc": {
+      "tokens": 784,
+      "sha256": "ba597d209c21ad5ba30e1a7e76dc244a07a74f498e827a6923bf237e6b1e8b72"
+    },
+    ".cursor/skills/qa/references/change.md": {
+      "tokens": 951,
+      "sha256": "97f7623789c4bbe8942bfe41483b5bf8660ba66c5fb9ac3ecaad6fea8d68321f"
+    },
+    ".cursor/skills/qa/references/checks.md": {
+      "tokens": 1306,
+      "sha256": "f7ef703ee8ed766573853ff1a9edd401180154adc07a70fb4e5cc1f72ba7dc49"
+    },
+    ".cursor/skills/qa/references/design.md": {
+      "tokens": 643,
+      "sha256": "d42f38bfa4024f9d3f0cfbc48cd71e92bf4dee5e00b43fb67a1a47cc5fa4114d"
+    },
+    ".cursor/skills/qa/references/fields.md": {
+      "tokens": 886,
+      "sha256": "77a108a5447519211d416232881fb81e3a6aa4c68988df07ce01aa74c80657a0"
+    },
+    ".cursor/skills/qa/references/outcomes.md": {
+      "tokens": 658,
+      "sha256": "d4370d0c9cf8562a86185249b9c20ae8abba3cd684216d1fcd5598ecc806cc6a"
+    },
+    ".cursor/skills/qa/references/plan.md": {
+      "tokens": 553,
+      "sha256": "f895dca68226fd9ede6ef0641a4932985fb139ee1da8ae1b525f73232e97a9d6"
+    },
+    ".cursor/skills/qa/references/relations.md": {
+      "tokens": 1149,
+      "sha256": "9865689131855aa6dc2a70d2409ec1bdb7cc3966091d814e44bde5040b44f690"
+    },
+    ".cursor/skills/qa/references/repo.md": {
+      "tokens": 1161,
+      "sha256": "1499a9825e9bb867a1259ab8e933b10d2038f2271673a4968649d6691a1157e2"
+    },
+    ".cursor/skills/qa/references/requirements.md": {
+      "tokens": 428,
+      "sha256": "0f0bb96de8ea7abc0007a7e6878712b327d20f118ee3a94603129071caf3e8de"
+    },
+    ".cursor/skills/qa/references/sources.md": {
+      "tokens": 408,
+      "sha256": "bd2bd186d7be1ab591c8c8b8d264d638bc9cf777f86e0f1b59a1c02823421994"
+    },
+    ".cursor/skills/qa/references/strategy.md": {
+      "tokens": 456,
+      "sha256": "dc9a1ea3c167892f6083e0e2c7ce571980b24884264c021e8edfedda93a381d5"
+    },
+    ".cursor/skills/qa/SKILL.md": {
+      "tokens": 603,
+      "sha256": "51812bab8e183dce6be0385875428a2275a149977077d02f9406f65a4dcf8352"
+    },
+    "AGENTS.md": {
+      "tokens": 1110,
+      "sha256": "1c7f8e2ecaf8e17f2281f76d827e65b698e6d5d003f97fae721571c9716a6a0b"
+    },
+    "docs/project-layout.md": {
+      "tokens": 685,
+      "sha256": "dd633b3f5ff5684dcf7dfddcd7e42df5a144c56191ea40acdeb7f26db0e9223c"
+    }
+  }
+}
