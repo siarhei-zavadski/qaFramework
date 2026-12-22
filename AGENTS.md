@@ -1,88 +1,73 @@
 # qaFramework
 
-A TypeScript CLI with zero dependencies. It turns a requirement into test cases with BVA, EP, pairwise or t-wise combination and decision-table rules. Node 22.18 or later runs the `.ts` files directly, so there is no build step.
+This TypeScript CLI generates BVA, EP, pairwise, t-wise and decision table cases from requirements.
+Node 22.18+ runs `.ts` directly. No build or dependencies.
 
 ## Routing
 
-For QA, use the single [qa skill](.cursor/skills/qa/SKILL.md).
-For reviews, start `qa_workflow` with `{"step":"start"}` or keep a `qa-framework review` process open.
-Submit the requested evidence with each new token. Report completion only after the final step.
+Start all QA only through the [qa skill](.cursor/skills/qa/SKILL.md).
+Review with `qa_workflow` with `{"step":"start"}` or an open `qa-framework review`.
+Submit requested evidence per new token. Report completion only after the last step.
 
-Find the governing requirements first. Follow linked criteria and inspect base contracts for each change.
-Load each reference only when needed. Reuse the claim map through the final review.
-Apply scoped project procedures and identify the source of each requirement.
-Choose tools by the behavior and the evidence they can provide.
+1. Find requirements, linked criteria and each change's base contracts.
+2. Apply scoped procedures. Keep the claim map with sources per claim through final review.
+3. Load references on demand. Select checks and tools by behavior and evidence for any tracker.
+4. Check input domains via `qa_check` or trusted CLI. Check other effects directly.
+   Never invent a spec format, cases or observations. Run target code only with consent.
+5. Report findings, untested claims, gaps and evidence. Without subagents, label checklist results `self-review`.
 
-Never invent a spec format, cases or observations. Use `qa_check` or the trusted CLI for input domains.
-Use direct checks for other behavior. Run target code only with consent.
-Report findings, untested claims and gaps with evidence. Without subagents, label checklist results `self-review`.
+Reference spec: `fixtures/price-calculation.spec.json`.
+Keep disposable output in the caller's ignored `generated/`. Never copy old output.
+Never track analyzed systems' names, hosts, tickets, config or notes.
 
-File output goes to the `generated/` folder of the caller. Git ignores that folder, and its files are disposable. Old files in it can use old formats, so never copy them. The repo is project-agnostic: never write the names, hosts, tickets, config or notes of an analyzed system into tracked files. Reference spec: `fixtures/price-calculation.spec.json`.
+## Locate the change
 
-## Layout
+For modules, public imports, tools and installation, see the [project layout](docs/project-layout.md).
+Edit AI instructions with `.agents/skills/optimize-instructions/`. Keep it outside the QA plugin.
+Edit the QA skill and agents in `.cursor/`. `.claude/` uses symlinks.
 
-| Path | Purpose |
-| --- | --- |
-| `src/model/` | Scalar values, field types, formulas and spec validation in memory |
-| `src/design/` | EP and BVA samples, tuples, rules, generation and negative cases |
-| `src/cli/` | CLI options, file access, coverage reports and the local JS adapter |
-| `src/bva.ts`, `src/ep.ts`, `src/pairwise.ts` | Public commands and exports. Keep `--adapter` in the trusted CLI only. |
-| `src/spec.ts`, `src/formula.ts`, `src/rules.ts`, `src/tuples.ts` | Public imports for existing callers |
-| `src/mcp.ts` | Stdio MCP server with the `qa` prompt, `qa_workflow`, `qa_plan`, `qa_check`, `bva`, `ep` and `pairwise`. File paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
-| `src/mcp/` | Tool schemas, path checks, worker processes and response limits |
-| `src/guide.ts`, `src/workflow.ts`, `src/plan.ts` | QA guide, CLI commands and public imports |
-| `src/qa/` | Ordered review sessions, claim inventory, evidence, coverage, audits and comparisons |
-| `src/evaluate.ts`, `evals/` | Offline requests and scoring for model comparisons |
-| `src/check.ts`, `tests/` | Run all tests with `npm test` or one group with `npm test -- qa`. |
-| `fixtures/` | Tracked acceptance data: test-design.org exercises and adapter examples |
-| `spec.example.json` | Minimal spec for the self-check |
-| `.cursor/skills/`, `.cursor/agents/` | The single qa skill, its references and the agents `test-case-designer`, `test-spec-reviewer` and `change-judge` |
-| `.cursor/rules/typescript-style.mdc` | Code style for `tests/**/*.ts`, `src/**/*.ts` and `installer/*.mjs` |
-| `.cursor/rules/writing-ste.mdc` | STE rules and glossary for the docs, skills, agents and rules |
-| `.cursor-plugin/plugin.json`, `mcp.json` | Cursor plugin manifest |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skill, agents by file, inline MCP server) and its marketplace with one plugin |
-| `.claude/skills`, `.claude/agents` | Symlinks to `.cursor/` for Claude Code use in this repo |
-| `installer/` | `qa-framework.mjs` selects `setup.mjs` for installation or `portable.mjs` for `mcp`, `guide`, `review`, `plan` and `check`. Keep the runtime file list current. Use plain `.mjs` because Node refuses type stripping under `node_modules`. |
-| `installer/detect.mjs`, `installer/plan*.mjs` | Read host state and plan the steps for Claude Code and Cursor. |
-| `installer/execute.mjs`, `installer/verify.mjs`, `installer/doctor.mjs` | Apply steps, check the installed workers before cleanup and diagnose problems. |
+- Write STE docs per `.cursor/rules/writing-ste.mdc`.
+- Use `.cursor/rules/typescript-style.mdc` for source, tests and installer.
+- Reserve `--adapter` for trusted CLI. Restrict MCP paths to `cwd` or `fixtures/` and `out` to `generated/` `.json` files.
+- Use plain installer `.mjs`. Node rejects type stripping under `node_modules`.
 
 ## Design rules
 
-- Keep one QA entry. Choose checks from the behavior and evidence, even when the source is a new tracker.
-- Keep the model independent of the CLI and MCP. Design functions use the model. QA functions use both.
-- Put each rule in one function. In tests, calculate expected values independently.
-- Start with a function that takes data and returns a result. Add a shared interface when two implementations need it.
-- Treat a missing value and an explicit `null` separately. Keep source claims, test assertions and observations separate.
-- Audit supplied cases before generating new ones. A generated case cannot close a gap in the supplied suite.
-- Keep planning separate from writes. Verify the installed workers before removing old links.
-- When you add a runtime module, update `installer/portable.mjs` and run `npm test -- contracts`.
-- Keep `qaRuntimeLayout` in `package.json`. It distinguishes the modular package from cached copies of the flat 0.5.4 release.
+- Keep the model independent of CLI and MCP. Design uses the model. QA uses both.
+- Use one function per rule and independent expected value calculations.
+- Start with a data-to-result function. Share interfaces when two implementations need them.
+- Distinguish missing from `null`. Separate source claims, test assertions and observations.
+- Audit supplied cases first. Generation cannot close supplied suite gaps.
+- Plan separately from writes. Verify installed workers before old link removal.
+- For new runtime modules, update `installer/portable.mjs`. Run `npm test -- contracts`.
+- Keep `qaRuntimeLayout` in `package.json` to distinguish modular packages from cached flat 0.5.4.
 
-## Commands
+## Checks and releases
 
-Run `npm run format`, then `npm test`, `npm run typecheck` and `npm run format:check`. All three must pass before a change is done. `npm run setup -- doctor` checks the installed plugin in Claude Code and Cursor.
+Run `npm run format` first. Then pass `npm test`, `npm run typecheck` and `npm run format:check`. `npm run setup -- doctor` checks Claude Code and Cursor installs.
 
-Write docs in STE. See `.cursor/rules/writing-ste.mdc`.
+- Register new agents in `.claude-plugin/plugin.json` under `agents`.
+- Match `name` and `description` across both `plugin.json` files and the versionless `marketplace.json` entry.
+- Match versions in both plugin manifests, `package.json` and `src/version.ts`. Increase versions each release for GitHub cache refresh.
+- Marketplace `siarhei-zavadski`, install ID `qa-framework@siarhei-zavadski`.
 
-Add each new agent to `agents` in `.claude-plugin/plugin.json`, or the self-check fails. Keep `name` and `description` the same in the two `plugin.json` files and in the `marketplace.json` entry. Match the version in both plugin manifests, `package.json` and `src/version.ts`. Never add a version to the marketplace entry. Increase it for each release, because GitHub installs keep the cached copy until it changes. The marketplace name is `siarhei-zavadski`, and the install ID is `qa-framework@siarhei-zavadski`.
+Never add:
 
-Never add these items:
+- root `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`. Each hides `AGENTS.md`. Root `CLAUDE.md` fails `claude plugin validate --strict`.
+- root `.mcp.json` (broken project server).
+- top-level `bin/` (Claude Code Bash `PATH`, claude.ai rejection).
+- `dependencies`, or a `build`, `prepare`, `prepack`, `preinstall`, `install` or `postinstall` script in `package.json`. These trigger `npx github:` devDependencies.
 
-- a root `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`. Each one stops Claude Code from reading `AGENTS.md`. A root `CLAUDE.md` also fails `claude plugin validate --strict`.
-- a root `.mcp.json`. It will load here as a broken project server.
-- a top-level `bin/`. Claude Code puts it on the Bash `PATH`, and claude.ai rejects the plugin.
-- `dependencies`, or a `build`, `prepare`, `prepack`, `preinstall`, `install` or `postinstall` script in `package.json`. They make `npx github:` install the devDependencies.
+Validate with `claude plugin validate .claude-plugin/marketplace.json --strict` and `claude plugin validate .claude-plugin/plugin.json --strict`. Never validate `.claude`. Symlinks cause exit 1.
 
-Validate with `claude plugin validate .claude-plugin/marketplace.json --strict` and `claude plugin validate .claude-plugin/plugin.json --strict`. Never validate `.claude`, because it exits with code 1 on the symlinked folders. Sessions do follow those symlinks.
-
-In Claude Code, only `disallowedTools: Write, Edit, NotebookEdit` and their instructions make `test-spec-reviewer` and `change-judge` read-only. They keep Bash, so this is not a sandbox guarantee.
+In Claude Code, only `disallowedTools: Write, Edit, NotebookEdit` and their instructions make `test-spec-reviewer` and `change-judge` read-only. Bash remains available without sandbox guarantees.
 
 ## Known limits
 
-The `design` and `relations` references give the limits for relations, state, formulas, string lengths and negative masking. Other limits:
+See `design` and `relations` for limits on relations, state, formulas, string lengths and negative masking.
 
-- Not supported at all: generated event sequences, timing and races. An expected trace for a sequence needs a second implementation. List them as gaps.
-- 12 significant digits: a result that is short of a half step by less than the 12th digit still rounds up. This occurs in 4,744 of 5,315,415,000 annuity rows.
-- Use optional `claimIds` on decision rules and keep the full mapping for claims outside the rules. The tool is not qualified or validated for any standard.
-- The tool accepts up to 1,000,000 tuples before it applies `exclude`. For 20 fields with 10 values each, strength 2 gives 19,000 tuples. Strength 3 gives 1,140,000 tuples and exceeds the limit.
-- A very large `maxLength` (1048576) gives megabytes of JSON, so pass `out`. MCP stdout and stderr each stop at 100,000 characters. Runs over 120 s are stopped.
+- Report unsupported event sequence generation, timing and races as gaps. Expected traces need a second implementation.
+- At 12 significant digits, results less than a 12th digit below a half step still round up. This affects 4,744 of 5,315,415,000 annuity rows.
+- Use optional decision rule `claimIds`. Keep full mappings for other claims. No standard qualification or validation.
+- Limit tuples to 1,000,000 before `exclude`. For 20 fields of 10 values, strength 2 gives 19,000 tuples and 3 gives 1,140,000.
+- For large `maxLength` (1048576), use `out`. MCP limits stdout and stderr to 100,000 characters each and runs to 120 s.

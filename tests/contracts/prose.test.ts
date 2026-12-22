@@ -97,6 +97,7 @@ const steFiles = [
   'README.md',
   'docs/handoff.md',
   'docs/coverage.md',
+  'docs/project-layout.md',
   'AGENTS.md',
   'evals/qa.md',
   ...readdirSync('.cursor/skills')

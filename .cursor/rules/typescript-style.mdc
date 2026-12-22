@@ -1,26 +1,26 @@
 ---
-description: Google TypeScript style and extension conventions for the qaFramework CLI source and installer
+description: Google TypeScript style and extensions for qaFramework source, tests and installer
 globs: src/**/*.ts, tests/**/*.ts, installer/*.mjs
 alwaysApply: false
 ---
 
-# TypeScript conventions (Google TS style guide)
+# TypeScript
 
-Follow https://google.github.io/styleguide/tsguide.html. Prettier (`gts`, `.prettierrc.json`) controls the format through `npm run format`.
+Follow https://google.github.io/styleguide/tsguide.html. Format with `npm run format` (Prettier, `gts`, `.prettierrc.json`).
 
-- Use `interface` for object shapes. Use `type` only for unions, `Record` types and tuples.
-- Write top-level functions as `function` declarations. Declare one variable in each declaration. Do not nest ternary operators.
-- Use descriptive names. Use a single-letter name only in a scope of 10 lines or fewer.
-- Do not use `as` or `!` without a runtime check. Parsed JSON is `unknown` until a type guard validates it: `parseSpec(readJson(file))`, never `JSON.parse(text) as Spec`.
-- Write JSDoc on exports that are not obvious, and one `@fileoverview` in each file. Do not put types in JSDoc.
-- Use named exports only. Use `.ts` in relative imports and `node:` for built-in modules.
-- Errors: `throw new Error('<field|rule>: <reason>')`. A CLI wraps `main` in `run()`, which prints `error: <message>` and exits with code 1.
-- Do not add runtime dependencies. Mark a shortcut with a `ponytail:` comment that names the ceiling and the upgrade path.
-- `installer/*.mjs` is plain JS, because `npx` runs it from `node_modules`, where Node refuses `.ts`. JSDoc types are permitted only there, and `tsc` checks them through `checkJs`.
+- Use `interface` for objects and `type` only for unions, `Record` and tuples.
+- Use top-level `function`, separate declarations and no nested ternaries.
+- Use descriptive names. Limit single letters to scopes of at most 10 lines.
+- Check `as` and `!` at runtime. Keep JSON `unknown` until type guard validation. Use `parseSpec(readJson(file))`, never `JSON.parse(text) as Spec`.
+- Add one `@fileoverview` per file and JSDoc for non-obvious exports.
+- Use only named exports, relative `.ts` imports and `node:` built-ins.
+- Use `throw new Error('<field|rule>: <reason>')`. Wrap CLI `main` in `run()`. On error print `error: <message>` and exit 1.
+- No runtime dependencies. Document shortcut limits and upgrade paths in `ponytail:` comments.
+- Allow JSDoc types only in plain JS `installer/*.mjs` with `tsc` `checkJs`.
 
 # Extending
 
-- Field type: add one `FIELD_TYPES` entry in `src/model/spec.ts` with `minKey`, `maxKey`, `floor`, `toValue`, `toPoint` and `defaultInvalid`. BVA, EP, pairwise and rules need no change.
-- Formula function: add one `FUNCTIONS` entry in `src/model/formula.ts`.
-- Technique: return a `Result` from `src/design/<technique>.ts`. Keep the CLI in `src/<technique>.ts`, as in `src/bva.ts`. Also add a `TOOLS` entry in `src/mcp/tools.ts`.
-- Each new behavior: add a focused test in `tests/`, and update the spec docs of the skill in the same change.
+- Field type: add one `FIELD_TYPES` entry to `src/model/spec.ts` with `minKey`, `maxKey`, `floor`, `toValue`, `toPoint` and `defaultInvalid`. BVA, EP, pairwise and rules need no change.
+- Formula function: one `FUNCTIONS` entry in `src/model/formula.ts`.
+- Technique: return `Result` from `src/design/<technique>.ts`. CLI: `src/<technique>.ts`, as in `src/bva.ts`. Add a `TOOLS` entry in `src/mcp/tools.ts`.
+- Include a focused `tests/` test and skill spec updates per new behavior.

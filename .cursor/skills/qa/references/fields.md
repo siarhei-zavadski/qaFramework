@@ -1,31 +1,38 @@
-### 2. Model every input as partitions
+### 2. Input partitions
 
-Write `generated/<feature>/spec.json` as `{"strength"?: 2, "fields": [...], "rules"?: [...], "exclude"?: [...]}`. An unknown key at any level fails, and the error gives the permitted keys. A field is a list of partitions, equivalence classes that the requirement treats alike:
+Use inline specs or requested `generated/<feature>/spec.json` with `{"strength"?: 2, "fields": [...], "rules"?: [...], "exclude"?: [...]}`. Unknown keys fail everywhere. Errors list permitted keys. Partition values the requirement treats alike.
+Use `name`, `type` and `partitions` for each partitioned field.
 
-```json
-{"name": "price", "type": "number", "step": 0.1, "partitions": [{"label": "low", "min": 0, "max": 100}, {"label": "mid", "min": 100.1, "max": 199.9}, {"label": "high", "min": 200}]}
-```
+- Use `min` and `max` for `number`, `minLength` and `maxLength` for `string`, only sets for `enum`.
+  All permit sets `{"label", "values": [...]}`. Cases use only the first value.
+  Partition each required case value separately. Include all mapping, switch and reject values.
+  Keep values with empty derived pairs or attributes. Report empty attributes as gaps. Never infer outcomes.
+- **Shorthand**. `{"type": "number", "min": 18, "max": 65}` gives one valid range.
+  `{"type": "enum", "values": ["PL", "DE"]}` gives one partition per value.
+- Use multiples of the smallest meaningful `step` (1, 0.01 for money, 0.1 kg).
+  Bounds include endpoints. Shift exclusive bounds one step inward. At 0.1, "exceeds 100" gives `min: 100.1`.
+  Omit open bounds.
+- Automatic invalid partitions cover outer values and gaps (`below`, `above`, `gap:<a>:<b>`). Add partitions to accept them.
+- Always test negatives. Keep automatic partitions and default `invalid` values.
+  For unspecified rejection, keep `expected: invalid` and ask "rejection behavior not specified".
+  For each exception, cite step 1 evidence inline or in the requested `context.md`. Omit only faults the input cannot receive.
+  - For checkboxes or fixed dropdowns, omit both defaults.
+  - Use `"invalid": []` only for enforced types, wrong types with named rejection rules in set partitions, or pinned fields tested elsewhere.
+    Caller types or a validated schema must enforce the type. Another spec must test pinned field faults.
+  - For `"autoInvalid": false`, also require upstream range enforcement (schema `minimum` or `maximum`, an enum) or a relation field.
+- `valid: false` expects only `invalid`. For named rejections (`rejected:too-long`, `declined`), use valid partitions with literal rules.
+- **`invalid`** lists wrong types or formats. Defaults are `["abc", null]` for `number`, `[null]` for `string` and `["__invalid__"]` for `enum`. Add implied domain values (off-step `0.015` at step 0.01).
+  - With `minLength` or `maxLength`, exclude strings from `invalid` and sets. Length partitions cover all strings. The tool repeats `x` and covers oversize strings in `above`.
+  - Use a separate field or spec without lengths for format and injection strings.
 
-- **Types**: `number` uses `min` and `max`. `string` uses `minLength` and `maxLength`. `enum` has value sets only. Each type can have a set partition `{"label", "values": [...]}`. Cases use only the first value of a set partition, so put values that each need a case into their own partitions. Give each value that the code names in a mapping, a switch or a reject list its own partition. Do not remove a value because a derived pair or attribute is empty. Record the empty attribute as a gap, not as an expected outcome. Shorthand: `{"type": "number", "min": 18, "max": 65}` is one valid range. `{"type": "enum", "values": ["PL", "DE"]}` is one partition for each value.
-- **Bounds are inclusive**: exclusive wording moves the bound one step. At step 0.1, "exceeds 100" is `min: 100.1`. A missing `min` or `max` is open-ended. `step` is the smallest meaningful increment (1, 0.01 for money, 0.1 kg). Bounds are multiples of it.
-- **Auto invalid partitions** fill gaps and the outer sides: `below`, `above`, `gap:<a>:<b>`. To make such values valid, add a partition.
-- **Always test negatives**, even if the requirement is silent. Keep the auto partitions and the default `invalid` values. If the requirement does not specify the rejection, keep `expected: invalid` and add the open question "rejection behavior not specified". Drop them only where step 1 shows that the input cannot have such values. Cite the evidence in `context.md`:
-  - A checkbox or a fixed dropdown drops both.
-  - `"invalid": []` is permitted for a type that the caller's types or a validated schema guarantee. It is also permitted for wrong-type values modeled as set partitions with named rejection rules, and for a pinned field whose faults another spec tests.
-  - `"autoInvalid": false` also needs the range enforced upstream (schema `minimum` or `maximum`, an enum) or a relation field.
-- **`valid: false`** marks a declared class as invalid (`{"label": "tooLong", "minLength": 65, "valid": false}`). Its cases expect only `invalid`. A rejection that the requirement names (`rejected:too-long`, `declined`) is a valid partition with a literal rule.
-- **`invalid`** lists wrong-type or wrong-format values. The defaults are `["abc", null]` for `number`, `[null]` for `string` and `["__invalid__"]` for `enum`. Add the domain values that the requirement implies (off-step `0.015` at step 0.01).
-  - A string with `minLength` or `maxLength` cannot have strings in `invalid` or set values. Each one falls in a length partition, generated values are `x` repeated, and oversize values are already `above`.
-  - Put format and injection strings on a separate field or spec without lengths.
-
-- **Wording**:
-  - Each band or tier is one range.
-  - A yes or no flag is an `enum` with `values: [true]` and `values: [false]`.
-  - Values that are alike share a set partition: `{"label": "eu", "values": ["PL", "DE"]}`.
-  - Format and checksum rules (email, IBAN) are set partitions on an `enum` or a `string` without lengths. Use one value for each format class, valid and invalid. For a checksum, use a published valid sample and that sample with one character changed.
-  - Dates are `number` in the rule's unit, as an assumption.
-  - A quantity that cannot be negative starts at `min: 0`.
-  - UI limits not in the text (HTML `min`, `max`) are an open question, not a bound.
+- Apply these mappings.
+  - Use one range per band or tier.
+  - Use `enum` flags with `values: [true]` and `values: [false]`.
+  - Group equivalent values in sets like `{"label": "eu", "values": ["PL", "DE"]}`.
+  - For formats and checksums, use sets on `enum` or `string` without lengths. Give one value per valid and invalid class. For checksums use a published valid sample and change one character for the other case.
+  - Assume dates are `number` in the rule unit.
+  - Start nonnegative quantities at `min: 0`.
+  - Treat undocumented UI limits as open questions. Never use them as bounds.
 
 For conditions between fields, exclusions, state or adapters, read [relations](relations.md) before step 3.
 
