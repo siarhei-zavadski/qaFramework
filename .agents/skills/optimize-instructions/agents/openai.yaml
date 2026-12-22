@@ -1,0 +1,14 @@
+interface:
+  display_name: Optimize Instructions
+  short_description: Стварайце і паляпшайце правілы і навыкі для ШІ
+  default_prompt: Выкарыстай $optimize-instructions, каб скараціць мае правілы, захаваць
+    усе выключэнні і праверыць вынік на прыкладах.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true
