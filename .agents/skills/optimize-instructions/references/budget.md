@@ -3,11 +3,13 @@
 Compare simple drafts directly. Score only competing examples, troubleshooting notes or background.
 
 1. Use one unit per path. Count metadata, instructions, wrappers, separators and loaded references. Reserve space for other inputs and output if the limit applies to the whole interaction. Count the *assembled* text again after selection. Token counts across boundaries can differ. Without a matching tokenizer report characters or words and leave a token cap unverified.
-2. Pin the full working minimum with `required: true`, including exceptions, fallback, routing and prerequisites. Combine dependent clauses. Evaluate mutually exclusive drafts separately. Keep every other block independently usable with the minimum. Treat conflicting or harmful text as a defect before selection.
+2. Pin the full working minimum with `required: true`, including exceptions, fallback, routing and prerequisites. Bundle dependent clauses before scoring. A single block must cover each credited case with the core. Evaluate mutually exclusive drafts separately. Keep every other block independently usable with the minimum. Treat conflicting or harmful text as a defect before selection.
 3. Define observable cases before scoring. Credit an optional block only if it supplies enough information with the minimum to deal with that case. Use equal positive integer weights unless the user or measured workload supports different priorities. Mark inferred coverage as an estimate. Use dry examples or IDs only.
 4. Run `python3 scripts/select.py` from the skill folder with JSON on stdin. The script neither reads nor edits target files. Review each omission before removal or conditional loading.
 
-Example with illustrative word costs, one mandatory core and three candidate examples
+Use a nonnegative integer budget, positive integer costs and weights, unique block IDs and known case names. Set the optional flag `required` to a boolean. Repeated JSON keys are invalid.
+
+Example with illustrative word costs
 
 ```json
 {
@@ -24,6 +26,17 @@ Example with illustrative word costs, one mandatory core and three candidate exa
 
 Expect core, short and names at 96 words with four cases. For an infeasible core, exit 2 reports the shortfall. For invalid input, exit 1 reports the problem.
 
-The objective sums each covered case's weight once. With fixed coverage sets and positive weights, adding a block can only contribute cases still missing. This gives diminishing returns and avoids paying twice for duplicate evidence. Up to 16 viable optional blocks, enumerate all feasible subsets and prefer lower cost, then fewer blocks on tied coverage. Above that, compare greedy marginal weight per unit against the best feasible single addition. Treat this as a heuristic. Without Python, apply the same greedy comparison by hand.
+## What the result means
 
-Interpret optimality only for the supplied costs, coverage and weights. Check the draft against actual tasks, especially cases needing several pieces of information. If real workload frequencies are available, compare weighted mean loaded cost and worst path separately. Keep total successful-task cost in view when shorter instructions cause retries.
+For a fixed core and additive costs, maximize the sum of weights in the union of covered cases. Count each case once, including core coverage. Then minimize cost, then block count. A new block adds only cases still absent. With fixed coverage and positive weights, this gain cannot increase as the selection grows. This argument excludes interactions that require two separate optional blocks.
+
+Ignore optional blocks that cannot fit beside the core or add no cases beyond it. The script reports `exact` in these regimes.
+
+- Up to 16 viable options, search feasible subsets or use an equivalent shortcut.
+- For equal costs and disjoint gains, take the highest weights that fit.
+- Up to 64 options with at most 12 distinct new cases, keep the cheapest prefix per coverage set. Break cost ties by fewer blocks.
+- For larger searches, let `k` be the largest number of cheapest options that fit. Search if the number of subsets of sizes zero through `k` is at most 65,536. This upper bound includes all feasible subsets.
+
+Otherwise `greedy+singleton` adds feasible blocks by marginal weight per cost. It removes redundant options, refills freed space and compares the result with the best single addition. This heuristic can miss the optimum. Without Python, use the same heuristic and label it as such.
+
+Check actual task behavior and remeasure the assembled text before claiming a saving. Token boundary effects can invalidate additive costs. For known workload frequencies, compare the weighted mean and worst path separately. Include retries in successful-task costs.
