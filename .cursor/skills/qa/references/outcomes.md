@@ -10,11 +10,11 @@ If valid inputs give different results, add a decision table. The first match wi
 ]
 ```
 
-- Optional `"claimIds": ["R1", "R2"]` names the source claims for one outcome. Use unique, non-empty strings in each rule.
-  The cases carry the IDs of the first matching rule. Keep other claims and gaps in the claim map.
+- Optional `"claimIds": ["R1", "R2"]` links outcomes to claims. Use unique nonempty strings per rule.
+  Cases inherit the first matching rule IDs. Keep other claims and gaps in the claim map.
   Never add an unsupported rule to give a case an ID.
 - `when` maps fields to a valid partition label or a list of them (`{"plan": ["basic", "pro"]}` matches either). Put the most specific rule first. End with the catch-all `{"when": {}}`. Without it, each combination of the mentioned valid partitions must match a rule.
-- Each rule gets a matching case. It also gets one case for each value of each condition field, BVA edges included, with the other conditions held. This catches `>` against `>=` in rules with 3 conditions, without 3-wise. Fields outside the rule are selected again, so no earlier rule captures the case. If no selection works, the case stays.
+- Each rule gets a match. Vary each condition field across all values and BVA edges with other conditions fixed. This detects `>` versus `>=` in three conditions without 3-wise. The tool reselects unrelated fields to avoid earlier rules. If impossible, it keeps the case.
 - `expected` is a literal (`"rejected"`) or an `=` formula computed for each case. A fixed number is `"=19.99"`, because a bare `"19.99"` stays a string.
   - Formulas can have field names (letters, digits and `_`, not a leading digit), numbers (`1.5`, `1e-5`), `+ - * / ( )`, unary `-` and `+`, `min` and `max`.
   - They can also have `round(x, step)`, `floor(x, step)` and `ceil(x, step)` to a multiple of `step`. `round` moves ties toward +infinity: `round(-2.5, 1)` is -2.

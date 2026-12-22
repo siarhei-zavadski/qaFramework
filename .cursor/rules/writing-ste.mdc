@@ -1,6 +1,6 @@
 ---
 description: ASD-STE100 Simplified Technical English rules and glossary for the qaFramework docs, skills, agents and rules
-globs: README.md, AGENTS.md, evals/*.md, .cursor/skills/*/SKILL.md, .cursor/skills/*/references/*.md, .cursor/agents/*.md, .cursor/rules/*.mdc
+globs: README.md, docs/project-layout.md, AGENTS.md, evals/*.md, .cursor/skills/*/SKILL.md, .cursor/skills/*/references/*.md, .cursor/agents/*.md, .cursor/rules/*.mdc
 alwaysApply: false
 ---
 

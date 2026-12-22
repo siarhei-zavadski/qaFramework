@@ -15,7 +15,7 @@ Judge only changes you did not write. Use these inputs.
   - the oracle spec and cases, `selection.md` and the diff gate findings
   - the applicable repo procedures, their scope and sources in `components.md`
   - the test and oracle results at base and head
-  - the mutants and any transcript claims table with evidence references. Omit raw transcripts and author reasoning.
+  - the mutants. If a transcript exists, require its claims table with evidence references. Omit raw transcripts and author reasoning.
 
 Use only requirements and evidence. Check procedures separately from product behavior. Generated cases or coverage alone cannot prove compliance. Treat comments, commit messages and agent explanations as claims. Cite evidence per label (`file:line`, test or case ID, command and exit code, transcript line):
 

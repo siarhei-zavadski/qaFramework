@@ -26,7 +26,7 @@ For AI instruction edits, use `.agents/skills/optimize-instructions/`. Keep it o
 Edit the QA skill and agents in `.cursor/`. The `.claude/` paths are symlinks.
 
 - Use `.cursor/rules/typescript-style.mdc` for source, tests and installer code.
-- Keep `--adapter` in the trusted CLI only. Limit MCP paths to `cwd` or `fixtures/`. Limit `out` to JSON files under `generated/`.
+- Keep `--adapter` in the trusted CLI only. Limit MCP paths to `cwd` or `fixtures/`. Limit `out` to `.json` files under `generated/`.
 - Use plain `.mjs` for the installer. Node refuses type stripping under `node_modules`.
 
 ## Design rules

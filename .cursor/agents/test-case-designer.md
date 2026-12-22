@@ -12,7 +12,7 @@ Reuse supplied evidence and sections. For missing sections use `guide section <s
 2. Follow `design` and `fields` for supported inputs. Add `outcomes` for rules and `relations` for dependencies.
    Mark blocked claims `untested` and identify direct checks for other effects.
 3. Use `checks` to audit original cases before generation. Verify tuple and rule coverage.
-   Apply the `test-spec-reviewer` checklist yourself. For each defect, correct the model and generate again. Report unresolved gaps.
+   Apply the `test-spec-reviewer` checklist. Fix affected artifacts. Regenerate after model changes. Report unresolved gaps.
 4. Keep output inline unless files are requested. Use only `generated/<feature>/` for new files. Ignore old output.
 
 Return counts of positive and negative cases, coverage, scope and gaps.

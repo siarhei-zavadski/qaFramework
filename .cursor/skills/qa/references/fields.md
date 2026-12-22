@@ -1,6 +1,6 @@
 ### 2. Model every input as partitions
 
-By default, keep the spec inline. For requested files, use `generated/<feature>/spec.json`. Use this shape: `{"strength"?: 2, "fields": [...], "rules"?: [...], "exclude"?: [...]}`. An unknown key at any level fails, and the error gives the permitted keys. A field is a list of partitions, equivalence classes that the requirement treats alike:
+Default to an inline spec. For file output use `generated/<feature>/spec.json`: `{"strength"?: 2, "fields": [...], "rules"?: [...], "exclude"?: [...]}`. Unknown keys fail at every level. Errors list permitted keys. Each field lists partitions, the classes the requirement treats alike:
 
 ```json
 {"name": "price", "type": "number", "step": 0.1, "partitions": [{"label": "low", "min": 0, "max": 100}, {"label": "mid", "min": 100.1, "max": 199.9}, {"label": "high", "min": 200}]}
