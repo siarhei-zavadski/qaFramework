@@ -8,49 +8,6 @@ For a read-only review, try this request.
 
 See [coverage and evidence](docs/coverage.md) for the calculation and a worked example.
 
-## Upgrade from 0.6.0 to 0.7.0
-
-The CLI and MCP now start with the same QA workflow. Remove calls to the retired `brief` mode and section.
-Use `guide` with access to the references. For the previous complete CLI output, use `guide design`.
-
-Update the plugin in your host. For CLI-only installations run `qa-framework update` for the installed host.
-Keep previous reports with the original generator version. A version change affects the snapshot ID.
-
-## Upgrade from 0.5.4 to 0.6.0
-
-Update the plugin in your host and run `qa-framework doctor --claude` or
-`qa-framework doctor --cursor`. If the host still reports 0.5.4, refresh its
-plugin cache before you retry. The old runtime cannot answer `qa_handoff`.
-Generate a new suite before you attach new observations. Keep old results with their original suite IDs.
-
-### Spec defaults
-
-Omit `invalid`, `autoInvalid`, `strength` and rule `when` to use their defaults.
-Version 0.5.4 accepted an explicit `null` for these options. Version 0.6.0 rejects it.
-Use `"invalid": [null]` to test a null input.
-
-### MCP output
-
-Use a new relative file such as `generated/run 1/result.json`.
-The optional leading `./` works with MCP. Each path component must start with
-a letter, number, underscore or hyphen. Internal spaces and dots are allowed.
-
-MCP rejects absolute paths, parent traversal, device names, links and existing files.
-Choose a new name for each run. CLI `check --out` and `handoff --out` still require
-a file directly under `generated/`.
-
-### Evidence and recovery
-
-A matching snapshot and suite identify the run. They do not prove an expected outcome.
-Generated negative cases have no claim IDs. In `handoff`, their observations stay
-`inconclusive` even with `invalidConfidence: "confirmed"`. Check `gaps` for their count.
-
-CLI-only uninstall keeps unrelated files. If `qa-framework-cli` remains without
-`install.json`, inspect its contents before a new installation.
-After a completed uninstall, move the remaining folder to a safe backup location and reinstall with `--cli-only`.
-For an interrupted installation, restore the original receipt and matching files from backup first.
-The installer will not adopt unmanaged files.
-
 ## Return QA evidence
 
 Use `handoff` to prepare a report for your agent. The host supplies the evidence.
@@ -66,6 +23,22 @@ node installer/qa-framework.mjs handoff --summary < examples/audit.json
 Choose a new output file for each run. Give the saved JSON to your agent for review.
 MCP clients can send the same input to `qa_handoff`.
 See [QA handoff](docs/handoff.md) to attach observations or replay a saved report.
+
+Keep each report with its original suite ID and generator version. The generator version affects the snapshot ID.
+
+A matching snapshot and suite identify the run. They do not prove an expected outcome.
+Generated negative cases have no claim IDs. In `handoff`, their observations stay
+`inconclusive` even with `invalidConfidence: "confirmed"`. Check `gaps` for their count.
+
+### MCP output
+
+Use a new relative file such as `generated/run 1/result.json`.
+The optional leading `./` works with MCP. Each path component must start with
+a letter, number, underscore or hyphen. Internal spaces and dots are allowed.
+
+MCP rejects absolute paths, parent traversal, device names, links and existing files.
+Choose a new name for each run. CLI `check --out` and `handoff --out` require
+a file directly under `generated/`.
 
 ## Use the QA skill
 
@@ -337,6 +310,11 @@ node src/bva.ts --name price --min 0.01 --max 999.99 --step 0.01
 
 See the [spec format](.cursor/skills/qa/references/design.md) and the [QA workflow](.cursor/skills/qa/SKILL.md).
 
+### Spec defaults
+
+Omit `invalid`, `autoInvalid`, `strength` and rule `when` to use their defaults.
+Do not set these options to `null`. Use `"invalid": [null]` to test a null input.
+
 ## Install in other projects
 
 The repo is a Claude Code and Cursor plugin. It has one `qa` skill, three subagents and the `qa-framework` MCP server. The server has the `qa` prompt and seven tools.
@@ -356,7 +334,6 @@ one real Claude Code prompt. Flags: `--claude`, `--cursor`,
 `--scope user|local|project`, `--cursor-mode config|plugin`, `--yes`,
 `--dry-run`.
 
-When you upgrade from 0.4, replace the three old skill names in your prompts with `qa`.
 In the Claude Code plugin, use `qa-framework:qa`. For Cursor links, use `npx github:siarhei-zavadski/qaFramework update --cursor`.
 The installer leaves unrelated skills in place.
 
@@ -391,6 +368,12 @@ Resolve the conflict separately. This command does not disable previously config
 If a managed file changes, restore its original contents before updating or removing it.
 Use the normal plugin installer for a new installation with MCP.
 
+CLI-only uninstall keeps unrelated files. If `qa-framework-cli` remains without
+`install.json`, inspect its contents before a new installation.
+After a completed uninstall, move the remaining folder to a safe backup location and reinstall with `--cli-only`.
+For an interrupted installation, restore the original receipt and matching files from backup first.
+The installer will not adopt unmanaged files.
+
 ### Claude Code by hand
 
 ```
@@ -409,8 +392,6 @@ Code 2.1.292 or later.
 
 To update, run `claude plugin marketplace update siarhei-zavadski` and
 `claude plugin update qa-framework@siarhei-zavadski`, then `/reload-plugins`.
-The update gets a new version only when `version` in
-`.claude-plugin/plugin.json` changes.
 
 For a team, commit this to `.claude/settings.json` of the project. Each
 person trusts the folder one time. Then Claude Code starts the MCP server of
