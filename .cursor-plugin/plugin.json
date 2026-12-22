@@ -1,7 +1,7 @@
 {
   "name": "qa-framework",
   "description": "One QA workflow for tickets, test cases, changes and systems. Select checks, generate test data and report issues with evidence.",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "author": {"name": "Siarhei Zavadski"},
   "license": "MIT",
   "keywords": ["testing", "test-design", "pairwise", "istqb"],
