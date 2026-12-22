@@ -18,15 +18,15 @@ Default to an inline spec. For file output use `generated/<feature>/spec.json`: 
 - **Automatic invalid partitions** cover gaps and outer values (`below`, `above`, `gap:<a>:<b>`). Add a partition to accept these values.
 - **Always test negatives**. Keep automatic partitions and default `invalid` values.
   For unspecified rejection, keep `expected: invalid` and ask "rejection behavior not specified".
-  For each exception, cite step 1 evidence inline or in the requested `context.md`. Omit faults only where the input cannot receive those values.
-  - For a checkbox or fixed dropdown, omit automatic partitions and default invalid values.
+  For each exception, cite step 1 evidence inline or in the requested `context.md`. Omit only faults the input cannot receive.
+  - For checkboxes or fixed dropdowns, omit automatic partitions and default invalid values.
   - Use `"invalid": []` only for enforced types, wrong types with named rejection rules in set partitions, or pinned fields tested elsewhere.
-    The caller's types or a validated schema must guarantee an enforced type. Another spec must test the pinned field's faults.
+    Caller types or a validated schema must enforce the type. Another spec must test pinned field faults.
   - For `"autoInvalid": false`, also require upstream range enforcement (schema `minimum` or `maximum`, an enum) or a relation field.
-- **`valid: false`** marks a declared class as invalid (`{"label": "tooLong", "minLength": 65, "valid": false}`). Its cases expect only `invalid`. A rejection that the requirement names (`rejected:too-long`, `declined`) is a valid partition with a literal rule.
-- **`invalid`** lists wrong-type or wrong-format values. The defaults are `["abc", null]` for `number`, `[null]` for `string` and `["__invalid__"]` for `enum`. Add the domain values that the requirement implies (off-step `0.015` at step 0.01).
-  - A string with `minLength` or `maxLength` cannot have strings in `invalid` or set values. Each one falls in a length partition, generated values are `x` repeated, and oversize values are already `above`.
-  - Put format and injection strings on a separate field or spec without lengths.
+- **`valid: false`** marks invalid classes (`{"label": "tooLong", "minLength": 65, "valid": false}`). Cases expect only `invalid`. For named rejections (`rejected:too-long`, `declined`), use valid partitions with literal rules.
+- **`invalid`** lists wrong types or formats. Defaults are `["abc", null]` for `number`, `[null]` for `string` and `["__invalid__"]` for `enum`. Add implied domain values (off-step `0.015` at step 0.01).
+  - With `minLength` or `maxLength`, exclude strings from `invalid` and sets. Length partitions cover all strings. The tool repeats `x` and covers oversize strings in `above`.
+  - Use a separate field or spec without lengths for format and injection strings.
 
 - **Wording**:
   - Each band or tier is one range.

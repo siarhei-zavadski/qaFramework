@@ -1,9 +1,9 @@
 # Derive checks from behavior
 
-1. For each claim, identify actor, initial state, trigger, constraints, effects and consumers.
-   Check local terms, units and conventions. For static artifacts, identify the property and applicable standard.
+1. Identify each claim's actor, initial state, trigger, constraints, effects and consumers.
+   Check local terms, units and conventions. For static artifacts, identify the property and standard.
 2. Describe a plausible failure, impact and observable evidence. Prioritize severe effects, changes, past failures and weak evidence.
-3. Trace effects to consumers. Include forbidden effects, partial failures and loss of state.
+3. Trace effects to consumers, including forbidden effects, partial failures and state loss.
 
 ## Choose a technique
 
@@ -12,9 +12,9 @@ Use distinct checks for different effects. Keep unspecified outcomes open.
 
 | Risk | Check |
 | --- | --- |
-| Different classes | Use equivalence partitioning. Include invalid classes and isolate each fault. |
-| Threshold or precision | Use boundary value analysis at the limit and adjacent steps. Check units, equality and rounding. |
-| Conditions, exceptions or priorities | Use a decision table. Change one decisive condition at a time. |
+| Different classes | Use equivalence partitioning with invalid classes. Isolate each fault. |
+| Threshold or precision | Use boundary value analysis at and beside the limit. Check units, equality and rounding. |
+| Conditions, exceptions or priorities | Use a decision table. Vary one decisive condition per check. |
 | Interactions | Use pairwise or targeted higher strength. Exclude only impossible combinations. |
 | History or retries | Check transitions, forbidden actions, repetition, interruption and recovery. |
 | Transformation | Reconcile individual IDs and totals. Check duplicates and omissions. |
@@ -26,17 +26,17 @@ Use distinct checks for different effects. Keep unspecified outcomes open.
 Check tool access, permissions and side effects. Prefer read-only checks.
 Reuse evidence only for the same scope and version.
 
-Use [design](design.md) only for supported inputs. Test other effects directly, including focus or state after reload.
-A screenshot alone cannot show an interaction. A plan cannot show the effective state.
+Use [design](design.md) only for supported inputs. Check other effects directly, including focus or state after reload.
+Screenshots alone cannot show interactions. Plans cannot show effective state.
 
 Distinguish permission, obligation, attempt and outcome. For "A only if B", test A without B.
 Zero events alone prove neither a ban nor a failure. Check the trigger, eligible attempt or effective policy.
 
 ## Challenge the result
 
-Map claims to checks, assertions, observations and gaps. Find a plausible fault that could pass every check.
-Check for shared errors in the oracle, weak assertions and differences in scope.
-If a premise changes, revisit the affected claims and their dependents.
+Map claims to checks, assertions, observations and gaps. Find a plausible fault all checks could miss.
+Check for shared oracle errors, weak assertions and scope differences.
+If a premise changes, revisit affected claims and their dependents.
 
-Stop when additional techniques expose no further material risk and each claim has evidence or a named gap.
-Give the next action for each gap. Keep model coverage separate from execution.
+Stop when more techniques expose no further material risk and each claim has evidence or a named gap.
+Give each gap a next action. Separate model coverage from execution.

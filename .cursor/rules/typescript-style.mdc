@@ -11,12 +11,12 @@ Follow https://google.github.io/styleguide/tsguide.html. Format with `npm run fo
 - Use `interface` for object shapes. Use `type` only for unions, `Record` types and tuples.
 - Declare top-level functions with `function`. Declare each variable separately. Never nest ternaries.
 - Use descriptive names. Limit single-letter names to scopes of 10 lines or fewer.
-- Do not use `as` or `!` without a runtime check. Treat parsed JSON as `unknown` until a type guard validates it. Use `parseSpec(readJson(file))`, never `JSON.parse(text) as Spec`.
+- Require runtime checks for `as` and `!`. Keep parsed JSON `unknown` until type guard validation. Use `parseSpec(readJson(file))`, never `JSON.parse(text) as Spec`.
 - Add one `@fileoverview` per file. Document non-obvious exports with JSDoc. Omit JSDoc types in TypeScript.
-- Use named exports only. Use `.ts` in relative imports and `node:` for built-in modules.
-- Use `throw new Error('<field|rule>: <reason>')`. Wrap CLI `main` in `run()`. On error, it prints `error: <message>` and exits with code 1.
-- Do not add runtime dependencies. For each shortcut, give its ceiling and upgrade path in a `ponytail:` comment.
-- Use plain JS for `installer/*.mjs`. With `npx`, Node rejects `.ts` under `node_modules`. Only these files permit JSDoc types. `tsc` checks them with `checkJs`.
+- Use only named exports, `.ts` for relative imports and `node:` for built-ins.
+- Use `throw new Error('<field|rule>: <reason>')`. Wrap CLI `main` in `run()`. Errors print `error: <message>` and exit with code 1.
+- Add no runtime dependencies. Document each shortcut's ceiling and upgrade path in a `ponytail:` comment.
+- Only `installer/*.mjs` permits JSDoc types. Use plain JS there. With `npx`, Node rejects `.ts` under `node_modules`. `tsc` uses `checkJs` for these files.
 
 # Extending
 

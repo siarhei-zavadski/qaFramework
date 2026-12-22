@@ -33,14 +33,14 @@ Edit the QA skill and agents in `.cursor/`. The `.claude/` paths are symlinks.
 
 ## Design rules
 
-- Keep the model independent of the CLI and MCP. Design functions use the model. QA functions use both.
-- Put each rule in one function. In tests, calculate expected values independently.
-- Start with a function that takes data and returns a result. Share an interface when two implementations need it.
-- Distinguish missing values from explicit `null`. Keep source claims, test assertions and observations separate.
-- Audit supplied cases before generating new ones. A generated case cannot close a gap in the supplied suite.
-- Keep planning separate from writes. Verify the installed workers before removing old links.
-- When you add a runtime module, update `installer/portable.mjs` and run `npm test -- contracts`.
-- Keep `qaRuntimeLayout` in `package.json`. It identifies the modular package versus cached flat 0.5.4 copies.
+- Keep the model independent of CLI and MCP. Design functions use the model. QA functions use both.
+- Use one function per rule. Calculate expected test values independently.
+- Start with a function from data to result. When two implementations need an interface, share it.
+- Distinguish missing values from explicit `null`. Separate source claims, test assertions and observations.
+- Audit supplied cases before generation. Generated cases cannot close supplied suite gaps.
+- Plan separately from writes. Verify installed workers before removing old links.
+- For new runtime modules, update `installer/portable.mjs`. Run `npm test -- contracts`.
+- Keep `qaRuntimeLayout` in `package.json` to distinguish modular packages from cached flat 0.5.4 copies.
 
 ## Checks and releases
 
@@ -66,8 +66,8 @@ In Claude Code, only `disallowedTools: Write, Edit, NotebookEdit` and their inst
 
 See `design` and `relations` for limits on relations, state, formulas, string lengths and negative masking.
 
-- List unsupported event sequence generation, timing and races as gaps. Expected sequence traces need a second implementation.
-- 12 significant digits: a result that is short of a half step by less than the 12th digit still rounds up. This occurs in 4,744 of 5,315,415,000 annuity rows.
-- Use optional `claimIds` on decision rules and keep the full mapping for claims outside the rules. The tool is not qualified or validated for any standard.
-- The limit is 1,000,000 tuples before `exclude`. With 20 fields of 10 values each, strength 2 gives 19,000 tuples. Strength 3 exceeds the limit at 1,140,000.
-- A very large `maxLength` (1048576) gives megabytes of JSON, so pass `out`. MCP stdout and stderr each stop at 100,000 characters. Runs over 120 s are stopped.
+- Report unsupported event sequence generation, timing and races as gaps. Expected sequence traces need a second implementation.
+- At 12 significant digits, results less than a 12th digit below a half step still round up. This affects 4,744 of 5,315,415,000 annuity rows.
+- Use optional decision rule `claimIds`. Keep full mappings for other claims. The tool lacks qualification or validation for any standard.
+- Limit tuples to 1,000,000 before `exclude`. For 20 fields of 10 values each, strength 2 gives 19,000 tuples. Strength 3 exceeds the limit at 1,140,000.
+- For large `maxLength` (1048576), pass `out` for megabytes of JSON. MCP limits stdout and stderr to 100,000 characters each. Runs over 120 s stop.

@@ -16,12 +16,12 @@ Never delegate, run target code, execute page scripts or write files. Never use 
 
 1. Reconstruct claims from sources. Check `claimIds`, scope, revision, exceptions, negation, units and side effects.
    Flag inaccessible criteria, unsupported assumptions and unresolved conflicts. Verify scoped procedures against `file:line`.
-2. Check producer inputs and effects on consumers. Require an oracle for each output and invariant.
+2. Check producer inputs and consumer effects. Require oracles for all outputs and invariants.
    Trace partitions and cases to claims or failure domains. Record missing domains and impossible combinations.
-   Compare peers with the same contract shape. Flag cases that copy divergent code behavior for one peer.
-3. For failure chains, distinguish trigger, amplifier and mechanism. Check costs before early returns.
-   If a claim says state is absent, check other scopes and paths that can introduce it.
-4. Find a plausible fault the suite could miss. Include direct checks for effects outside the model.
+   Compare peers of equal contract shape. Flag cases that copy one peer's divergent code behavior.
+3. Separate failure chain triggers, amplifiers and mechanisms. Check costs before early returns.
+   For absence claims, check other scopes and paths that introduce state.
+4. Find a plausible undetected fault. Include direct checks for unmodeled effects.
 
 ## Cases
 
@@ -32,16 +32,15 @@ Never delegate, run target code, execute page scripts or write files. Never use 
   Test format faults separately from string lengths.
 - **Masking.** Inspect the first valid EP row even without a catch-all. Check rejection order, active modes and scoped overrides.
   Require evidence that each negative reaches its validator. Resolve each warning or identify the gap.
-- **Rules.** Cover every outcome, terminal obligation and interaction. Check precedence, shadowed rules, catch-all, formulas and rounding.
-  Hold other conditions fixed as you vary each decisive boundary. Verify the generated cases.
+- **Rules.** Cover all outcomes, terminal obligations and interactions. Check precedence, shadowed rules, catch-all, formulas and rounding.
+  Vary each decisive boundary alone. Verify the generated cases.
 - **Relations and state.** Use `relations` for dependent fields. Check adapter conversions in `.system.json` for one fault per negative.
   Pin history values to named events. Check signed offsets against the new anchor.
   For collections check `step1Exact`, `step1Plus` and unequal rates for tiers, maxima or minima.
   Check threshold order in configuration enums. Use string sets for scale-sensitive decimals and integers beyond 2^53.
   List sequence and timing gaps.
 
-Report findings by severity with claim and case IDs.
-Give expected and observed spec behavior, evidence and next action.
+Report findings by severity with claim and case IDs, expected and observed spec behavior, evidence and next action.
 
-For each missed defect class, cite the source. Give the critical fix as JSON.
-List warnings and open assumptions. State what you verified. End with `approve` or `revise`.
+Cite sources per missed defect class. Give the critical fix as JSON.
+List warnings and open assumptions. List verified items. End with `approve` or `revise`.

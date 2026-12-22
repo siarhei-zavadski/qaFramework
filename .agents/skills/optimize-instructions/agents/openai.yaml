@@ -1,7 +1,7 @@
 interface:
   display_name: Optimize Instructions
   short_description: Create and improve AI agent rules and skills
-  default_prompt: Use $optimize-instructions to shorten my rules, preserve all exceptions, and test the result with examples.
+  default_prompt: Use $optimize-instructions to shorten my rules, keep every exception and test with examples.
   icon_small: assets/icon.svg
   icon_large: assets/icon.svg
 policy:

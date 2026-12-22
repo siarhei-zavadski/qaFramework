@@ -27,12 +27,12 @@ Give each step a unique ID with the case ID. Use `expected` for the supplied sca
 Review skips, missing assertions, negatives, unmapped steps and non-scalar effects separately.
 
 Inspect `trace`, `findings`, `coverage`, `summary` and `assertions.rulesWithoutCorrectAssertions`.
-Here C17 contradicts R2 and no case covers R1. Check both the test and the spec against the source.
-An input hit can have a wrong assertion. Only exact samples count for tuples.
+C17 contradicts R2 and no case covers R1. Check the test and spec against the source.
+An input hit can hide a wrong assertion. Tuples require exact samples.
 
 Formula validation adds no coverage. Check unreachable rules and empty domains.
-Before generation, list each changed limit and the nearest steps on both sides.
-Compare this list with the original cases and the generated suite separately.
+Before generation, list changed limits and their nearest steps on both sides.
+Compare each suite separately with this list.
 
 Check `coverage.boundaryNeighbours` for feasible numeric inputs at each range edge and one step from it.
 It counts each field-value pair once and shows up to five missing points.
@@ -68,25 +68,25 @@ node src/ep.ts --spec generated/<feature>/spec.json --out generated/<feature>/ep
 node src/pairwise.ts --spec generated/<feature>/spec.json --debug --out generated/<feature>/cases.json
 ```
 
-- Pairwise derives samples from the spec. For edited samples give both `--bva` and `--ep` with `--spec`.
-  Include every partition. BVA alone omits set and invalid values. EP alone omits edges.
-  Use `--strength N` to override strength. Inspect stderr for uncovered tuples, rules and masking warnings.
-- Read `fields` in the BVA and EP reports and `cases` in the pairwise report.
-  Each case contains ID, validity, input and expected result. Inspect optional `claimIds`, `fault` and `formula`.
-  Individual valid values do not prove a combination is possible.
+- Pairwise derives samples from the spec. For edited samples supply `--bva` and `--ep` with `--spec`.
+  Include all partitions. BVA alone omits set and invalid values. EP alone omits edges.
+  Override strength with `--strength N`. Check stderr for uncovered tuples, rules and masking warnings.
+- Read `fields` in BVA and EP reports and `cases` in pairwise output.
+  Cases give ID, validity, input and expected result. Check optional `claimIds`, `fault` and `formula`.
+  Valid values can form impossible combinations.
 - With CLI `--adapter` and `--out`, inspect the second file with suffix `.system.json`.
   Check conversion warnings, invalid JSON and negative cases that become valid. MCP never runs adapters.
 - For input coverage only use `pairwise --spec spec.json --verify existing-cases.json`.
-  A missing field or invalid value disqualifies the row. Extra columns and assertions do not affect this check.
-  Use `"-"` as a wildcard unless the field declares that value.
-  Only feasible partial rows count for known tuples. Only complete valid rows count for rules.
+  Reject rows with missing fields or invalid values. Ignore extra columns and assertions.
+  Use `"-"` as a wildcard unless the field declares it.
+  Known tuples require feasible partial rows. Rules require complete valid rows.
   No feasible tuples, uncovered tuples or uncovered rules give exit 1. MCP returns `uncovered (exit 1)`.
 
 ## 5. Review the spec
 
-Give the requirement, context, spec and cases to `test-spec-reviewer` for a new or changed spec.
-For a solo review use the `review` checklist and label it `self-review`.
-On `revise`, correct the spec and repeat steps 4 and 5. Keep unresolved warnings visible.
+For new or changed specs give `test-spec-reviewer` the requirement, context, spec and cases.
+For solo checks label the `review` checklist `self-review`.
+On `revise`, fix the spec and repeat steps 4 and 5. Show unresolved warnings.
 
 ## 6. Present the cases
 

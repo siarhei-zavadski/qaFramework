@@ -16,9 +16,9 @@ Never post comments, update records, approve changes or modify external state.
 
 - For an MR or PR, read the description, linked issues and acceptance criteria.
   Check the base contracts, diff, tests and CI at the reviewed revision. Continue with [change](change.md).
-- For a ticket, read the criteria, constraints, linked decisions and contracts.
-  Separate approved decisions from proposals. For a bug, distinguish reported steps and results from a reproduction.
-- For a case or suite, follow references to independent criteria. Do not infer the contract from the case under review.
+- For tickets, read criteria, constraints, linked decisions and contracts.
+  Separate approved decisions from proposals. For bugs, separate reported steps and results from reproduction.
+- For cases or suites, follow links to independent criteria. Never infer the contract from the case under review.
 
 ## Cases and runs
 
@@ -29,8 +29,8 @@ Without an independent source, limit conclusions to quality and internal conflic
 Map the original cases to claims. Use [checks](checks.md) with `verify` for supported inputs.
 New cases cannot close gaps in the original suite. Keep unmapped steps and negatives visible.
 
-For observations, match the run, build, environment, case revision and inputs.
-A status alone cannot supply an observed value. A test definition does not show that the test ran.
+Match observations to the run, build, environment, case revision and inputs.
+Status alone gives no observed value. Test definitions cannot prove execution.
 
 Use one map for mixed sources. Connect each claim to its original tests, changed paths, observations and gaps.
 Keep different revisions separate.

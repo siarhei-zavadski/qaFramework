@@ -12,22 +12,22 @@ Use ASD-STE100 (STE), Issue 9. This summary does not replace the free specificat
 
 1. Use only approved STE dictionary words with their approved meaning and part of speech. One word has one meaning.
 2. Use technical names and technical verbs only from the glossary below. Do not use a technical word to replace an approved word.
-3. Except for official names, limit noun clusters to 3 words.
-4. Use only these verb forms: imperative, simple present, simple past, simple future and infinitive. Use a past participle only as an adjective or in the passive voice.
-5. Use `-ing` verb forms only for technical names or approved words such as "during".
-6. Use the active voice in procedures. In descriptions, use passive voice only for unknown or unimportant agents.
+3. Limit noun clusters to 3 words except in official names.
+4. Use only imperative, simple present, simple past, simple future and infinitive forms. Allow past participles only as adjectives or in passive voice.
+5. Limit `-ing` verb forms to technical names or approved words such as "during".
+6. Use active voice in procedures. In descriptions, permit passive voice only for unknown or unimportant agents.
 7. Limit sentences to 20 words in procedures and 25 in descriptions.
 8. Write one instruction in one sentence, unless 2 actions occur at the same time. Put a condition before its instruction: "If X, do Y."
-9. Limit each paragraph to one topic and 6 sentences.
-10. Keep the articles "a", "an" and "the".
-11. Number steps in sequence. Use bullets for parallel items.
-12. Start a warning with a clear command. Then give the risk.
-13. Do not use semicolons, contractions such as `don't`, or `and/or`. Use parentheses only for abbreviations, units and short references.
-14. Use American spelling, for example "behavior". Keep the spelling of file, skill, agent and flag names.
+9. Limit paragraphs to one topic and 6 sentences.
+10. Keep "a", "an" and "the".
+11. Number sequential steps. Use bullets for parallel items.
+12. Start warnings with a clear command. Then give the risk.
+13. Never use semicolons, contractions such as `don't`, or `and/or`. Limit parentheses to abbreviations, units and short references.
+14. Use American spelling, for example "behavior". Preserve file, skill, agent and flag names.
 
-Exempt code spans, commands, JSON, paths and quoted report lines from prose rules. Keep them unchanged.
+Keep code spans, commands, JSON, paths and quoted report lines unchanged and exempt from prose rules.
 
-`npm test` checks only parts of rules 7, 9 and 13. It flags sentences over 25 words, paragraphs over 6 sentences, semicolons, contractions and `and/or`. Check the 20-word procedure limit and all other rules manually.
+`npm test` checks only parts of rules 7, 9 and 13. It flags sentences over 25 words, paragraphs over 6 sentences, semicolons, contractions and `and/or`. Manually check the 20-word procedure limit and all other rules.
 
 ## Glossary
 

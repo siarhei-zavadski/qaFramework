@@ -15,7 +15,7 @@ Never copy keys, passwords, tokens or connection strings with credentials.
 
 ### 1. Inventory
 
-Read the root and scoped `AGENTS.md` files, project guides, test conventions and CI workflows. Record the applicable procedures in `components.md` with their scope and `file:line`. Keep them separate from the requirement claims.
+Read root and scoped `AGENTS.md` files, project guides, test conventions and CI workflows. In `components.md`, list applicable procedures with scope and `file:line` separately from requirement claims.
 
 Search with glob and grep. For large repos, use a read-only explore subagent if available. Require `file:line` evidence.
 
@@ -32,14 +32,15 @@ Search with glob and grep. For large repos, use a read-only explore subagent if 
 
 Use OpenAPI and migrations to identify partitions. Cite any conflict with the requirement and mark unresolved outcomes as gaps.
 
-For file output, use `generated/<project>/components.md`. Start with a stack table: role, product, version and evidence `file:line`. Then write a section for each component:
+For files, start `generated/<project>/components.md` with a stack table of role, product, version and evidence `file:line`.
+For each component, include a section with these items.
 
 - product, version and evidence
-- trust boundary: untrusted inputs, or inputs that are typed or validated by a schema
+- trust boundary for untrusted, typed or schema-validated inputs
 - configured values with `file:line` and label
-- the questions that you found
+- questions
 
-An unknown version is a question. Step 2 then reads the latest docs and states this as an assumption.
+For an unknown version, record a question. In step 2 use the latest docs as an explicit assumption.
 
 ### 2. Read the docs for each technology
 
@@ -57,11 +58,14 @@ Drop each Dimension, Failure mode or Question that has no source. If normal traf
 
 ### 3. Design tests for each component
 
-Use [strategy](strategy.md) to select direct checks. For components with input domains, use one `test-case-designer` per component. Give it the component section, applicable procedures and the feature `<project>/<component>`. Without subagents, follow [design](design.md) yourself for each component in turn. For file output, use `generated/<project>/<component>/`. Select the applicable patterns:
+Use [strategy](strategy.md) for direct checks. For each component with input domains, use one `test-case-designer`.
+Supply the component section, applicable procedures and feature `<project>/<component>`.
+Without subagents, follow [design](design.md) for each component in turn.
+For files, use `generated/<project>/<component>/`. Select applicable patterns.
 
-1. **Scenario parameters as inputs**: a fixed script ("write, wait `d` ms, read from a replica") is one case, and its parameters are the inputs. Open-ended sequences are gaps.
-2. **Fix one side of a comparison** ("age vs TTL"): use the constant from `components.md` as an assumption. Model the other side as bands at TTL-1, TTL and TTL+1. Another configuration is another spec.
-3. **Small cross domains** (W and R with N = 3): list the combinations as rules.
+1. **Scenario parameters as inputs**. A fixed script ("write, wait `d` ms, read from a replica") is one case. Open-ended sequences are gaps.
+2. **Fix one side of a comparison** ("age vs TTL"). Assume the constant from `components.md`. Model the other side as bands at TTL-1, TTL and TTL+1. Use one spec per configuration.
+3. **Small cross domains** (W and R with N = 3). List combinations as rules.
 4. **A single transition** is a decision table over reachable configurations ([design](design.md) step 2). Sequences are gaps.
 5. **Computed values** (availability, capacity, traffic share) are `=` formulas. Threshold outcomes are literal rules.
 6. **Shared negative sets**: put injection strings, malformed names and oversized inputs in `invalid`, with one fault for each case. For string length limits, see step 2 of [design](design.md).

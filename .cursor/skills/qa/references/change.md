@@ -14,13 +14,13 @@
 
 ## 2. Derive and check the cases
 
-1. Reuse the [claims](requirements.md), [risks](strategy.md) and [plan](plan.md). Include unchanged behavior that the change can break.
-2. Compare the original tests and assertions with each claim. Audit supplied cases before adding any cases.
+1. Reuse the [claims](requirements.md), [risks](strategy.md) and [plan](plan.md). Include unchanged behavior at risk.
+2. Before you add cases, audit supplied cases. Compare original tests and assertions with each claim.
 3. For supported inputs, follow [design](design.md) and [checks](checks.md). Generate cases from the independent oracle.
-   Inspect boundary values, exceptions, negative cases and missing assertions. Review every new or changed spec.
-   Do this even without a checkout or permission to run the target. For other claims, specify a direct observation.
-4. Compare the expected effects with the diff and available results. Trace the effect through callers to consumers.
-   Cite the claim, case, path and line. Distinguish a static finding from an observed failure.
+   Inspect boundaries, exceptions, negative cases and missing assertions. Review each new or changed spec.
+   Do this even without checkout or target execution rights. Specify a direct observation for each other claim.
+4. Compare expected effects with the diff and available results. Trace effects through callers to consumers.
+   Cite claim, case, path and line. Separate static findings from observed failures.
 
 ## 3. Inspect the diff and select tests
 
@@ -49,23 +49,24 @@ Without consent mark target commands `not run`. Never run scripts or load execut
    Assert outputs, side effects and invariants. Cite commands, exit codes, case IDs and results at each revision.
    Retry failures up to twice. Separate flaky results, regressions, fixes, new, removed and unchanged tests.
    Report line and branch coverage on changed lines when available.
-3. Use the configured mutation tool on changed lines. Otherwise vary one comparison, threshold, condition or outcome at a time.
+3. Use the configured mutation tool on changed lines. Otherwise vary one comparison, threshold, condition or outcome per mutant.
    Restore each mutant in the copy. Compare kills by existing tests and oracle cases. Explain survivors and equivalent mutants.
-   Use killed divided by non-equivalent mutants for the score.
+   Divide kills by non-equivalent mutants.
 
 ## 5. Check agent evidence when available
 
-With a transcript, compare stated actions, edits, commands and scope with the evidence. Flag skipped steps and unsafe actions.
-Label claims confirmed, contradicted or unverified. Report repeated failures without a change.
+With a transcript, verify stated actions, edits, commands and scope against evidence.
+Flag skipped steps, unsafe actions and repeated failures without change. Label claims confirmed, contradicted or unverified.
 
 If prompt stability matters, compare three isolated runs with identical inputs and permissions.
 Compare behavior and public interfaces. Cross-check specs in both directions. Check outcomes separately because `--verify` ignores them.
 
 ## 6. Judge and report
 
-Run `change-judge` last. Supply the requirements, intent, revisions, cases, procedures, results and gaps.
-If a transcript exists, pass its claims table with evidence references. Omit the author's reasoning and raw transcript. For doubt or a block, seek an independent check and report disagreement.
-Without subagents apply the `judge` checklist as `self-review`.
+Run `change-judge` last with requirements, intent, revisions, cases, procedures, results and gaps.
+For transcripts, include the claims table with evidence references. Omit author reasoning and raw transcripts.
+For doubt or a block, seek an independent check and report disagreement.
+Without subagents use the `judge` checklist as `self-review`.
 
 Report the verdict and findings first. Include the evidence, impact and next action for each finding.
 List each required check, status, tool, evidence and reason for any omission. Identify missing capabilities and untested claims.

@@ -28,14 +28,14 @@ Expect core, short and names at 96 words with four cases. For an infeasible core
 
 ## What the result means
 
-For a fixed core and additive costs, maximize the sum of weights in the union of covered cases. Count each case once, including core coverage. Then minimize cost, then block count. A new block adds only cases still absent. With fixed coverage and positive weights, this gain cannot increase as the selection grows. This argument excludes interactions that require two separate optional blocks.
+For a fixed core and additive costs, maximize total covered weight. Count each case once, including core cases. Break ties by lower cost, then fewer blocks. Each block adds only missing cases. With fixed coverage and positive weights, this gain cannot grow as selection expands. This excludes interactions that need two separate optional blocks.
 
-Ignore optional blocks that cannot fit beside the core or add no cases beyond it. The script reports `exact` in these regimes.
+Discard options that cannot fit beside the core or add no cases. The script reports `exact` for these searches.
 
 - Up to 16 viable options, search feasible subsets or use an equivalent shortcut.
 - For equal costs and disjoint gains, take the highest weights that fit.
-- Up to 64 options with at most 12 distinct new cases, keep the cheapest prefix per coverage set. Break cost ties by fewer blocks.
-- For larger searches, let `k` be the largest number of cheapest options that fit. Search if the number of subsets of sizes zero through `k` is at most 65,536. This upper bound includes all feasible subsets.
+- For up to 64 options and 12 distinct new cases, keep the cheapest prefix per coverage set. Prefer fewer blocks on ties.
+- For larger searches, let `k` count the cheapest options that fit, as many as possible. Search if at most 65,536 subsets have sizes zero through `k`. These include all feasible subsets.
 
 Otherwise `greedy+singleton` adds feasible blocks by marginal weight per cost. It removes redundant options, refills freed space and compares the result with the best single addition. This heuristic can miss the optimum. Without Python, use the same heuristic and label it as such.
 
