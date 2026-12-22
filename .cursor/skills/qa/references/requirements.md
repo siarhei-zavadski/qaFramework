@@ -1,19 +1,19 @@
 # Find testable requirements
 
-1. Identify the product, version, actor, goal and scope. Check the supplied text, linked criteria and applicable contracts.
-   For changes, read the base contracts. Cite any approved criterion that supersedes them.
-   For missing sources, search relevant tickets and project docs. Record missing or inaccessible criteria.
-2. Keep procedures, examples, proposals, configuration and observed behavior separate from requirements.
+1. Identify product, version, actor, goal and scope. Read supplied text, linked criteria and contracts.
+   For changes, check base contracts and cite approved overrides. Search tickets and project docs for missing criteria.
+   Record inaccessible or absent criteria.
+2. Separate requirements from procedures, examples, proposals, configuration and observations.
    Tests and implementation alone cannot define expected behavior.
-3. Compare authoritative sources at the same scope and revision. Cite both sides of a conflict.
-   Leave the disputed result open. Continue with the other claims.
-4. Give each independent effect, exception and prohibition an ID. Record the source location, conditions, outcome, dependencies and confidence.
+3. Compare authoritative sources at the same scope and revision. Cite both sides of conflicts.
+   Leave disputed outcomes open. Continue with other claims.
+4. Assign an ID to each effect, exception and prohibition. Record source location, conditions, outcome, dependencies and confidence.
    Preserve quantifiers, negation, precedence, units, rounding and time windows. Never reverse "only if".
 5. Identify what would disprove each claim. Flag vague criteria such as "fast" without a target.
-   Map every claim to a check or gap. Trace every assertion back to a source.
-6. Check the map in both directions. Each criterion needs at least one effect. Each effect needs a source.
-   Keep the full set of declared criteria in the denominator. One unsupported effect blocks its requirement.
-   A dependent effect needs every prerequisite. Source support alone gives no execution credit.
+   Map every claim to a check or gap. Trace every assertion to a source.
+6. Verify both directions. Each criterion needs an effect. Each effect needs a source and all prerequisites.
+   Count all declared criteria in the denominator. One unsupported effect blocks its requirement.
+   Source support gives no execution credit.
 
 ## Example
 

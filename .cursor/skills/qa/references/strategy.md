@@ -1,10 +1,9 @@
 # Derive checks from behavior
 
-1. Identify the actor, initial state, trigger, constraints, effects and consumers for each claim.
-   Check local terms, units and conventions. For static artifacts, identify the property and its governing standard.
-2. Describe a credible failure, its impact and the observation that would expose it.
-   Prioritize severe effects, changed behavior, previous failures and weak evidence.
-3. Follow the effect to the consumer. Include forbidden effects, partial failures and loss of state.
+1. For each claim, identify actor, initial state, trigger, constraints, effects and consumers.
+   Check local terms, units and conventions. For static artifacts, identify the property and applicable standard.
+2. Describe a plausible failure, impact and observable evidence. Prioritize severe effects, changes, past failures and weak evidence.
+3. Trace effects to consumers. Include forbidden effects, partial failures and loss of state.
 
 ## Choose a technique
 

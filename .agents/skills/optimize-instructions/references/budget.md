@@ -2,12 +2,12 @@
 
 Compare simple drafts directly. Score only competing examples, troubleshooting notes or background.
 
-1. Use one unit per path. Count metadata, instructions, wrappers, separators and loaded references. Reserve space for other inputs and output if the limit applies to the whole interaction. Count the *assembled* text again after selection. Token counts across boundaries can differ. Without a matching tokenizer report characters or words and leave a token cap unverified.
-2. Pin the full working minimum with `required: true`, including exceptions, fallback, routing and prerequisites. Bundle dependent clauses before scoring. A single block must cover each credited case with the core. Evaluate mutually exclusive drafts separately. Keep every other block independently usable with the minimum. Treat conflicting or harmful text as a defect before selection.
-3. Define observable cases before scoring. Credit an optional block only if it supplies enough information with the minimum to deal with that case. Use equal positive integer weights unless the user or measured workload supports different priorities. Mark inferred coverage as an estimate. Use dry examples or IDs only.
-4. Run `python3 scripts/select.py` from the skill folder with JSON on stdin. The script neither reads nor edits target files. Review each omission before removal or conditional loading.
+1. Use one unit per path. Include metadata, wrappers, separators, instructions and loaded references. For interaction limits, reserve other inputs and output.
+2. Pin the minimum with `required: true`, including exceptions, fallback, routing and prerequisites. Bundle dependent clauses. Compare incompatible drafts separately. Resolve harmful text and conflicts first.
+3. Define observable cases. Credit a block only for cases it covers with the core alone. Use equal weights unless user priorities or workload data justify differences. Label estimates. Use synthetic data or IDs.
+4. From the skill folder, send JSON on stdin to `python3 scripts/select.py`. It reads and changes no target files. Review omissions before removal or conditional loading.
 
-Use a nonnegative integer budget, positive integer costs and weights, unique block IDs and known case names. Set the optional flag `required` to a boolean. Repeated JSON keys are invalid.
+Use a nonnegative integer budget, positive integer costs and weights, unique block IDs and known case names. The optional `required` flag is boolean. Duplicate JSON keys are invalid.
 
 Example with illustrative word costs
 
@@ -39,4 +39,4 @@ Ignore optional blocks that cannot fit beside the core or add no cases beyond it
 
 Otherwise `greedy+singleton` adds feasible blocks by marginal weight per cost. It removes redundant options, refills freed space and compares the result with the best single addition. This heuristic can miss the optimum. Without Python, use the same heuristic and label it as such.
 
-Check actual task behavior and remeasure the assembled text before claiming a saving. Token boundary effects can invalidate additive costs. For known workload frequencies, compare the weighted mean and worst path separately. Include retries in successful-task costs.
+Check actual task behavior and remeasure the assembled text before claiming a saving. Token boundaries can change costs. Without a matching tokenizer, report words or characters and mark token limits unverified. For known workload frequencies, compare the weighted mean and worst path separately. Include retries in successful-task costs.

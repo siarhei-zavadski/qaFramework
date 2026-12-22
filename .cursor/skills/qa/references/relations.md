@@ -1,20 +1,38 @@
 # Relations, exclusions and state (step 2)
 
-**Conditions between fields** get no boundary from per-field values, and positive rows get wrong expected results. Examples are `checkOut - checkIn` 1 to 30 nights, and `used / quota` at most 0.80. Replace one field of the condition with a relation field.
+Per-field values can miss a shared boundary and give wrong outcomes.
+For `checkOut - checkIn` of 1 to 30 nights or `used / quota` at most 0.80, replace one field with a relation field.
+Model each relation that affects an outcome or pin its fields to prevent activation.
+For 3 or more range fields (`min <= amount <= max`), pin all but one or report a gap.
+Use a spec per configuration and another for the pinned fields' own relation.
 
-Define `toInput(input)` to return the system input for one case. Keep the adapter inline unless files are requested. For file output, export it from `generated/<feature>/adapter.mjs` and quote it in `context.md`. In step 4, the trusted CLI requires `--out` with `--adapter`. Without requested files, mark conversion `not run`. Complete examples with an adapter: `fixtures/usage-limit` (ratio) and `fixtures/circuit-breaker` (state machine), each as `.spec.json` and `.adapter.mjs`.
+## Adapter
 
-- **Pass every case through `toInput`**, including negatives and `invalid` rule outcomes. Never throw for these cases. Preserve invalid kept values. For invalid relations, copy or convert the value into the replaced field.
-- **One fault per negative**: when another field has the fault, the adapter selects a replaced input that is valid alone and against the faulty field. The kept field can have a fault that no replaced input is valid against, such as `abc`. Then use a replaced input that is valid alone.
-- **Out of range or impossible on a positive row**: the kept value plus the relation can leave the replaced input's range. Then the adapter moves the kept value inside its own partition (`checkIn` 365 + 10 nights becomes 355), or a first rule expects `invalid`. A relation point that is impossible for some combination also gets a first rule that expects `invalid`. For these rows, the adapter returns the input that it computes, with JSON values only.
-- **Formulas run on the spec row before the adapter**: `=` cannot read a named point or a value that the adapter moves. Give such rows literal outcomes for each representative combination.
-- Model each relation that an outcome depends on, or pin its fields so it cannot trigger. For a condition over 3 or more range fields (`min <= amount <= max`), pin all fields but one in each spec, or list it as a gap. Use one spec for each pinned configuration, and another for the pinned fields' own relation.
+Define `toInput(input)` inline to return one system input per case.
+For requested files, export it from `generated/<feature>/adapter.mjs` and quote it in `context.md`.
+In step 4, use only the trusted CLI with `--out` and `--adapter`. Without requested files, mark conversion `not run`.
+See `fixtures/usage-limit` (ratio) and `fixtures/circuit-breaker` (state machine), each as `.spec.json` and `.adapter.mjs`.
+
+- Pass every case through `toInput`, including negatives and `invalid` rule outcomes. Never throw.
+  Preserve invalid kept values. For invalid relations, copy or convert the value into the replaced field.
+- **One fault per negative**. For a fault elsewhere, select a replacement valid alone and against the faulty field.
+  If no replacement works with the fault (such as `abc`), use one valid alone.
+- **Positive cases**. If the replacement falls outside its range, move the kept value within its partition (`checkIn` 365 + 10 nights becomes 355).
+  Alternatively, put a rule with outcome `invalid` first. Require that first rule for impossible relation points.
+  Return the computed input with JSON values only.
+- **Formulas**. The CLI evaluates `=` before conversion. For named points or moved values, give literal outcomes per representative combination.
+
+## Select the applicable patterns
+
 - **Difference** that lands on its step: a number relation field (`nights`, `checkOut = checkIn + nights`). It is signed for each mode: `gap` is `limit - value` on one side and `value - limit` on the other. One accepting range and one rejecting range already test `0` and `±step` through BVA, without a third point partition.
 - **Ratio or product**: an enum of points that the adapter computes. Example: `usagePoint` with `zero`, `on` (`floor(0.8 * quota)`), `off` (`on + 1`) and `max`. An exact 0.80 exists only for some quotas.
   - Name the range field in one `on` rule and one `off` rule, so its BVA edges meet both points: `"quota": "valid"`.
   - Add any accepting precondition, so no earlier rejection rule captures the case. Do not expand the rule across enum fields or unrelated fields.
 - **Outcomes of the relation** (`rejected:too-long`) are valid partitions with rules. Make the outer classes open-ended or `"autoInvalid": false`, and declare only the invalid band: `{"label": "reversed", "max": -1, "valid": false}`. The replaced field's own invalid edges go in `invalid` as write-through values: `["abc", null, "checkOut=366"]`. Its valid edge goes in as a set value when the relation never reaches it: `"checkOut=365"`.
-- **Partitions that cannot occur together**, such as a free plan with team seats: list them in `"exclude"`. Each entry has the shape of a rule's `when` with 2 or more fields: `[{"plan": "free", "seats": ["team", "enterprise"]}]`. Pairwise does not generate them, rules do not have to match them, and the report counts `excluded tuples`. Never exclude a condition between range values, because that removes its boundary. Use a relation field.
+- **Impossible combinations**. For a free plan with team seats, use `"exclude"` with entries like `when` over at least two fields.
+  Example: `[{"plan": "free", "seats": ["team", "enterprise"]}]`.
+  Pairwise skips these combinations and counts `excluded tuples`. Rules need no match for them.
+  Never exclude a condition between range values. Use a relation field to retain its boundary.
 - **One event in a state machine**: use one enum of reachable configurations and one event field. Give amounts relative to the configuration: `under`, `exact` or `over` the threshold.
   - Configurations: `CLOSED/0`, or `CLOSED/2 via fail, fail` when a defect needs history, which the adapter replays.
   - One rule for each history value names its event and amount, or pairwise can skip it.

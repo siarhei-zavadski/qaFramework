@@ -4,23 +4,23 @@ globs: src/**/*.ts, tests/**/*.ts, installer/*.mjs
 alwaysApply: false
 ---
 
-# TypeScript conventions (Google TS style guide)
+# TypeScript
 
-Follow https://google.github.io/styleguide/tsguide.html. Prettier (`gts`, `.prettierrc.json`) controls the format through `npm run format`.
+Follow https://google.github.io/styleguide/tsguide.html. Format with `npm run format` (Prettier, `gts`, `.prettierrc.json`).
 
 - Use `interface` for object shapes. Use `type` only for unions, `Record` types and tuples.
-- Write top-level functions as `function` declarations. Declare one variable at a time. Never nest ternaries.
-- Use descriptive names. Use a single-letter name only in a scope of 10 lines or fewer.
-- Do not use `as` or `!` without a runtime check. Parsed JSON is `unknown` until a type guard validates it: `parseSpec(readJson(file))`, never `JSON.parse(text) as Spec`.
-- Add one `@fileoverview` per file. Document non-obvious exports with JSDoc. In TypeScript, omit JSDoc types.
+- Declare top-level functions with `function`. Declare each variable separately. Never nest ternaries.
+- Use descriptive names. Limit single-letter names to scopes of 10 lines or fewer.
+- Do not use `as` or `!` without a runtime check. Treat parsed JSON as `unknown` until a type guard validates it. Use `parseSpec(readJson(file))`, never `JSON.parse(text) as Spec`.
+- Add one `@fileoverview` per file. Document non-obvious exports with JSDoc. Omit JSDoc types in TypeScript.
 - Use named exports only. Use `.ts` in relative imports and `node:` for built-in modules.
-- Errors: `throw new Error('<field|rule>: <reason>')`. A CLI wraps `main` in `run()`, which prints `error: <message>` and exits with code 1.
-- Do not add runtime dependencies. Mark a shortcut with a `ponytail:` comment that names the ceiling and the upgrade path.
-- Use plain JS for `installer/*.mjs`. Node refuses `.ts` under `node_modules` when `npx` runs the installer. Only these files permit JSDoc types. `tsc` checks them with `checkJs`.
+- Use `throw new Error('<field|rule>: <reason>')`. Wrap CLI `main` in `run()`. On error, it prints `error: <message>` and exits with code 1.
+- Do not add runtime dependencies. For each shortcut, give its ceiling and upgrade path in a `ponytail:` comment.
+- Use plain JS for `installer/*.mjs`. With `npx`, Node rejects `.ts` under `node_modules`. Only these files permit JSDoc types. `tsc` checks them with `checkJs`.
 
 # Extending
 
 - Field type: add one `FIELD_TYPES` entry in `src/model/spec.ts` with `minKey`, `maxKey`, `floor`, `toValue`, `toPoint` and `defaultInvalid`. BVA, EP, pairwise and rules need no change.
 - Formula function: add one `FUNCTIONS` entry in `src/model/formula.ts`.
 - Technique: return a `Result` from `src/design/<technique>.ts`. Keep the CLI in `src/<technique>.ts`, as in `src/bva.ts`. Also add a `TOOLS` entry in `src/mcp/tools.ts`.
-- Each new behavior: add a focused test in `tests/`, and update the spec docs of the skill in the same change.
+- For each new behavior, add a focused test in `tests/`. Update the skill spec docs in the same change.

@@ -1,13 +1,13 @@
 # Generate, verify, review and report
 
-In an ordered review, follow the current step. The session runs the calculations and retains the original IDs.
-Use the standalone commands below only for separate calculations or omitted details.
+Follow the current review step. The session calculates results and retains original IDs.
+Use standalone commands only for separate calculations or omitted details.
 
 ## Audit an existing suite
 
-Find the independent contract. Without one, use the quality checks in [sources](sources.md).
-Reuse a matching spec or derive one from the contract. Audit the original cases before generation.
-Keep original coverage separate from new cases.
+Without an independent contract, limit the audit to quality checks in [sources](sources.md).
+Otherwise reuse a matching spec or derive one from the contract.
+Audit original cases before generation. Report original coverage separately.
 
 ```json
 {
@@ -35,10 +35,10 @@ Before generation, list each changed limit and the nearest steps on both sides.
 Compare this list with the original cases and the generated suite separately.
 
 Check `coverage.boundaryNeighbours` for feasible numeric inputs at each range edge and one step from it.
-It counts each field and value once. It shows at most five missing points.
+It counts each field-value pair once and shows up to five missing points.
 Check `omitted` for other points and `skipped` for edges outside the safe numeric grid.
+Reconstruct additional points from the spec. Check invalid classes, strings and interactions separately.
 
-For more points, reconstruct the list from the spec. Check invalid classes, strings and interactions separately.
 If a changed limit lacks a case, split the partition or check it directly. Keep the original target list fixed.
 
 ## 4. Generate and compare

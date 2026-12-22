@@ -19,8 +19,14 @@ If valid inputs give different results, add a decision table. The first match wi
   - Formulas can have field names (letters, digits and `_`, not a leading digit), numbers (`1.5`, `1e-5`), `+ - * / ( )`, unary `-` and `+`, `min` and `max`.
   - They can also have `round(x, step)`, `floor(x, step)` and `ceil(x, step)` to a multiple of `step`. `round` moves ties toward +infinity: `round(-2.5, 1)` is -2.
   - Results keep 12 significant digits, so `round(x, 0.01)` drops the cents from 10,000,000,000.01. Include the output rounding of the requirement, or list it as an assumption.
-- There is no power, comparison or string function. For an outcome that needs one (annuity `(1 + r)^-n`), make its inputs one enum of representative combinations (`"5000|7.5|24"`, split by the adapter). Give them literal `=` outcomes that you compute outside the CLI. Make one outcome at least half a step past a multiple, so truncation fails: unrounded 12.3456 for 12.35.
-- Use `"strength": 3` only when unknown 3-input interactions outside all rules are a real risk. It multiplies the cases. Two fields at strength 2 give every combination. When the rules have all the logic, offer `"strength": 1`: each value one time, plus the rule boundary cases. At strength 1, the edges of two fields never meet, so keep strength 2 for relation and configuration fields.
+- For unsupported power, comparison or string functions, group representative inputs in one enum.
+  For an annuity `(1 + r)^-n`, let the adapter split `"5000|7.5|24"`.
+  Compute numeric outcomes outside the CLI. Supply them as literal `=` formulas.
+  Test truncation with a value at least half a step past a multiple, such as 12.3456 for 12.35.
+- Reserve `"strength": 3` for credible unknown 3-input interactions outside all rules. It multiplies cases.
+  Strength 2 covers every combination of two fields. Keep it for relation and configuration fields.
+  If rules cover all logic, offer `"strength": 1` for each value once plus rule boundaries.
+  At strength 1, edges of two fields never meet.
 
 Complete example: `fixtures/price-calculation.spec.json`.
 

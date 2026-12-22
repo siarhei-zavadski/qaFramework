@@ -1,17 +1,17 @@
 # Analyzing a system repository
 
-Use a local path or an authorized reader for the requested revision. Use available search tools. Cite gaps. Keep results inline unless the user requests files and file access is available. Use the folder name in kebab-case for `<project>`.
+Use a local path or an authorized reader at the requested revision. Report access gaps.
+Never run, build or install from the target repo. Read templates such as `.env.example`, never a real `.env`.
+Never copy keys, passwords, tokens or connection strings with credentials.
 
-## Rules
-
-- **Sources only**: each technology, value and doc item cites a repo `file:line`, an official doc URL with its version, or the user's answer. Any other item is a question, never a default.
-- **Configured is not required**: label config values `configured, confirm as requirement`, and product-doc values `product default, not configured in repo`. Both are spec assumptions until the user confirms them.
-- **Docs and config stay apart** in each component section: what the docs say at that version, and what this repo configures (TTL, limits, replicas).
-- **Disposable**: rebuild requested files under the caller's `generated/` each run. Nothing about the analyzed system goes into the qaFramework repo.
-- **Read-only**: never run, build or install from the target repo. Read only templates such as `.env.example`, never a real `.env`. Never copy secrets: keys, passwords, tokens and connection strings with credentials.
-- **Only what is found**: make no component or case for a technology that the inventory did not find.
-
-## Workflow
+- Cite each technology, value and doc item by repo `file:line`, official versioned doc URL or user answer.
+  Treat unsupported items as questions. Include only detected technologies and their cases.
+- Separate versioned docs from repo settings (TTL, limits, replicas) per component.
+  Label settings `configured, confirm as requirement` and defaults `product default, not configured in repo`.
+  Treat both as assumptions until the user confirms them.
+- Keep results inline unless the user requests files and file access is available.
+  Rebuild requested files under the caller's `generated/` each run. Use the folder name in kebab-case for `<project>`.
+  Never store analyzed system details in the qaFramework repo.
 
 ### 1. Inventory
 
@@ -65,9 +65,10 @@ Use [strategy](strategy.md) to select direct checks. For components with input d
 4. **A single transition** is a decision table over reachable configurations ([design](design.md) step 2). Sequences are gaps.
 5. **Computed values** (availability, capacity, traffic share) are `=` formulas. Threshold outcomes are literal rules.
 6. **Shared negative sets**: put injection strings, malformed names and oversized inputs in `invalid`, with one fault for each case. For string length limits, see step 2 of [design](design.md).
-7. **Armed together**: one event (bulk start, restart, one shared notice) sets a fixed timeout, TTL or lease for many items. This is a scenario. Its inputs are the count armed at the same time and the window in which their expiries fall. The cost of each expiry, for example a persisted or replicated write, is a component value.
+7. **Simultaneous expiry**. A bulk start, restart or shared notice sets a common timeout, TTL or lease.
+   Vary the item count and expiry window. Record the cost per expiry, such as a persisted or replicated write.
 
-The engine limits are the limits of the skill. `when` is equality for each field, with a label or a list of labels for "A or B". There is no comparison, `pow` or `mod`, and no time or sequences.
+Use `when` for equality with a label or list of alternatives. The engine cannot model comparisons, `pow`, `mod`, time or sequences.
 
 ### 4. Review
 
@@ -75,9 +76,10 @@ Run `test-spec-reviewer` on each spec with the requirement and component context
 
 ### 5. Report
 
-Give the findings from step 6 of [checks](checks.md) across all components, by severity. Identify each affected claim, component and case. State that system execution was `not run` in this read-only review. Include these items:
+Follow step 6 of [checks](checks.md) across components. Sort findings by severity and identify each affected claim, component and case.
+Report system execution as `not run` for this read-only review. Include:
 
 - the stack table and the `components.md` path
-- for each component, the cases (as in step 6 of [checks](checks.md)) and the paths
+- for each component, the cases and the paths
 - each `configured` and `product default` value to confirm, with its source
 - the questions and gaps

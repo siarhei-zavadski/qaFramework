@@ -2,14 +2,14 @@
 
 ## 1. Find the scope and the requirement
 
-1. Read the MR, PR or patch. Record the base and head revisions, intent and affected paths.
-   Check the complete diff, test changes and CI revision. For remote files use the authorized reader.
-2. Follow issue links and ticket IDs in the description, branch and commits. Read the acceptance criteria and applicable contracts.
-   Check the relevant documentation, schemas, types, callers and consumers at base. Record each source and revision.
-   Keep the author's intent separate. Never use head code or a changed test as the oracle.
-3. Inspect the scoped instructions, test guides, scripts and CI at base. Cite the required checks and tools by `file:line`.
-   Use [repo](repo.md) only for a wider inventory. Flag changes to these procedures.
-4. If a source is missing, try the other relevant sources first. Record exactly what is unavailable.
+1. Read the MR, PR or patch. Record base and head revisions, intent and affected paths.
+   Check the full diff, test changes and CI revision. Use the authorized reader for remote files.
+2. Follow issue links and ticket IDs in the description, branch and commits. Read acceptance criteria and contracts.
+   Check base docs, schemas, types, callers and consumers. Record sources and revisions.
+   Separate author intent. Never use head code or changed tests as the oracle.
+3. Inspect scoped instructions, test guides, scripts and CI at base. Cite required checks and tools by `file:line`.
+   Flag procedure changes. For wider inventory only, use [repo](repo.md).
+4. Try alternate sources before you record missing evidence. Identify each unavailable item.
    Without a governing requirement or contract, report supported static findings and the gap. Keep behavior unverified.
 
 ## 2. Derive and check the cases

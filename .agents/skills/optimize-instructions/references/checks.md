@@ -1,6 +1,6 @@
 # Check behavior before accepting a rewrite
 
-Before reading the candidate, derive expected actions from the source and request. Map interacting rules below. Keep review IDs out of final text unless cross-references need them.
+Derive expected actions from the source and request before reading the draft. Map interacting rules as below. Keep review IDs only for necessary cross-references.
 
 | Source and scope | Condition | Required or forbidden result | Exception | Candidate location | Case |
 |---|---|---|---|---|---|
@@ -23,6 +23,6 @@ Check the assembled text at the limit and one unit below it. Verify every requir
 
 ## Resolve tradeoffs
 
-If two same-scope instructions require incompatible actions, give the smallest input that triggers both and name the decision needed. Keep unrelated fixes. Apply documented precedence. Keep narrower rules only where compatible with higher-priority instructions. Otherwise leave the disputed action unchanged in a live file and give alternative wording in the review.
+For conflicting rules, show the smallest triggering input. Apply documented precedence. Retain narrower rules where compatible. For unresolved conflicts, name the decision, propose alternatives and leave the disputed action unchanged. Keep unrelated fixes.
 
-Compare versions on required behaviors first, then optional case coverage, false triggers, tool calls, retries, and loaded length where available. Restore any lost obligation before claiming a saving. If a smaller draft loses a useful optional case, surface that tradeoff. Test that reverting each major edit would reintroduce a specific cost or failure.
+Compare required behavior first, then optional coverage, false triggers, tool calls, retries and loaded length where available. Restore lost obligations before claiming savings. Report lost optional cases. Check which cost or failure returns if you revert each major edit.

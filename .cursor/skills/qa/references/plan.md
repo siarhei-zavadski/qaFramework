@@ -1,9 +1,9 @@
 # Track claims and evidence
 
-Use one row per claim, including unmapped claims and forbidden effects.
-For ordered reviews, send only requested checks per claim. The session builds the plan.
-For separate calculations, send the complete inventory to CLI `plan` or MCP `qa_plan`.
-These tools do not fetch sources, run checks, authenticate evidence or save state.
+Keep one row per claim, including unmapped claims and forbidden effects.
+In ordered reviews, send only requested checks per claim. The session builds the plan.
+Otherwise send the full inventory to CLI `plan` or MCP `qa_plan`.
+Neither tool fetches sources, runs checks, authenticates evidence or saves state.
 
 ```json
 {
@@ -32,7 +32,7 @@ These tools do not fetch sources, run checks, authenticate evidence or save stat
 6. Resubmit unchanged evidence with its keys. Use the last `snapshot` as `previous`. Inspect `removed`, `focus` and `gaps`.
    Recheck affected claims and dependents. Change `revision` for a new target or environment.
 
-Compare mapped checks, correct assertions, current results and verified claims separately.
+Report mapped checks, correct assertions, current results and verified claims separately.
 In each check, `declared` holds the supplied assertion and `assertion` gives its status.
 Limit `pass` to the submitted inventory. Review conflicts and mismatches under `revise`. Missing evidence stays `unverified`.
 For a truncated reply use CLI `plan` with the same input.
