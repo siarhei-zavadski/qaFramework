@@ -30,7 +30,11 @@ Record the following in the claim map or `context.md`.
 
 1. Map claim IDs to inputs, conditions, outputs and rules. Cite the applicable contracts, schemas, types and units.
    Label configured values and defaults as assumptions until confirmed. Label code-only behavior `implemented`.
-   Compare disagreements with validators, invariants and peer paths. Leave unresolved outcomes open.
+   Compare disagreements with validators, invariants and peer paths.
+   Find values that have the same shape in the input contract, such as the same parent or the same attributes.
+   If the code treats such values differently, do not use the code as the oracle.
+   Expect the behavior of the parent or of the larger group of peers. Set rule `confidence` to `conflicting`.
+   Add the difference as an open question. Leave other unresolved outcomes open.
 2. Follow inputs one hop to producers, configuration or stored state. Check failure values and sentinels such as zero or null.
    Follow outputs to readers. Check scale, precision, storage and alerts. Compare UI restrictions with enforcement at the action.
 3. For an absence claim, check whether state can move from another scope before the key exists.

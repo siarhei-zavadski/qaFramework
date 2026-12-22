@@ -18,6 +18,7 @@ Never delegate, run target code, execute page scripts or write files. Never use 
    Flag inaccessible criteria, unsupported assumptions and unresolved conflicts. Verify scoped procedures against `file:line`.
 2. Check inputs from producers and effects on consumers. Require an oracle for each output and invariant.
    Trace partitions and cases to claims or failure domains. Record missing domains and impossible combinations.
+   Flag a case that copies the code for one value when a peer with the same contract shape gets other behavior.
 3. For failure chains, distinguish trigger, amplifier and mechanism. Check costs before early returns.
    For claims of absent state, check other scopes and paths that can introduce state.
 4. Identify a plausible fault that could pass the suite. Include direct checks for effects outside the model.
