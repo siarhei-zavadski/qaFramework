@@ -1,11 +1,11 @@
 # Select optional context under a budget
 
-Use this for competing examples, troubleshooting notes or background. For simple edits, compare the complete drafts directly.
+Compare simple drafts directly. Score only competing examples, troubleshooting notes or background.
 
-1. Choose one execution path and one unit. Include the description, instructions, wrappers, separators, and any references actually loaded on that path. Reserve space for other inputs and output if the limit applies to the whole interaction. Count the *assembled* text again after selection. Token counts across boundaries can differ. Without a matching tokenizer report characters or words and leave a token cap unverified.
+1. Use one unit per path. Count metadata, instructions, wrappers, separators and loaded references. Reserve space for other inputs and output if the limit applies to the whole interaction. Count the *assembled* text again after selection. Token counts across boundaries can differ. Without a matching tokenizer report characters or words and leave a token cap unverified.
 2. Pin the full working minimum with `required: true`, including exceptions, fallback, routing and prerequisites. Combine dependent clauses. Evaluate mutually exclusive drafts separately. Keep every other block independently usable with the minimum. Treat conflicting or harmful text as a defect before selection.
 3. Define observable cases before scoring. Credit an optional block only if it supplies enough information with the minimum to deal with that case. Use equal positive integer weights unless the user or measured workload supports different priorities. Mark inferred coverage as an estimate. Use dry examples or IDs only.
-4. Run `python3 scripts/select.py` from the skill folder with JSON on stdin. The script reads no target files and writes no changes. Supply all costs in the same unit. Omitted blocks are candidates for removal or conditional loading. Check each omission manually.
+4. Run `python3 scripts/select.py` from the skill folder with JSON on stdin. The script neither reads nor edits target files. Review each omission before removal or conditional loading.
 
 Example with illustrative word costs, one mandatory core and three candidate examples
 

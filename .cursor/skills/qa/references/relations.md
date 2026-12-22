@@ -1,6 +1,8 @@
 # Relations, exclusions and state (step 2)
 
-**Conditions between fields** get no boundary from per-field values, and positive rows get wrong expected results. Examples are `checkOut - checkIn` 1 to 30 nights, and `used / quota` at most 0.80. Replace one field of the condition with a relation field. Write `generated/<feature>/adapter.mjs`, which exports `toInput(input)` that returns the system input for one case. Quote it in `context.md`, and give it to pairwise with `--adapter` (step 4). Complete examples with an adapter: `fixtures/usage-limit` (ratio) and `fixtures/circuit-breaker` (state machine), each as `.spec.json` and `.adapter.mjs`.
+**Conditions between fields** get no boundary from per-field values, and positive rows get wrong expected results. Examples are `checkOut - checkIn` 1 to 30 nights, and `used / quota` at most 0.80. Replace one field of the condition with a relation field.
+
+Define `toInput(input)` to return the system input for one case. Keep the adapter inline unless files are requested. For file output, export it from `generated/<feature>/adapter.mjs` and quote it in `context.md`. Use `--adapter` only with the trusted CLI in step 4. Complete examples with an adapter: `fixtures/usage-limit` (ratio) and `fixtures/circuit-breaker` (state machine), each as `.spec.json` and `.adapter.mjs`.
 
 - **Every case goes through `toInput`**, also each negative case and each row that a rule expects `invalid`. Do not throw for these cases. Return the invalid value of a kept field without a change. Put the invalid value of a relation field in the replaced field: write it through, or compute from it.
 - **One fault per negative**: when another field has the fault, the adapter selects a replaced input that is valid alone and against the faulty field. The kept field can have a fault that no replaced input is valid against, such as `abc`. Then use a replaced input that is valid alone.

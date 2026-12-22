@@ -1,13 +1,13 @@
 # Analyzing a system repository
 
-Use a local path or an authorized reader for the requested revision. Use the available equivalents of file search and cite gaps. Without file access, keep results inline. Use the folder name in kebab-case for `<project>`.
+Use a local path or an authorized reader for the requested revision. Use available search tools. Cite gaps. Keep results inline unless the user requests files and file access is available. Use the folder name in kebab-case for `<project>`.
 
 ## Rules
 
 - **Sources only**: each technology, value and doc item cites a repo `file:line`, an official doc URL with its version, or the user's answer. Any other item is a question, never a default.
 - **Configured is not required**: label config values `configured, confirm as requirement`, and product-doc values `product default, not configured in repo`. Both are spec assumptions until the user confirms them.
 - **Docs and config stay apart** in each component section: what the docs say at that version, and what this repo configures (TTL, limits, replicas).
-- **Disposable**: all output goes under the caller's `generated/`, and each run builds it again. Nothing about the analyzed system goes into the qaFramework repo.
+- **Disposable**: rebuild requested files under the caller's `generated/` each run. Nothing about the analyzed system goes into the qaFramework repo.
 - **Read-only**: never run, build or install from the target repo. Read only templates such as `.env.example`, never a real `.env`. Never copy secrets: keys, passwords, tokens and connection strings with credentials.
 - **Only what is found**: make no component or case for a technology that the inventory did not find.
 
@@ -17,7 +17,7 @@ Use a local path or an authorized reader for the requested revision. Use the ava
 
 Read the root and scoped `AGENTS.md` files, project guides, test conventions and CI workflows. Record the applicable procedures in `components.md` with their scope and `file:line`. Keep them separate from the requirement claims.
 
-Search the repo with glob and grep. For a large repo, use a read-only explore subagent if available. Require `file:line` evidence.
+Search with glob and grep. For large repos, use a read-only explore subagent if available. Require `file:line` evidence.
 
 | Look in | For |
 | --- | --- |
@@ -32,7 +32,7 @@ Search the repo with glob and grep. For a large repo, use a read-only explore su
 
 Use OpenAPI and migrations to identify partitions. Cite any conflict with the requirement and mark unresolved outcomes as gaps.
 
-Write `generated/<project>/components.md`. Start with a stack table: role, product, version and evidence `file:line`. Then write a section for each component:
+For file output, use `generated/<project>/components.md`. Start with a stack table: role, product, version and evidence `file:line`. Then write a section for each component:
 
 - product, version and evidence
 - trust boundary: untrusted inputs, or inputs that are typed or validated by a schema
@@ -57,7 +57,7 @@ Drop each Dimension, Failure mode or Question that has no source. If normal traf
 
 ### 3. Design tests for each component
 
-Use [strategy](strategy.md) to select direct checks. For components with input domains, use one `test-case-designer` per component. Give it the component section, applicable procedures and the feature `<project>/<component>`. Without subagents, follow [design](design.md) yourself for each component in turn. Put each result in `generated/<project>/<component>/`. Select the applicable patterns:
+Use [strategy](strategy.md) to select direct checks. For components with input domains, use one `test-case-designer` per component. Give it the component section, applicable procedures and the feature `<project>/<component>`. Without subagents, follow [design](design.md) yourself for each component in turn. For file output, use `generated/<project>/<component>/`. Select the applicable patterns:
 
 1. **Scenario parameters as inputs**: a fixed script ("write, wait `d` ms, read from a replica") is one case, and its parameters are the inputs. Open-ended sequences are gaps.
 2. **Fix one side of a comparison** ("age vs TTL"): use the constant from `components.md` as an assumption. Model the other side as bands at TTL-1, TTL and TTL+1. Another configuration is another spec.

@@ -2,7 +2,7 @@
 
 1. Identify the product, version, actor, goal and scope. Check the supplied text, linked criteria and applicable contracts.
    For changes, read the base contracts. Cite any approved criterion that supersedes them.
-   If a source is missing, search relevant tickets and project documentation. Record inaccessible or missing criteria.
+   For missing sources, search relevant tickets and project docs. Record missing or inaccessible criteria.
 2. Keep procedures, examples, proposals, configuration and observed behavior separate from requirements.
    Tests and implementation alone cannot define expected behavior.
 3. Compare authoritative sources at the same scope and revision. Cite both sides of a conflict.

@@ -24,7 +24,9 @@ Use distinct checks for different effects. Keep unspecified outcomes open.
 
 ## Choose tools by capability
 
-Inspect the available tools, permissions and side effects. Prefer read-only checks and reuse evidence for the same scope and version.
+Check tool access and side effects. Prefer read-only checks.
+Reuse evidence only for the same scope and version.
+
 Use [design](design.md) only for supported inputs. Test other effects directly, including focus or state after reload.
 A screenshot alone cannot show an interaction. A plan cannot show the effective state.
 

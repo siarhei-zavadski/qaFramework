@@ -60,7 +60,7 @@ If a changed limit lacks a case, split the partition or check it directly. Keep 
 ## File commands
 
 Use Node 22.18 or later from the trusted package. For MCP use absolute `cwd` and the same options without `--`.
-Keep inputs inside `cwd` or use the reference spec. Use new JSON paths under `generated/` for output.
+Keep inputs inside `cwd` or use the reference spec. For requested files, use new JSON paths under `generated/`. Otherwise omit `--out` and MCP `out`.
 
 ```bash
 node src/bva.ts --spec generated/<feature>/spec.json --out generated/<feature>/bva.json

@@ -1,6 +1,6 @@
 ### 3. Model outcomes as rules
 
-When valid inputs lead to different results, add a decision table. The first rule that matches wins:
+If valid inputs give different results, add a decision table. The first match wins:
 
 ```json
 "rules": [

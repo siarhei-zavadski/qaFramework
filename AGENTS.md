@@ -5,46 +5,29 @@ A TypeScript CLI with zero dependencies. It turns a requirement into test cases 
 ## Routing
 
 For QA, use the single [qa skill](.cursor/skills/qa/SKILL.md).
-For reviews, start `qa_workflow` with `{"step":"start"}` or keep a `qa-framework review` process open.
+For reviews, start `qa_workflow` with `{"step":"start"}` or keep `qa-framework review` open.
 Submit the requested evidence with each new token. Report completion only after the final step.
 
-Find the governing requirements first. Follow linked criteria and inspect base contracts for each change.
-Load each reference only when needed. Reuse the claim map through the final review.
-Apply scoped project procedures and identify the source of each requirement.
-Choose tools by the behavior and the evidence they can provide.
+1. Find the requirements. Follow linked criteria and inspect base contracts for each change.
+2. Apply scoped procedures. Cite each claim source in the claim map. Reuse that map through final review.
+3. Load references on demand. Select tools by behavior and available evidence.
+4. For input domains, use `qa_check` or the trusted CLI. Check other effects directly.
+   Never invent a spec format, cases or observations. Run target code only with consent.
+5. Report findings, untested claims and gaps with evidence. Without subagents, label checklist results `self-review`.
 
-Never invent a spec format, cases or observations. Use `qa_check` or the trusted CLI for input domains.
-Use direct checks for other behavior. Run target code only with consent.
-Report findings, untested claims and gaps with evidence. Without subagents, label checklist results `self-review`.
+Use `fixtures/price-calculation.spec.json` as the reference spec.
+Keep disposable output in the caller's ignored `generated/` folder. Never copy old output. Its format can change.
+Never track names, hosts, tickets, config or notes from an analyzed system.
 
-File output goes to the `generated/` folder of the caller. Git ignores that folder, and its files are disposable. Old files in it can use old formats, so never copy them. The repo is project-agnostic: never write the names, hosts, tickets, config or notes of an analyzed system into tracked files. Reference spec: `fixtures/price-calculation.spec.json`.
+## Locate the change
 
-## Layout
+For module paths, public imports, tools and installer steps, see the [project layout](docs/project-layout.md).
+For AI instruction edits, use `.agents/skills/optimize-instructions/`. Keep it outside the QA plugin.
+Edit the QA skill and agents in `.cursor/`. The `.claude/` paths are symlinks.
 
-| Path | Purpose |
-| --- | --- |
-| `src/model/` | Scalar values, field types, formulas and spec validation in memory |
-| `src/design/` | EP and BVA samples, tuples, rules, generation and negative cases |
-| `src/cli/` | CLI options, file access, coverage reports and the local JS adapter |
-| `src/bva.ts`, `src/ep.ts`, `src/pairwise.ts` | Public commands and exports. Keep `--adapter` in the trusted CLI only. |
-| `src/spec.ts`, `src/formula.ts`, `src/rules.ts`, `src/tuples.ts` | Public imports for existing callers |
-| `src/mcp.ts` | Stdio MCP server with the `qa` prompt, `qa_workflow`, `qa_plan`, `qa_check`, `bva`, `ep` and `pairwise`. File paths stay inside `cwd` or `fixtures/`. `out` is only a `.json` file under `generated/`. |
-| `src/mcp/` | Tool schemas, path checks, worker processes and response limits |
-| `src/guide.ts`, `src/workflow.ts`, `src/plan.ts` | QA guide, CLI commands and public imports |
-| `src/qa/` | Ordered review sessions, claim inventory, evidence, coverage, audits and comparisons |
-| `src/evaluate.ts`, `evals/` | Offline requests and scoring for model comparisons |
-| `src/check.ts`, `tests/` | Run all tests with `npm test` or one group with `npm test -- qa`. |
-| `fixtures/` | Tracked acceptance data: test-design.org exercises and adapter examples |
-| `spec.example.json` | Minimal spec for the self-check |
-| `.cursor/skills/`, `.cursor/agents/` | The single qa skill, its references and the agents `test-case-designer`, `test-spec-reviewer` and `change-judge` |
-| `.cursor/rules/typescript-style.mdc` | Code style for `tests/**/*.ts`, `src/**/*.ts` and `installer/*.mjs` |
-| `.cursor/rules/writing-ste.mdc` | STE rules and glossary for the docs, skills, agents and rules |
-| `.cursor-plugin/plugin.json`, `mcp.json` | Cursor plugin manifest |
-| `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` | Claude Code plugin manifest (skill, agents by file, inline MCP server) and its marketplace with one plugin |
-| `.claude/skills`, `.claude/agents` | Symlinks to `.cursor/` for Claude Code use in this repo |
-| `installer/` | `qa-framework.mjs` selects `setup.mjs` for installation or `portable.mjs` for `mcp`, `guide`, `review`, `plan` and `check`. Keep the runtime file list current. Use plain `.mjs` because Node refuses type stripping under `node_modules`. |
-| `installer/detect.mjs`, `installer/plan*.mjs` | Read host state and plan the steps for Claude Code and Cursor. |
-| `installer/execute.mjs`, `installer/verify.mjs`, `installer/doctor.mjs` | Apply steps, check the installed workers before cleanup and diagnose problems. |
+- Use `.cursor/rules/typescript-style.mdc` for source, tests and installer code.
+- Keep `--adapter` in the trusted CLI only. Limit MCP paths to `cwd` or `fixtures/`. Limit `out` to JSON files under `generated/`.
+- Use plain `.mjs` for the installer. Node refuses type stripping under `node_modules`.
 
 ## Design rules
 
@@ -60,7 +43,7 @@ File output goes to the `generated/` folder of the caller. Git ignores that fold
 
 ## Commands
 
-Run `npm run format`, then `npm test`, `npm run typecheck` and `npm run format:check`. All three must pass before a change is done. `npm run setup -- doctor` checks the installed plugin in Claude Code and Cursor.
+Run `npm run format` first. Then run `npm test`, `npm run typecheck` and `npm run format:check`. Require all three checks to pass. `npm run setup -- doctor` checks the installed plugin in Claude Code and Cursor.
 
 Write docs in STE. See `.cursor/rules/writing-ste.mdc`.
 

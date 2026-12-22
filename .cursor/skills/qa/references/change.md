@@ -64,7 +64,7 @@ Compare behavior and public interfaces. Cross-check specs in both directions. Ch
 ## 6. Judge and report
 
 Run `change-judge` last. Supply the requirements, intent, revisions, cases, procedures, results and gaps.
-Omit the author's reasoning and transcript. For doubt or a block, seek an independent check and report disagreement.
+If a transcript exists, pass its claims table with evidence references. Omit the author's reasoning and raw transcript. For doubt or a block, seek an independent check and report disagreement.
 Without subagents apply the `judge` checklist as `self-review`.
 
 Report the verdict and findings first. Include the evidence, impact and next action for each finding.

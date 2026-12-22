@@ -1,6 +1,6 @@
 # Check behavior before accepting a rewrite
 
-For interacting rules, keep a small table while editing. Derive expected actions from the source and user request before reading the candidate. Keep identifiers in the review, outside the final rules unless needed for cross-references.
+Before reading the candidate, derive expected actions from the source and request. Map interacting rules below. Keep review IDs out of final text unless cross-references need them.
 
 | Source and scope | Condition | Required or forbidden result | Exception | Candidate location | Case |
 |---|---|---|---|---|---|

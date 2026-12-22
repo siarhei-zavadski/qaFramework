@@ -9,14 +9,14 @@ alwaysApply: false
 Follow https://google.github.io/styleguide/tsguide.html. Prettier (`gts`, `.prettierrc.json`) controls the format through `npm run format`.
 
 - Use `interface` for object shapes. Use `type` only for unions, `Record` types and tuples.
-- Write top-level functions as `function` declarations. Declare one variable in each declaration. Do not nest ternary operators.
+- Write top-level functions as `function` declarations. Declare one variable at a time. Never nest ternaries.
 - Use descriptive names. Use a single-letter name only in a scope of 10 lines or fewer.
 - Do not use `as` or `!` without a runtime check. Parsed JSON is `unknown` until a type guard validates it: `parseSpec(readJson(file))`, never `JSON.parse(text) as Spec`.
-- Write JSDoc on exports that are not obvious, and one `@fileoverview` in each file. Do not put types in JSDoc.
+- Add one `@fileoverview` per file. Document non-obvious exports with JSDoc. In TypeScript, omit JSDoc types.
 - Use named exports only. Use `.ts` in relative imports and `node:` for built-in modules.
 - Errors: `throw new Error('<field|rule>: <reason>')`. A CLI wraps `main` in `run()`, which prints `error: <message>` and exits with code 1.
 - Do not add runtime dependencies. Mark a shortcut with a `ponytail:` comment that names the ceiling and the upgrade path.
-- `installer/*.mjs` is plain JS, because `npx` runs it from `node_modules`, where Node refuses `.ts`. JSDoc types are permitted only there, and `tsc` checks them through `checkJs`.
+- Use plain JS for `installer/*.mjs`. Node refuses `.ts` under `node_modules` when `npx` runs the installer. Only these files permit JSDoc types. `tsc` checks them with `checkJs`.
 
 # Extending
 

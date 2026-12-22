@@ -6,7 +6,7 @@ alwaysApply: false
 
 # Writing docs in STE
 
-Write the text that people and agents read in ASD-STE100 Simplified Technical English (STE), Issue 9. This file gives the rules in our words. It does not replace the STE specification, which is free from asd-ste100.org. Do not copy the specification into this repo.
+Use ASD-STE100 Simplified Technical English (STE), Issue 9. This summary does not replace the free specification at asd-ste100.org. Never copy the specification into this repo.
 
 ## Rules
 
@@ -27,7 +27,7 @@ Write the text that people and agents read in ASD-STE100 Simplified Technical En
 
 Code spans, commands, JSON, paths and quoted report lines are not prose. Do not change them.
 
-`npm test` checks parts of rules 7, 9 and 13 in the files of `globs`. It finds sentences of more than 25 words, paragraphs of more than 6 sentences, semicolons, contractions and `and/or`. It does not check the other rules.
+`npm test` checks only parts of rules 7, 9 and 13. It flags sentences over 25 words, paragraphs over 6 sentences, semicolons, contractions and `and/or`. Check the 20-word procedure limit and all other rules manually.
 
 ## Glossary
 

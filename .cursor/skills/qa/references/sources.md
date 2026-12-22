@@ -13,7 +13,7 @@ Check scoped instructions, nearby code, callers, tests and CI. List the authoriz
 Follow relevant links to the issue tracker, Confluence, test cases and runs.
 
 Record the ID, version and availability of each source. Keep inaccessible sources separate from empty results.
-If a reader fails, check local contracts and exports. Never infer that a missing reader means no tests exist.
+If a reader fails, check local contracts and exports. Missing access does not prove that tests are absent.
 
 ## Find the governing source
 
