@@ -18,6 +18,7 @@ import {createInterface} from 'node:readline/promises';
 import {RUNTIME, runtimeIdentity} from './portable.mjs';
 import {isRecord, readJson} from './system.mjs';
 import {PLUGIN} from './source.mjs';
+import {validSnapshotId} from './verify.mjs';
 
 /** @import {Harness, Options, Env} from './types.mjs' */
 
@@ -292,7 +293,7 @@ function verify(root) {
       (command === 'plan' && reply.revision !== 'local') ||
       (command === 'knowledge' && !reply.required?.includes('requirements')) ||
       (command === 'handoff' &&
-        (!reply.snapshotId ||
+        (!validSnapshotId(reply.snapshotId) ||
           reply.generatorVersion !== pkg.version ||
           !reply.result?.cases?.length)) ||
       (command === 'check' && !reply.cases?.length)
@@ -402,6 +403,22 @@ function apply(jobs) {
   clean(dirs);
 }
 
+/** Check explicit CLI-only requests before host detection, including previews.
+ * @param {Options} options */
+export function validateNativeOptions(options) {
+  if (!options.claude && !options.cursor)
+    throw new Error('--cli-only requires --claude or --cursor or both');
+  if (
+    options.source !== undefined ||
+    options.cursorMode ||
+    options.smoke ||
+    (options.scope && options.scope !== 'user')
+  )
+    throw new Error(
+      'CLI-only uses the invoking package and user scope. Omit --source, --cursor-mode and --smoke.',
+    );
+}
+
 /** Return false for the existing plugin installer.
  * @param {Options} options @param {Env} env
  * @param {() => Promise<boolean>} trusted */
@@ -411,15 +428,7 @@ export async function nativeSetup(options, env, trusted) {
     host => options.cliOnly || stat(join(home(host), folder)),
   );
   if (!native.length) return false;
-  if (
-    options.source ||
-    options.cursorMode ||
-    options.smoke ||
-    (options.scope && options.scope !== 'user')
-  )
-    throw new Error(
-      'CLI-only uses the invoking package and user scope. Omit --source, --cursor-mode and --smoke.',
-    );
+  validateNativeOptions(options);
   if (native.length !== selected.length && options.command !== 'doctor')
     throw new Error('Mixed installation modes. Select each host separately.');
   if (['install', 'update'].includes(options.command) && !(await trusted()))

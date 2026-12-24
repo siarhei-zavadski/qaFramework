@@ -32,7 +32,7 @@ export function planClaudeInstall(options, env, steps) {
     );
     return;
   }
-  if (!marketplaceFree(env, steps)) return;
+  if (!checkMarketplace(env, steps, 'install')) return;
   const here = installedAt(env, scope);
   if (here.some(p => p.enabled)) {
     steps.push(skip('claude', `already installed at ${scope} scope`));
@@ -124,7 +124,7 @@ export function planClaudeUpdate(options, env, steps) {
       ),
     );
   }
-  if (!scopes.length) return;
+  if (!scopes.length || !checkMarketplace(env, steps, 'update')) return;
   steps.push(
     claudeRun(env, ['plugin', 'marketplace', 'update', MARKETPLACE, '--json']),
   );
@@ -158,7 +158,12 @@ export function planClaudeUninstall(options, env, steps) {
   const scope = options.scope ?? 'user';
   const all = relevantPlugins(env);
   const here = installedAt(env, scope);
-  const market = env.claude.marketplaces.find(m => m.name === MARKETPLACE);
+  if (!here.length && env.claude.pluginListFailed) {
+    steps.push(
+      stop('claude', 'Cannot verify the plugin list. Marketplace kept.'),
+    );
+    return;
+  }
   if (!here.length) {
     const elsewhere = [...new Set(all.map(p => p.scope))];
     const hint = elsewhere.length
@@ -177,11 +182,22 @@ export function planClaudeUninstall(options, env, steps) {
       ]),
     );
   }
-  const others = env.claude.plugins.filter(
-    p => p.id === PLUGIN_ID && !here.includes(p),
-  );
+  // Marketplace removal uninstalls every plugin it supplies, across projects.
+  const {market, uncertain, matchesSource} = marketplace(env);
+  if (env.claude.pluginListFailed || uncertain) {
+    steps.push(
+      note(
+        'claude',
+        'Marketplace kept because the listing is incomplete or ambiguous.',
+      ),
+    );
+    return;
+  }
   if (!market) return;
-  if (!sameSource(market, env.source)) {
+  const others = env.claude.plugins.filter(
+    p => p.id.endsWith(`@${MARKETPLACE}`) && !here.includes(p),
+  );
+  if (!matchesSource) {
     steps.push(
       note(
         'claude',
@@ -191,7 +207,10 @@ export function planClaudeUninstall(options, env, steps) {
   } else if (others.length) {
     const scopes = [...new Set(others.map(p => p.scope))].join(', ');
     steps.push(
-      note('claude', `Marketplace kept: still installed at ${scopes} scope.`),
+      note(
+        'claude',
+        `Marketplace kept because plugins remain at ${scopes} scope.`,
+      ),
     );
   } else {
     steps.push(
@@ -235,16 +254,45 @@ function claudeUsable(env, steps) {
     steps.push(stop('claude', noManifests(env)));
     return false;
   }
+  if (env.claude.pluginListFailed) {
+    steps.push(stop('claude', 'Cannot verify the plugin list.'));
+    return false;
+  }
   return true;
+}
+
+/**
+ * Marketplace commands address one name. Only compare source fields, since
+ * another path such as the install location does not identify the source.
+ * @param {Env} env
+ */
+function marketplace(env) {
+  const matches = env.claude.marketplaces.filter(m => m.name === MARKETPLACE);
+  const {repo, url, path, source} = matches[0] ?? {};
+  return {
+    market: matches[0],
+    matchesSource: sameSource({repo, url, path, source}, env.source),
+    uncertain: env.claude.marketplaceListFailed || matches.length > 1,
+  };
 }
 
 /**
  * @param {Env} env
  * @param {Step[]} steps
+ * @param {'install' | 'update'} command
  */
-function marketplaceFree(env, steps) {
-  const market = env.claude.marketplaces.find(m => m.name === MARKETPLACE);
-  if (!market || sameSource(market, env.source)) return true;
+function checkMarketplace(env, steps, command) {
+  const {market, uncertain, matchesSource} = marketplace(env);
+  if (uncertain || (!market && command === 'update')) {
+    steps.push(
+      stop(
+        'claude',
+        `Cannot verify the source of the ${MARKETPLACE} marketplace.`,
+      ),
+    );
+    return false;
+  }
+  if (!market || matchesSource) return true;
   steps.push(
     stop(
       'claude',

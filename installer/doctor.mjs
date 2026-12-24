@@ -10,6 +10,7 @@ import {
   isRemote,
   pluginRoot,
   relevantPlugins,
+  installedAt,
   ours,
   compareVersions,
 } from './source.mjs';
@@ -22,9 +23,15 @@ import {
 } from './plan-cursor.mjs';
 import {TOOLS, probe, handshake} from './verify.mjs';
 
-/** @import {Harness, Options, ClaudePlugin, Clone, Env, Result, Check} from './types.mjs' */
+/** @import {Harness, Options, Clone, Env, Result, Check} from './types.mjs' */
 
 const MIN_AGENT = '2026.08.11';
+
+/** @param {Options} options */
+function smokeUnavailable(options) {
+  if (WINDOWS) return 'unavailable on Windows';
+  if (options.scope && options.scope !== 'user') return 'user scope only';
+}
 
 /**
  * Describe the selected checks without detecting hosts or starting workers.
@@ -35,17 +42,18 @@ export function previewDoctor(options) {
   console.log('Dry run. No checks or prompts will run.');
   console.log('→ Check Node');
   if (options.claude || both) {
+    const scope = options.scope ? ` at ${options.scope} scope` : '';
     console.log(
       options.cliOnly
         ? '→ Verify Claude Code CLI-only files and runtime'
-        : '→ Check Claude Code files and verify the CLI or plugin MCP server',
+        : `→ Check Claude Code files and verify the CLI or plugin MCP server${scope}`,
     );
     if (options.smoke) {
-      if (WINDOWS || options.cliOnly)
-        console.log('· Claude Code smoke check unavailable');
+      const reason = smokeUnavailable(options);
+      if (reason) console.log(`· Claude Code smoke skipped: ${reason}`);
       else
         console.log(
-          '→ Send one smoke prompt if a user-scope plugin is installed',
+          '→ Send one smoke prompt if an enabled user-scope plugin passes verification',
         );
     }
   }
@@ -103,15 +111,70 @@ function claudeChecks(options, env) {
       text: `Claude Code ${version} (installer needs ${MIN_CLAUDE}+)`,
     },
   ];
-  const plugins = relevantPlugins(env);
-  if (!plugins.length) {
+  if (env.claude.pluginListFailed) {
     checks.push({
-      status: 'skip',
+      status: 'fail',
       harness: 'claude',
-      text: `${PLUGIN_ID} not installed`,
+      text: 'Cannot verify the Claude Code plugin list',
     });
     return checks;
   }
+  const plugins = options.scope
+    ? installedAt(env, options.scope)
+    : relevantPlugins(env);
+  if (!plugins.length) {
+    const scope = options.scope ? ` at ${options.scope} scope` : '';
+    checks.push({
+      status: options.scope ? 'fail' : 'skip',
+      harness: 'claude',
+      text: `${PLUGIN_ID} not installed${scope}`,
+    });
+  }
+  const roots = new Set();
+  let userPlugin = false;
+  for (const plugin of plugins) {
+    const root = pluginRoot(plugin);
+    if (!plugin.enabled || !root) {
+      checks.push({
+        status: plugin.enabled ? 'fail' : 'warn',
+        harness: 'claude',
+        text: `${plugin.scope} scope, ${plugin.enabled ? 'missing installation root' : 'disabled'}, worker check skipped`,
+      });
+      continue;
+    }
+    if (plugin.scope === 'user') userPlugin = true;
+    const where = plugin.readFromFolder
+      ? 'in place (edits apply after /reload-plugins)'
+      : 'copied (run update after changes)';
+    checks.push({
+      status: 'ok',
+      harness: 'claude',
+      text: `${plugin.scope} scope, enabled, ${where}`,
+    });
+    if (roots.has(root)) continue;
+    if (!roots.size) checks.push(claudeDetails(env));
+    roots.add(root);
+    checks.push(claudeAgentsCheck(root));
+    checks.push(asCheck('claude', handshake(root, 'claude')));
+  }
+  if (options.smoke) {
+    const reason = smokeUnavailable(options);
+    if (reason || !userPlugin || checks.some(check => check.status === 'fail'))
+      checks.push({
+        status: 'skip',
+        harness: 'claude',
+        text: `smoke skipped: ${reason ?? 'requires a verified, enabled user plugin'}`,
+      });
+    else checks.push(claudeSmoke());
+  }
+  return checks;
+}
+
+/**
+ * @param {Env} env
+ * @returns {Check}
+ */
+function claudeDetails(env) {
   const details = exec('claude', ['plugin', 'details', PLUGIN_ID], {
     cwd: env.cwd,
   });
@@ -120,27 +183,11 @@ function claudeChecks(options, env) {
   // `plugin details` doesn't count agents listed by file; check those below.
   const skills = count('Skills');
   const servers = count('MCP servers');
-  checks.push({
-    status: skills === 1 && servers === 1 ? 'ok' : 'fail',
+  return {
+    status: details.ok && skills === 1 && servers === 1 ? 'ok' : 'fail',
     harness: 'claude',
     text: `${skills} skill, ${servers} MCP server (expected 1, 1)`,
-  });
-  for (const plugin of plugins) {
-    const root = pluginRoot(plugin);
-    if (root) checks.push(claudeAgentsCheck(root));
-    const where = plugin.readFromFolder
-      ? 'in place (edits apply after /reload-plugins)'
-      : 'copied (run update after changes)';
-    checks.push({
-      status: plugin.enabled ? 'ok' : 'warn',
-      harness: 'claude',
-      text: `${plugin.scope} scope, ${plugin.enabled ? 'enabled' : 'disabled'}, ${where}`,
-    });
-    if (!root) continue;
-    checks.push(asCheck('claude', handshake(root, 'claude')));
-    if (options.smoke) checks.push(claudeSmoke(plugin));
-  }
-  return checks;
+  };
 }
 
 /**
@@ -376,61 +423,69 @@ function asCheck(harness, result) {
   return {status: result.ok ? 'ok' : 'fail', harness, text: result.message};
 }
 
-/** @param {string} dir */
-function smokePrompt(dir) {
+/** Verify the tool's output file independently of the model's reply.
+ * @param {unknown} result */
+function smokePassed(result) {
+  if (
+    !isRecord(result) ||
+    result.technique !== 'bva' ||
+    !isRecord(result.fields)
+  )
+    return false;
+  const price = result.fields.price;
+  const expected = [0, 0.01, 999.99, 1000];
   return (
-    'Call the bva tool of the qa-framework MCP server with ' +
-    `cwd=${dir}, name=price, min=0.01, max=999.99, step=0.01. ` +
-    'Reply with the "value" fields of the result, comma-separated. ' +
-    'Do nothing else.'
+    Array.isArray(price) &&
+    price.length === expected.length &&
+    expected.every((value, i) => {
+      const item = price[i];
+      return (
+        isRecord(item) &&
+        item.value === value &&
+        item.valid === (i === 1 || i === 2)
+      );
+    })
   );
-}
-
-/** @param {string} output */
-function smokePassed(output) {
-  return ['0.01', '999.99', '1000'].every(value => output.includes(value));
-}
-
-/**
- * @param {Harness} harness
- * @param {{ok: boolean, stdout: string, stderr: string}} run
- * @returns {Check}
- */
-function smokeCheck(harness, run) {
-  return {
-    status: run.ok && smokePassed(run.stdout) ? 'ok' : 'fail',
-    harness,
-    text: run.ok
-      ? `smoke: ${run.stdout.trim().split('\n').at(-1) ?? ''}`
-      : `smoke failed: ${run.stderr.trim()}`,
-  };
 }
 
 /**
  * Runs in an empty temp folder, so no project settings or hooks load; the
  * model may call only the bva tool. Local and project installs don't load
  * there, and Windows would split the prompt (see exec), so both are skipped.
- * @param {ClaudePlugin} plugin
  * @returns {Check}
  */
-function claudeSmoke(plugin) {
-  if (plugin.scope !== 'user' || WINDOWS) {
-    return {
-      status: 'skip',
-      harness: 'claude',
-      text: `smoke skipped: ${WINDOWS ? 'not on Windows' : 'user scope only'}`,
-    };
-  }
+function claudeSmoke() {
   const dir = mkdtempSync(join(tmpdir(), 'qaf-smoke-'));
-  const run = exec(
-    'claude',
-    [
-      '-p',
-      smokePrompt(dir),
-      '--allowedTools=mcp__plugin_qa-framework_qa-framework__bva,ToolSearch',
-    ],
-    {cwd: dir, timeout: 300_000, input: ''},
-  );
-  rmSync(dir, {recursive: true, force: true});
-  return smokeCheck('claude', run);
+  const out = 'generated/smoke.json';
+  const prompt =
+    'Call the bva tool of the qa-framework MCP server once with ' +
+    `cwd=${dir}, name=price, min=0.01, max=999.99, step=0.01, out=${out}. ` +
+    'Do nothing else.';
+  try {
+    const run = exec(
+      'claude',
+      [
+        '-p',
+        prompt,
+        '--allowedTools=mcp__plugin_qa-framework_qa-framework__bva,ToolSearch',
+      ],
+      {cwd: dir, timeout: 300_000, input: ''},
+    );
+    if (!run.ok)
+      return {
+        status: 'fail',
+        harness: 'claude',
+        text: `smoke failed: ${run.stderr.trim()}`,
+      };
+    const passed = smokePassed(readJson(join(dir, out)));
+    return {
+      status: passed ? 'ok' : 'fail',
+      harness: 'claude',
+      text: passed
+        ? 'smoke: verified bva price boundaries'
+        : 'smoke failed: missing or invalid bva output',
+    };
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 }

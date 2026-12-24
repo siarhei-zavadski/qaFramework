@@ -5,14 +5,7 @@ import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {basename, dirname, join} from 'node:path';
 import {hasRuntime, runtimeIdentity} from './portable.mjs';
-import {
-  PLUGIN,
-  PLUGIN_ID,
-  pluginRoot,
-  relevantPlugins,
-  installedAt,
-  ours,
-} from './source.mjs';
+import {PLUGIN, PLUGIN_ID, pluginRoot, installedAt, ours} from './source.mjs';
 import {isRecord, readJson} from './system.mjs';
 import {
   hasQaEntry,
@@ -33,6 +26,11 @@ export const TOOLS = [
   'qa_plan',
   'qa_handoff',
 ];
+
+/** Handoffs use a lower-case SHA-256 digest. @param {unknown} value */
+export function validSnapshotId(value) {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+}
 
 /** @param {string} root */
 function runtimeProblem(root) {
@@ -171,7 +169,7 @@ export function probe(server, root = join(import.meta.dirname, '..')) {
             if (message.id === 6)
               hasHandoff =
                 reply.generatorVersion === pkg.version &&
-                typeof reply.snapshotId === 'string' &&
+                validSnapshotId(reply.snapshotId) &&
                 reply.summary.positive === 1;
             else if (message.id === 4)
               hasCheck =
@@ -208,8 +206,8 @@ export function probe(server, root = join(import.meta.dirname, '..')) {
 }
 
 /**
- * Starts the server as the plugin manifest declares it. Checks command and
- * path only; the harness's own variable expansion is checked by doctor.
+ * Starts the worker declared in the manifest. This checks the worker
+ * independently of whether a host has loaded the plugin.
  * @param {string} root
  * @param {Harness} harness
  * @returns {Result}
@@ -290,13 +288,20 @@ export function verifyResult(step, env) {
       : {ok: false, message: `${clone.path} is not this install, not started`};
   }
   const fresh = {...env, claude: detectClaude()};
-  const plugin =
-    installedAt(fresh, step.scope ?? 'user')[0] ?? relevantPlugins(fresh)[0];
-  const root = plugin ? pluginRoot(plugin) : undefined;
-  return root
-    ? handshake(root, 'claude')
-    : {
-        ok: false,
-        message: `${PLUGIN_ID} is not listed by \`claude plugin list\``,
-      };
+  if (fresh.claude.pluginListFailed)
+    return {ok: false, message: 'Cannot verify the Claude Code plugin list'};
+  const scope = step.scope ?? 'user';
+  const name = `${PLUGIN_ID} at ${scope} scope`;
+  const installed = installedAt(fresh, scope);
+  if (!installed.length)
+    return {
+      ok: false,
+      message: `${name} is not listed by \`claude plugin list\``,
+    };
+  const enabled = installed.filter(plugin => plugin.enabled);
+  if (!enabled.length) return {ok: false, message: `${name} is disabled`};
+  const root = enabled.map(pluginRoot).find(Boolean);
+  if (!root) return {ok: false, message: `${name} has no installation root`};
+  const worker = handshake(root, 'claude');
+  return {ok: worker.ok, message: `${name} enabled. ${worker.message}`};
 }

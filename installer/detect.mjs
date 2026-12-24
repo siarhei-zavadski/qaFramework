@@ -16,7 +16,7 @@ import {hasRuntime} from './portable.mjs';
 import {PLUGIN, isRemote, resolveSource, samePath} from './source.mjs';
 import {WINDOWS, isRecord, readJson, exec} from './system.mjs';
 
-/** @import {Options, ClaudeEnv, Clone, EntryState, Link, CursorEnv, Env} from './types.mjs' */
+/** @import {Options, ClaudeEnv, ClaudePlugin, Clone, EntryState, Link, CursorEnv, Env} from './types.mjs' */
 
 /** Read the entry even when directory discovery found no skills. @param {string} dir */
 export function hasQaEntry(dir) {
@@ -85,35 +85,64 @@ function stableNode() {
   return process.execPath;
 }
 
-/** @returns {ClaudeEnv} */
-export function detectClaude() {
+/**
+ * An empty list authorizes marketplace cleanup. Never use it as an error value.
+ * @param {ReturnType<typeof exec>} result
+ * @returns {unknown[] | undefined}
+ */
+function claudeList(result) {
+  if (!result.ok) return undefined;
+  try {
+    /** @type {unknown} */
+    const parsed = JSON.parse(result.stdout);
+    return Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * @param {unknown} plugin
+ * @returns {plugin is ClaudePlugin}
+ */
+function isClaudePlugin(plugin) {
+  return (
+    isRecord(plugin) &&
+    typeof plugin.id === 'string' &&
+    /^[^@\s]+@[^@\s]+$/.test(plugin.id) &&
+    typeof plugin.scope === 'string' &&
+    plugin.scope.trim().length > 0 &&
+    typeof plugin.enabled === 'boolean' &&
+    [plugin.installPath, plugin.readFromFolder, plugin.projectPath].every(
+      path =>
+        path === undefined || (typeof path === 'string' && path.trim() !== ''),
+    )
+  );
+}
+
+/**
+ * @param {typeof exec} [run]
+ * @returns {ClaudeEnv}
+ */
+export function detectClaude(run = exec) {
   const version = /\d+\.\d+\.\d+/.exec(
-    exec('claude', ['--version']).stdout,
+    run('claude', ['--version']).stdout,
   )?.[0];
   if (!version) return {version: undefined, marketplaces: [], plugins: []};
-  const list = (/** @type {string[]} */ args) => {
-    /** @type {unknown} */
-    let parsed;
-    try {
-      parsed = JSON.parse(exec('claude', args).stdout);
-    } catch {
-      parsed = [];
-    }
-    return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
-  };
-  const text = (/** @type {unknown} */ value) =>
-    typeof value === 'string' ? value : undefined;
+  const markets = claudeList(
+    run('claude', ['plugin', 'marketplace', 'list', '--json']),
+  );
+  const marketplaces = markets?.filter(isRecord) ?? [];
+  const entries = claudeList(run('claude', ['plugin', 'list', '--json']));
+  const plugins = entries?.filter(isClaudePlugin) ?? [];
   return {
     version,
-    marketplaces: list(['plugin', 'marketplace', 'list', '--json']),
-    plugins: list(['plugin', 'list', '--json']).map(p => ({
-      id: text(p.id) ?? '',
-      scope: text(p.scope) ?? '',
-      enabled: p.enabled !== false,
-      installPath: text(p.installPath),
-      readFromFolder: text(p.readFromFolder),
-      projectPath: text(p.projectPath),
-    })),
+    marketplaces,
+    marketplaceListFailed:
+      markets?.length !== marketplaces.length ||
+      marketplaces.some(m => typeof m.name !== 'string' || !m.name.trim()),
+    plugins,
+    pluginListFailed: entries?.length !== plugins.length,
   };
 }
 
@@ -359,13 +388,20 @@ export function readMcpFile(file, cursorRoot, node) {
   if (!isRecord(entry)) {
     return invalid(`mcpServers.${PLUGIN} must be an object`);
   }
+  // Keep all fields for the write-time comparison. Only string commands
+  // and arguments can identify a managed entry.
   const server = {
-    command: String(entry.command ?? ''),
-    args: Array.isArray(entry.args) ? entry.args.map(String) : [],
+    ...entry,
+    command: typeof entry.command === 'string' ? entry.command : '',
+    args:
+      Array.isArray(entry.args) &&
+      entry.args.every(arg => typeof arg === 'string')
+        ? entry.args
+        : [],
   };
   const script = server.args[0] ?? '';
   const match =
-    server.args.length === 1
+    server.command && server.args.length === 1
       ? /^(.*)[/\\]src[/\\]mcp\.ts$/.exec(resolve(script))
       : null;
   /** @type {{state: EntryState | 'stale-node', otherRoot: string | undefined}} */

@@ -10,12 +10,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {dirname} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 import {PLUGIN, ours} from './source.mjs';
 import {WINDOWS, isRecord, exec} from './system.mjs';
 import {classifyLink, detectClone, parseJsonc} from './detect.mjs';
 import {verifyResult} from './verify.mjs';
 
-/** @import {Harness, Options, McpServer, Env, RunStep, Step, Result} from './types.mjs' */
+/** @import {Harness, Options, Env, RunStep, Step, Result} from './types.mjs' */
 
 /**
  * Last line of `claude plugin … --json`; usage errors print none.
@@ -125,36 +126,46 @@ function runStep(step, dryRun, env) {
       return false;
     }
     unlinkSync(step.path);
-  } else if (step.kind === 'mcp-set') {
-    editMcpFile(step.file, step.server);
-  } else if (step.kind === 'mcp-remove') {
-    editMcpFile(step.file, undefined);
+  } else if (step.kind === 'mcp-set' || step.kind === 'mcp-remove') {
+    if (!editMcpFile(step)) {
+      print(
+        '✖',
+        'cursor',
+        `MCP configuration changed since preflight: ${step.file}`,
+      );
+      return false;
+    }
   }
   return true;
 }
 
 /**
  * Sets or removes the qa-framework server, keeping everything else.
- * @param {string} file
- * @param {McpServer | undefined} server
+ * @param {Extract<Step, {kind: 'mcp-set' | 'mcp-remove'}>} step
  */
-function editMcpFile(file, server) {
-  const config = existsSync(file)
-    ? parseJsonc(readFileSync(file, 'utf8')).value
-    : {};
-  if (!isRecord(config)) throw new Error(`${file} is not valid JSON`);
-  const servers = isRecord(config.mcpServers) ? {...config.mcpServers} : {};
-  if (server) {
-    const current = servers[PLUGIN];
-    servers[PLUGIN] = isRecord(current) ? {...current, ...server} : server;
+function editMcpFile(step) {
+  const {file, expected} = step;
+  const exists = existsSync(file);
+  const {value: config, comments} = parseJsonc(
+    exists ? readFileSync(file, 'utf8') : '',
+  );
+  if (comments || !isRecord(config)) return false;
+  const {mcpServers: servers = {}} = config;
+  if (!isRecord(servers) || !isDeepStrictEqual(servers[PLUGIN], expected))
+    return false;
+  if (step.kind === 'mcp-set') {
+    servers[PLUGIN] = {...expected, ...step.server};
   } else {
+    if (!expected) return false;
     delete servers[PLUGIN];
   }
   mkdirSync(dirname(file), {recursive: true});
   writeFileSync(
     file,
     `${JSON.stringify({...config, mcpServers: servers}, null, 2)}\n`,
+    {flag: exists ? 'w' : 'wx'},
   );
+  return true;
 }
 
 /**

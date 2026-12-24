@@ -134,6 +134,7 @@ function configRepairs(env, planned, steps) {
         kind: 'mcp-set',
         harness: 'cursor',
         file: cursor.mcpFile,
+        expected: cursor.mcpServer,
         server,
       });
     }
@@ -217,11 +218,11 @@ export function planCursorUpdate(_options, env, steps) {
       );
     }
     planned.push({kind: 'verify', harness: 'cursor', mode: 'config'});
-    removeObsoleteLinks(cursor, planned);
   }
   if (ours(env, cursor.plugin)) {
     planned.push({kind: 'verify', harness: 'cursor', mode: 'plugin'});
   }
+  if (configured) removeObsoleteLinks(cursor, planned);
   if (!planned.some(step => step.kind !== 'note')) {
     steps.push(skip('cursor', 'not installed'), ...planned);
     return;
@@ -271,13 +272,18 @@ export function planCursorUninstall(_options, env, steps) {
     state === 'stale-node' ||
     state === 'dangling'
   ) {
-    planned.push(
+    planned.unshift(
       cursor.mcpComments
         ? note(
             'cursor',
             `remove "${PLUGIN}" from ${cursor.mcpFile} by hand (it has comments)`,
           )
-        : {kind: 'mcp-remove', harness: 'cursor', file: cursor.mcpFile},
+        : {
+            kind: 'mcp-remove',
+            harness: 'cursor',
+            file: cursor.mcpFile,
+            expected: cursor.mcpServer,
+          },
     );
   } else if (state === 'other-root') {
     planned.push(note('cursor', otherRootHint(cursor.mcpOtherRoot)));

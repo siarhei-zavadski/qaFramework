@@ -35,7 +35,9 @@
  * @typedef {object} ClaudeEnv
  * @property {string | undefined} version
  * @property {Array<Record<string, unknown>>} marketplaces
+ * @property {boolean} [marketplaceListFailed]
  * @property {ClaudePlugin[]} plugins
+ * @property {boolean} [pluginListFailed]
  */
 
 /**
@@ -109,8 +111,8 @@
  *   | {kind: 'remove', harness: Harness, path: string}
  *   | {kind: 'link', harness: Harness, path: string, target: string}
  *   | {kind: 'unlink', harness: Harness, path: string}
- *   | {kind: 'mcp-set', harness: Harness, file: string, server: McpServer}
- *   | {kind: 'mcp-remove', harness: Harness, file: string}
+ *   | {kind: 'mcp-set', harness: Harness, file: string, server: McpServer, expected: McpServer | undefined}
+ *   | {kind: 'mcp-remove', harness: Harness, file: string, expected: McpServer | undefined}
  *   | {kind: 'verify', harness: Harness, mode?: CursorMode, scope?: string}
  *   | {kind: 'note' | 'skip' | 'stop', harness: Harness, text: string}} Step
  */

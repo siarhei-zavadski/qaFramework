@@ -1,7 +1,7 @@
 /** @fileoverview Install, upgrade and remove in isolated homes. */
 
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import childProcess, {spawnSync} from 'node:child_process';
 import {
   cpSync,
   mkdirSync,
@@ -13,9 +13,17 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {tmpdir} from 'node:os';
+import {syncBuiltinESMExports} from 'node:module';
+import os, {tmpdir} from 'node:os';
 import {join, resolve, toNamespacedPath} from 'node:path';
-import {test} from 'node:test';
+import {test, type TestContext} from 'node:test';
+import {
+  detect,
+  parseArgs,
+  planSteps,
+  runSteps,
+} from '../../installer/setup.mjs';
+import {tempDir} from '../helpers.ts';
 import {entry, qaRoot} from '../plugin.ts';
 import {oldSkills} from './legacy.ts';
 
@@ -59,6 +67,127 @@ function assertSkillLink(path: string, target: string) {
 function isolatedEnv(home: string) {
   return {HOME: home, USERPROFILE: home, APPDATA: home, PATH: home};
 }
+
+function cursorHome(t: TestContext) {
+  const home = tempDir('qaf-ownership-');
+  const cursor = join(home, '.cursor');
+  mkdirSync(cursor);
+  const log: string[] = [];
+  t.mock.method(console, 'log', (line: string) => log.push(line));
+  t.mock.method(os, 'homedir', () => home);
+  const spawn = t.mock.method(childProcess, 'spawnSync', () => ({
+    status: 1,
+    stdout: '',
+    stderr: '',
+  }));
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  syncBuiltinESMExports();
+  assert.equal(spawnSync, spawn);
+  return {cursor, file: join(cursor, 'mcp.json'), log, spawn};
+}
+
+for (const command of ['install', 'update', 'uninstall']) {
+  test(`Cursor ${command} edits only the MCP entry seen at preflight`, t => {
+    const {cursor, file, log} = cursorHome(t);
+    const options = parseArgs([
+      command,
+      '--cursor',
+      '--cursor-mode',
+      'config',
+      '--source',
+      repo,
+    ]);
+    const server = {
+      command: command === 'update' ? join(cursor, 'gone') : process.execPath,
+      args: [resolve('src/mcp.ts')],
+      env: {LANG: 'en'},
+    };
+    const previous = command === 'install' ? undefined : server;
+    writeFileSync(
+      file,
+      JSON.stringify({mcpServers: {'qa-framework': previous}}),
+    );
+    const env = detect(options);
+    const edits = planSteps(options, env).filter(
+      step => step.kind === 'mcp-set' || step.kind === 'mcp-remove',
+    );
+    assert.equal(edits.length, 1);
+    const other = {command: 'keep'};
+    const config = (entry: unknown) =>
+      JSON.stringify({keep: true, mcpServers: {other, 'qa-framework': entry}});
+    for (const changed of [
+      config({...server, args: ['foreign.ts']}),
+      config({...server, env: {LANG: 'de'}}),
+      config(null),
+      ...(previous ? [config(undefined)] : []),
+      '// preserve\n' + config(previous),
+      '{"mcpServers":[]}',
+      '{"mcpServers":',
+    ]) {
+      writeFileSync(file, changed);
+      assert.equal(runSteps(edits, options, env), false, changed);
+      assert.match(log.at(-1) ?? '', /changed since preflight/);
+      assert.equal(readFileSync(file, 'utf8'), changed);
+    }
+    // Unrelated changes do not invalidate the edit and must survive it.
+    writeFileSync(file, config(previous));
+    assert.ok(runSteps(edits, options, env));
+    const expected =
+      command === 'uninstall'
+        ? undefined
+        : {
+            ...previous,
+            command: env.node,
+            args: server.args,
+          };
+    assert.deepEqual(
+      JSON.parse(readFileSync(file, 'utf8')),
+      JSON.parse(config(expected)),
+    );
+  });
+}
+
+test(
+  'Cursor keeps obsolete links if plugin verification fails after config succeeds',
+  {skip: noSkills},
+  t => {
+    const {cursor, file, log, spawn} = cursorHome(t);
+    const skills = join(cursor, 'skills');
+    mkdirSync(skills);
+    const old = join(skills, oldSkills[0]);
+    const target = resolve('.cursor/skills', oldSkills[0]);
+    symlinkSync(target, old, skillLink);
+    symlinkSync(resolve(qaRoot), join(skills, 'qa'), skillLink);
+    writeFileSync(
+      file,
+      JSON.stringify({
+        mcpServers: {
+          'qa-framework': {
+            command: process.execPath,
+            args: [resolve('src/mcp.ts')],
+          },
+        },
+      }),
+    );
+    const options = parseArgs(['update', '--cursor', '--source', repo]);
+    const env = detect(options);
+    env.cursor.links = env.cursor.links.filter(
+      link => link.path === join(skills, 'qa'),
+    );
+    // Model a plugin clone that disappears before verification. Skip the fetch.
+    env.cursor.plugin = {...env.cursor.plugin, state: 'clone', origin: repo};
+    const steps = planSteps(options, env).filter(step => step.kind !== 'run');
+    assert.ok(steps.some(step => step.kind === 'unlink' && step.path === old));
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+    assert.equal(runSteps(steps, options, env), false);
+    assert.match(log.join('\n'), /MCP server answers.*not this install/s);
+    assertSkillLink(old, target);
+  },
+);
 
 for (const failure of [
   'init',

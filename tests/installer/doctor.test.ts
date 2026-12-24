@@ -12,7 +12,11 @@ import {
   main,
   parseArgs,
   PLUGIN_ID,
+  probe,
+  type ClaudePlugin,
 } from '../../installer/setup.mjs';
+import {TOOLS, verifyResult} from '../../installer/verify.mjs';
+import {VERSION} from '../../src/version.ts';
 import {tempDir} from '../helpers.ts';
 
 const installer = resolve(
@@ -20,19 +24,86 @@ const installer = resolve(
   '../../installer/qa-framework.mjs',
 );
 
+const userPlugin: ClaudePlugin = {
+  id: PLUGIN_ID,
+  scope: 'user',
+  enabled: true,
+  installPath: resolve(import.meta.dirname, '../..'),
+  readFromFolder: undefined,
+  projectPath: undefined,
+};
+
+function workerReplies(snapshotId: string | undefined) {
+  const content = (text: string) => ({content: [{type: 'text', text}]});
+  return [
+    {
+      protocolVersion: '2025-06-18',
+      capabilities: {tools: {}},
+      serverInfo: {name: 'qa-framework', version: VERSION},
+    },
+    {tools: TOOLS.map(name => ({name}))},
+    content('qa_check'),
+    content(JSON.stringify({summary: {positive: 1, negative: 0}})),
+    content(JSON.stringify({summary: {claims: 1}, verdict: 'unverified'})),
+    content(
+      JSON.stringify({
+        generatorVersion: VERSION,
+        snapshotId,
+        summary: {positive: 1},
+      }),
+    ),
+  ]
+    .map((result, i) => JSON.stringify({jsonrpc: '2.0', id: i + 1, result}))
+    .join('\n');
+}
+
+const smokeResult = {
+  technique: 'bva',
+  fields: {
+    price: [
+      {value: 0, valid: false},
+      {value: 0.01, valid: true},
+      {value: 999.99, valid: true},
+      {value: 1000, valid: false},
+    ],
+  },
+};
+
 function mockHosts(t: TestContext) {
   const home = tempDir('qaf-doctor-');
   const output: string[] = [];
   t.mock.method(console, 'log', (line: string) => output.push(line));
   t.mock.method(os, 'homedir', () => home);
   const calls: string[][] = [];
+  const host = {
+    plugins: [userPlugin],
+    worker: workerReplies('a1'.repeat(32)),
+    smoke: JSON.stringify(smokeResult),
+  };
   const spawn = t.mock.method(
     childProcess,
     'spawnSync',
-    (cmd: string, args: string[]) => {
+    (cmd: string, args: string[], options: {cwd: string}) => {
       calls.push([cmd, ...args]);
-      if (cmd === 'claude' && args[0] === '-p')
-        return {status: 0, stdout: '0.01,999.99,1000', stderr: ''};
+      const ok = (stdout: string) => ({status: 0, stdout, stderr: ''});
+      if (cmd === 'node') return ok(host.worker);
+      if (cmd === 'claude') {
+        if (args[0] === '--version') return ok('2.1.317');
+        if (args[1] === 'list') return ok(JSON.stringify(host.plugins));
+        if (args[1] === 'marketplace') return ok('[]');
+        if (args[1] === 'details') return ok('Skills (1) MCP servers (1)');
+        if (args[0] === '-p') {
+          assert.ok(args[1].includes('out=generated/smoke.json'));
+          if (!host.smoke)
+            return ok('No tool available for 0.01 to 999.99 or 1000');
+          mkdirSync(join(options.cwd, 'generated'));
+          writeFileSync(
+            join(options.cwd, 'generated', 'smoke.json'),
+            host.smoke,
+          );
+          return ok('done');
+        }
+      }
       return {status: 1, stdout: '', stderr: 'mocked'};
     },
   );
@@ -42,7 +113,7 @@ function mockHosts(t: TestContext) {
   });
   syncBuiltinESMExports();
   assert.equal(spawnSync, spawn);
-  return {calls, output};
+  return {calls, output, host};
 }
 
 test('doctor previews only selected hosts before any detection', async t => {
@@ -64,19 +135,81 @@ test('doctor previews only selected hosts before any detection', async t => {
   assert.deepEqual(calls, []);
 });
 
-test('only a live, supported doctor smoke check dispatches a prompt', t => {
+test('CLI-only doctor rejects incompatible options before any host calls', async t => {
   const {calls, output} = mockHosts(t);
+  const errors: string[] = [];
+  t.mock.method(console, 'error', (line: string) => errors.push(line));
+  const saved = process.exitCode;
+  t.after(() => {
+    process.exitCode = saved;
+  });
+  const base = ['doctor', '--claude', '--cli-only'];
+  for (const flags of [
+    ['--smoke'],
+    ['--scope', 'local'],
+    ['--scope', 'project'],
+    ['--source', 'siarhei-zavadski/qaFramework'],
+    ['--cursor-mode', 'config'],
+  ]) {
+    for (const preview of [[], ['--dry-run']]) {
+      process.exitCode = 0;
+      await main([...base, ...flags, ...preview]);
+      assert.equal(process.exitCode, 1, flags.join(' '));
+      assert.match(errors.pop() ?? '', /CLI-only.*user scope/);
+    }
+  }
+  assert.deepEqual(output, []);
+  process.exitCode = 0;
+  await main([...base, '--scope', 'user', '--dry-run']);
+  assert.equal(process.exitCode, 0);
+  assert.match(output.join('\n'), /Dry run.*CLI-only/s);
+  assert.deepEqual(calls, []);
+});
+
+test('Claude verification requires a fresh, enabled install at the exact scope', t => {
+  const {host, calls} = mockHosts(t);
+  const env = detect(parseArgs(['install', '--claude']));
+  const verify = (scope: string) =>
+    verifyResult({kind: 'verify', harness: 'claude', scope}, env);
+  assert.equal(verify('project').ok, false);
+  host.plugins = [{...userPlugin, enabled: false}];
+  assert.equal(verify('user').ok, false);
+  host.plugins = [{...userPlugin, installPath: undefined}];
+  assert.equal(verify('user').ok, false);
+  assert.ok(!calls.some(([cmd]) => cmd === 'node'));
+  host.plugins = [
+    userPlugin,
+    {...userPlugin, scope: 'project', readFromFolder: env.root},
+  ];
+  const verified = verify('project');
+  assert.ok(verified.ok, verified.message);
+  assert.match(verified.message, /project scope enabled.*MCP server answers/);
+});
+
+test('MCP probe requires a complete handoff snapshot digest', t => {
+  const {host} = mockHosts(t);
+  const server = {command: 'node', args: []};
+  assert.ok(probe(server).ok);
+  for (const id of [
+    undefined,
+    '',
+    'bogus',
+    'g'.repeat(64),
+    '1'.repeat(63),
+    'a'.repeat(65),
+  ]) {
+    host.worker = workerReplies(id);
+    const result = probe(server);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /qa_handoff response/);
+  }
+});
+
+test('doctor checks an enabled worker once and sends at most one prompt', t => {
+  const {calls, output, host} = mockHosts(t);
+  host.plugins.push(userPlugin);
   const options = parseArgs(['doctor', '--claude', '--smoke']);
   const env = detect(options);
-  env.claude.version = '2.1.317';
-  env.claude.plugins.push({
-    id: PLUGIN_ID,
-    scope: 'user',
-    enabled: true,
-    installPath: env.root,
-    readFromFolder: undefined,
-    projectPath: undefined,
-  });
   env.cursor.home = true;
   env.cursor.mcpState = 'ours';
   env.cursor.mcpServer = {command: env.node, args: ['src/mcp.ts']};
@@ -85,14 +218,97 @@ test('only a live, supported doctor smoke check dispatches a prompt', t => {
     assert.ok(doctor({...options, cursor: true, dryRun: true, smoke}, env));
   }
   assert.equal(calls.length, 0);
-  doctor(options, env);
+  assert.ok(doctor(options, env), output.join('\n'));
+  assert.equal(calls.filter(([cmd]) => cmd === 'node').length, 1);
   const prompts = calls.filter(
     ([cmd, arg]) => cmd === 'claude' && arg === '-p',
   );
   assert.equal(prompts.length, process.platform === 'win32' ? 0 : 1);
   if (process.platform !== 'win32')
-    assert.match(output.join('\n'), /smoke: 0\.01,999\.99,1000/);
+    assert.match(output.join('\n'), /smoke: verified bva/);
 });
+
+test('doctor skips unavailable workers and honors the requested scope', t => {
+  const {calls, output} = mockHosts(t);
+  const options = parseArgs(['doctor', '--claude', '--smoke']);
+  const env = detect(options);
+  calls.length = 0;
+  assert.ok(doctor({...options, scope: 'local', dryRun: true}, env));
+  assert.match(output.join('\n'), /local scope.*smoke skipped/s);
+  output.length = 0;
+  assert.equal(doctor({...options, scope: 'local'}, env), false);
+  assert.match(
+    output.join('\n'),
+    /not installed at local scope.*smoke skipped/s,
+  );
+  env.claude.plugins = [{...userPlugin, enabled: false}];
+  output.length = 0;
+  doctor(options, env);
+  assert.match(
+    output.join('\n'),
+    /disabled, worker check skipped.*smoke skipped/s,
+  );
+  env.claude.plugins = [{...userPlugin, installPath: undefined}];
+  output.length = 0;
+  assert.equal(doctor(options, env), false);
+  assert.match(output.join('\n'), /missing installation root.*skipped/);
+  assert.equal(calls.length, 0);
+  env.claude.plugins = [userPlugin, {...userPlugin, scope: 'local'}];
+  output.length = 0;
+  assert.ok(doctor({...options, scope: 'local'}, env));
+  assert.match(output.join('\n'), /local scope, enabled.*smoke skipped/s);
+  assert.doesNotMatch(output.join('\n'), /user scope, enabled/);
+  assert.equal(calls.filter(([cmd]) => cmd === 'node').length, 1);
+  assert.ok(!calls.some(([, arg]) => arg === '-p'));
+});
+
+test('doctor withholds smoke when the inventory or worker cannot be verified', t => {
+  const {calls, host, output} = mockHosts(t);
+  const options = parseArgs(['doctor', '--claude', '--smoke']);
+  const env = detect(options);
+  calls.length = 0;
+  env.claude.pluginListFailed = true;
+  assert.equal(doctor(options, env), false);
+  assert.match(output.join('\n'), /Cannot verify the Claude Code plugin list/);
+  assert.equal(calls.length, 0);
+  env.claude.pluginListFailed = false;
+  host.worker = workerReplies('');
+  assert.equal(doctor(options, env), false);
+  assert.match(output.join('\n'), /qa_handoff response.*smoke skipped/s);
+  assert.ok(!calls.some(([, arg]) => arg === '-p'));
+});
+
+test(
+  'smoke requires structured bva output, even when the reply contains the numbers',
+  {
+    skip:
+      process.platform === 'win32' && 'Claude smoke is unavailable on Windows',
+  },
+  t => {
+    const {host, output} = mockHosts(t);
+    const options = parseArgs([
+      'doctor',
+      '--claude',
+      '--scope',
+      'user',
+      '--smoke',
+    ]);
+    const env = detect(options);
+    for (const smoke of [
+      '',
+      '{',
+      JSON.stringify(smokeResult).replace('999.99', '99.99'),
+    ]) {
+      host.smoke = smoke;
+      output.length = 0;
+      assert.equal(doctor(options, env), false);
+      assert.match(
+        output.join('\n'),
+        /smoke failed: missing or invalid bva output/,
+      );
+    }
+  },
+);
 
 function diagnose(config: string, ...args: string[]) {
   const home = tempDir('qaf-doctor-');
