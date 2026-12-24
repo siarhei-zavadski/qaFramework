@@ -106,6 +106,24 @@ test('a known but unavailable source cannot support a requirement', () => {
   );
 });
 
+test('claims reject extra fields and inherit confidence from requirements', () => {
+  const send = session();
+  send('sources', sources);
+  send('requirements', {items: [requirement]});
+  assert.throws(
+    () => send('claims', {items: [{...claim, confidence: 'conflicting'}]}),
+    /Unexpected field: confidence/,
+  );
+  assert.throws(
+    () => send('claims', {items: [{...claim, sourceIds: ['S']}]}),
+    /Unexpected field: sourceIds/,
+  );
+  send('claims', {items: [claim]});
+  strategy(send);
+  inspect(send);
+  assert.equal(finish(send).summary.sources.readyClaims, 1);
+});
+
 test('direct evidence leaves an assumed claim unconfirmed', () => {
   const send = prepare(false, 'assumed');
   inspect(send);

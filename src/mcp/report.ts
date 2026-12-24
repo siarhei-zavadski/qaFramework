@@ -53,7 +53,9 @@ export function boundedResult(result: Result, limit: number): string {
         }),
     coverage: {
       ...coverage,
-      uncovered: coverage.uncovered.slice(0, 5).map(line => line.slice(0, 256)),
+      uncovered: coverage.uncovered
+        .slice(0, 5)
+        .filter(line => line.length <= 256),
       uncoveredRules: coverage.uncoveredRules.slice(0, 10),
       uncoveredRulesCount: coverage.uncoveredRules.length,
     },
@@ -64,14 +66,23 @@ export function boundedResult(result: Result, limit: number): string {
     },
     findings: findings.slice(0, 10).map(f => ({
       severity: f.severity,
-      id: f.id?.slice(0, 100),
+      omittedId: f.id ? true : undefined,
       message: f.message.slice(0, 300),
     })),
   };
-  const text = JSON.stringify(short);
-  if (text.length > limit)
-    throw new Error('limit: too small for the report summary');
-  return text;
+  let remaining = limit - JSON.stringify(short).length;
+  if (remaining < 0) throw new Error('limit: too small for the report summary');
+  // A prefix can identify a different case. Restore only complete IDs that fit.
+  const markerSize = JSON.stringify({omittedId: true}).length;
+  short.findings = short.findings.map((item, index) => {
+    const {id} = findings[index];
+    if (!id || id.length > limit) return item;
+    const cost = JSON.stringify({id}).length - markerSize;
+    if (cost > remaining) return item;
+    remaining -= cost;
+    return {...item, omittedId: undefined, id};
+  });
+  return JSON.stringify(short);
 }
 
 /** Preserve the verdict and counts for plans over the response limit. */

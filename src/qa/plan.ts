@@ -47,23 +47,34 @@ function unique<T extends {id: string}>(
   return map;
 }
 
+/** Do not compare distinct integer IDs that JSON rounded to the same number. */
+function scalar(value: unknown, path: string): Value {
+  if (!isValue(value)) throw new Error(path + ': expected a scalar');
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+    throw new Error(path + ': supply large integers as strings');
+  }
+  return value;
+}
+
 function parseCheck(value: unknown) {
   const c = object(
     value,
     ['id', 'technique', 'need', 'expected', 'assertion', 'input'],
     'check',
   );
-  for (const field of ['expected', 'assertion']) {
-    if (c[field] !== undefined && !isValue(c[field]))
-      throw new Error(`check.${field}: expected a scalar`);
-  }
   return {
     id: text(c.id, 'check.id'),
     technique: text(c.technique, 'technique'),
     need: text(c.need, 'need'),
     ...(c.input !== undefined && {input: text(c.input, 'check.input')}),
-    expected: isValue(c.expected) ? c.expected : undefined,
-    assertion: isValue(c.assertion) ? c.assertion : undefined,
+    expected:
+      c.expected === undefined
+        ? undefined
+        : scalar(c.expected, 'check.expected'),
+    assertion:
+      c.assertion === undefined
+        ? undefined
+        : scalar(c.assertion, 'check.assertion'),
   };
 }
 
@@ -112,12 +123,10 @@ function parseCapability(value: unknown) {
 
 function parseResult(value: unknown) {
   const result = object(value, ['id', 'key', 'actual', 'evidence'], 'result');
-  if (!isValue(result.actual))
-    throw new Error('result.actual: supply an observed scalar');
   return {
     id: text(result.id, 'result.id'),
     key: text(result.key, 'result.key'),
-    actual: result.actual,
+    actual: scalar(result.actual, 'result.actual'),
     evidence: text(result.evidence, 'result.evidence'),
   };
 }

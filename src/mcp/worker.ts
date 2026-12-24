@@ -55,6 +55,13 @@ function checkInline(
   ) {
     return textResult('error: actual must map case IDs to JSON scalars', true);
   }
+  // JSON.stringify would silently replace a nested overflow with null.
+  let overflow = false;
+  const input = JSON.stringify(args, (_key: string, value: unknown) => {
+    if (typeof value === 'number' && !Number.isFinite(value)) overflow = true;
+    return value;
+  });
+  if (overflow) return textResult('error: non-finite number in input', true);
   const child = spawnSync(
     process.execPath,
     [
@@ -66,7 +73,7 @@ function checkInline(
     ],
     {
       cwd: SRC,
-      input: JSON.stringify(args),
+      input,
       encoding: 'utf8',
       maxBuffer: MAX_BUFFER_BYTES,
       timeout: TIMEOUT_MS,

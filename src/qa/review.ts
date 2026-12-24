@@ -147,6 +147,7 @@ function effects(s: Session, value: unknown) {
   const missing = new Set(s.requirements.map(r => r.id));
   s.owners = new Map();
   const claims = items(value).map(({row, id}) => {
+    keys(row, ['id', 'requirement', 'statement', 'dependsOn']);
     const req = s.requirements.find(r => r.id === row.requirement);
     if (!req) throw new Error(id + ': unknown requirement');
     missing.delete(req.id);

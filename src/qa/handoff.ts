@@ -16,6 +16,12 @@ function text(value: unknown, name: string) {
   return value;
 }
 
+function identifier(value: unknown, name: string) {
+  const id = text(value, name);
+  if (id !== id.trim()) throw new Error(name + ': remove outer spaces');
+  return id;
+}
+
 function record(value: unknown, keys: string[]) {
   if (!isRecord(value)) throw new Error('Expected an object');
   for (const key of Object.keys(value)) {
@@ -30,7 +36,7 @@ function list(value: unknown): unknown[] {
 }
 
 function ids(value: unknown) {
-  const values = list(value).map(v => text(v, 'ID'));
+  const values = list(value).map(v => identifier(v, 'ID'));
   if (new Set(values).size !== values.length) throw new Error('Duplicate ID');
   return values;
 }
@@ -39,7 +45,7 @@ function metadata(input: Record<string, unknown>, gaps: Set<string>) {
   const sources = list(input.sources === undefined ? [] : input.sources).map(
     raw => {
       const s = record(raw, ['id', 'version', 'available', 'reference']);
-      const id = text(s.id, 'source ID');
+      const id = identifier(s.id, 'source ID');
       if (typeof s.available !== 'boolean')
         throw new Error('Expected source availability');
       if (!s.available) gaps.add('Unavailable source: ' + id);
@@ -67,7 +73,7 @@ function metadata(input: Record<string, unknown>, gaps: Set<string>) {
         'confidence',
         'dependsOn',
       ]);
-      const id = text(c.id, 'claim ID');
+      const id = identifier(c.id, 'claim ID');
       const sourceIds = ids(c.sourceIds);
       for (const key of sourceIds) {
         if (!known.has(key)) throw new Error('Unknown source: ' + key);
@@ -158,11 +164,19 @@ export function handoff(value: unknown, limit?: number) {
       ? result.cases
       : list(verify).map(row => {
           if (!isRecord(row)) throw new Error('Invalid case');
-          return {...row, id: text(row.id, 'case ID')};
+          return {...row, id: identifier(row.id, 'case ID')};
         });
   const allIds = new Set(rows.map(row => row.id));
   for (const id of selection)
     if (!allIds.has(id)) throw new Error('Unknown case: ' + id);
+  // The trace omits uncovered rules. Check all references before counting hits.
+  if (Array.isArray(spec.rules)) {
+    for (const rule of spec.rules) {
+      if (!isRecord(rule) || !Array.isArray(rule.claimIds)) continue;
+      for (const id of rule.claimIds)
+        if (!claimIds.has(id)) gaps.add('Unresolved claim: ' + id);
+    }
+  }
   const linked = 'cases' in result ? result.cases : result.trace;
   const mapped = new Set<string>();
   const used = new Set<string>();
@@ -171,7 +185,7 @@ export function handoff(value: unknown, limit?: number) {
       if (claimIds.has(id)) {
         mapped.add(row.id);
         used.add(id);
-      } else gaps.add('Unresolved claim: ' + id);
+      }
     }
   }
   const unmappedCases = rows.length - mapped.size;
