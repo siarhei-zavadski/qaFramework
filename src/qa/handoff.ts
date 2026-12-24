@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {isRecord, parseConfidence} from '../model/values.ts';
 import {VERSION} from '../version.ts';
 import {audit} from './audit.ts';
-import {check} from './compare.ts';
+import {check, GENERATOR_REVISION} from './compare.ts';
 import {readiness} from './dependencies.ts';
 
 function hash(value: unknown) {
@@ -149,6 +149,7 @@ export function handoff(value: unknown, limit?: number) {
   const snapshot = {
     schemaVersion: 1,
     generatorVersion: VERSION,
+    generatorRevision: GENERATOR_REVISION,
     revision,
     operation: auditing ? 'audit' : 'generate',
     sources,

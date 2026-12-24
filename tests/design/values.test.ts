@@ -66,7 +66,7 @@ for (const [range, expected] of [
   [{min: -1.6e308, max: 1.6e308}, 0],
   [{min: 1e308, step: 1e308}, 1e308],
   [{max: -1e308, step: 1e308}, -1e308],
-  [{min: 40960000000000.17, step: 0.01}, 40960000000000.17],
+  [{min: 40960000000000.17, step: 0.01}, 40960000000000.27],
 ] as const) {
   const f = field({type: 'number', autoInvalid: false, invalid: [], ...range});
   const value = JSON.parse(JSON.stringify(partitionValues(f)[0].value));
@@ -81,8 +81,6 @@ for (const range of [
   {min: -1e308, step: 1e308},
   {min: 1e308, max: 1e308},
   {max: 2 ** 53},
-  {max: 2251.799813685405, step: 1e-12},
-  {max: 7323.053646279152, step: 1e-12},
   {
     partitions: [
       {label: 'low', max: 2 ** 53},
@@ -97,6 +95,17 @@ for (const range of [
     const value = JSON.parse(JSON.stringify(item.value));
     assert.equal(partitionOf(f, value)?.label, item.partition);
   }
+}
+
+// Floating division loses the step index, but the next decimal is exact in JSON.
+for (const [max, next] of [
+  [2251.799813685405, 2251.799813685406],
+  [7323.053646279152, 7323.053646279153],
+]) {
+  const f = field({type: 'number', max, step: 1e-12, invalid: []});
+  const value = JSON.parse(JSON.stringify(boundaryValues(f)[1].value));
+  assert.equal(value, next);
+  assert.equal(partitionOf(f, value)?.label, 'above');
 }
 
 assert.throws(
@@ -273,6 +282,27 @@ assert.equal(calc('round(price, 5)', {price: 12.5}), 15);
 assert.equal(calc('round(price, 1)', {price: -2.5}), -2);
 assert.equal(calc('floor(price, 0.1)', {price: 0.3}), 0.3);
 assert.equal(calc('ceil(price, 0.5)', {price: 1.01}), 1.5);
+// Zero balances stay zero. Real fractions on either side must survive until
+// the step operation, even when the working value has more than 12 digits.
+assert.equal(calc('floor(10.01 - 10 - 0.01, 0.01)'), 0);
+assert.equal(calc('ceil(0.1 + 0.2 - 0.3, 1)'), 0);
+assert.equal(calc('ceil(1 / 3 * 3 - 1, 0.01)'), 0);
+assert.equal(calc('ceil(price + 1e-14 - price, 0.01)', {price: 201}), 0.01);
+assert.equal(calc('floor(price - 1e-14 - price, 0.01)', {price: 201}), -0.01);
+assert.equal(calc('round(0.49999999999999, 1)'), 0);
+assert.equal(calc('round(-0.50000000000001, 1)'), -1);
+assert.equal(calc('floor(min(2, 1.99999999999999999), 1)'), 1);
+assert.equal(calc('ceil(max(-2, -1.99999999999999999), 1)'), -1);
+assert.equal(calc('1 / 3'), 0.333333333333);
+assert.equal(calc('1e-308 / 2'), 5e-309);
+assert.equal(calc('1e308 / 3'), 3.33333333333e307);
+assert.equal(calc('0e99999 + .5'), 0.5);
+assert.throws(() => calc('1e-9999'), /too small/);
+assert.throws(() => calc('1e-300 * 1e-30'), /too small/);
+assert.throws(() => calc('-5e-324 / 3'), /too small/);
+assert.throws(() => calc('3e-324'), /too small/);
+assert.equal(calc('ceil(1e-300 * 1e-30, 1)'), 1);
+assert.equal(calc('1e-300 * 1e-30 * 1e30'), 1e-300);
 for (const [text, message] of [
   ['0.9 * pric', /unknown name pric/],
   ['round(price)', /takes 2 arguments/],
@@ -295,6 +325,7 @@ for (const text of [
   'min(10, 1 / 0)',
   '1 / (1e308 * 2)',
   'min(2, round(1e308, 1e-308))',
+  'min(1.79769313486231575e308, 2)',
   'min(2, price)',
 ]) {
   assert.throws(() => calc(text, {price: Infinity}), /not a finite number/);

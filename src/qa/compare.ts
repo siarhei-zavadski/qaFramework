@@ -9,6 +9,9 @@ import {generateSuite, maskWarnings} from '../design/generate.ts';
 import {outcomeOf} from '../design/rules.ts';
 import {applyEvidence, measure, type Finding} from './coverage.ts';
 
+/** Increment when samples or outcomes change without a release version bump. */
+export const GENERATOR_REVISION = 2;
+
 /** Generate checks and compare only the observations supplied by the caller. */
 export function check(
   input: unknown,
@@ -34,7 +37,9 @@ export function check(
   )
     throw new Error('revision: expected a non-empty string');
   const suiteId = createHash('sha256')
-    .update(JSON.stringify([VERSION, input.revision, input.spec]))
+    .update(
+      JSON.stringify([VERSION, GENERATOR_REVISION, input.revision, input.spec]),
+    )
     .digest('hex');
   if (input.suiteId !== undefined && input.suiteId !== suiteId)
     throw new Error(

@@ -84,6 +84,27 @@ test('decimal steps use the field scale and ignore infeasible partitions', () =>
   });
 });
 
+test('coverage counts exact decimal neighbours and skips unrepresentable ones', () => {
+  for (const [min, values, skipped] of [
+    [7323.053646279152, [7323.053646279152, 7323.053646279153], 0],
+    [8192, [8192], 1],
+  ] as const) {
+    const fields = [
+      {name: 'q', type: 'number', min, step: 1e-12, autoInvalid: false},
+    ];
+    assert.deepEqual(
+      audit({spec: {fields}, verify: []}).coverage.boundaryNeighbours,
+      {
+        total: values.length,
+        covered: 0,
+        missing: values.map(value => ({field: 'q', value})),
+        omitted: 0,
+        skipped,
+      },
+    );
+  }
+});
+
 test('count a valid adjacent set value even when EP samples a different value', () => {
   const fields = [
     {
