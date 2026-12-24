@@ -7,7 +7,7 @@ import {validateAuditModel} from '../design/generate.ts';
 import {
   indexPartitions,
   isExcluded,
-  matchRule,
+  matchRuleWithLookup,
   ruleOutcome,
 } from '../design/rules.ts';
 import {applyEvidence, measure, type Finding} from './coverage.ts';
@@ -91,7 +91,7 @@ export function audit(
         message: `No exact tuple sample for ${other.join(', ')}. Rule coverage still applies.`,
       });
     }
-    const rule = matchRule(spec, input, resolve);
+    const rule = matchRuleWithLookup(spec, input, resolve);
     if (rule) hit.add(rule);
     if (rule?.claimIds) trace.push({id, claimIds: rule.claimIds});
     // A non-sample input can expose a formula error even without an assertion.

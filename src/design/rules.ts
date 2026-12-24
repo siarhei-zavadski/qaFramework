@@ -79,10 +79,15 @@ export function isExcluded(spec: Spec, row: Partial<Row>): boolean {
  * The first rule matching the row; undefined when the spec has no rules, or
  * when a value the row's rule depends on is in no valid partition.
  */
-export function matchRule(
+export function matchRule(spec: Spec, row: Row): Rule | undefined {
+  return matchRuleWithLookup(spec, row, partitionOf);
+}
+
+/** Batch operations can reuse their partition lookup across rows. */
+export function matchRuleWithLookup(
   spec: Spec,
   row: Row,
-  resolve = partitionOf,
+  resolve: typeof partitionOf,
 ): Rule | undefined {
   for (const rule of spec.rules) {
     const match = ruleMatch(spec, rule, row, resolve);
@@ -132,7 +137,7 @@ export function matchedRules(spec: Spec, rows: Row[]): Set<Rule> {
   const resolve = indexPartitions(spec);
   for (const row of rows) {
     if (hit.size === spec.rules.length) break;
-    const rule = matchRule(spec, row, resolve);
+    const rule = matchRuleWithLookup(spec, row, resolve);
     if (rule) hit.add(rule);
   }
   return hit;

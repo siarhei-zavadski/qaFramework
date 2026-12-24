@@ -283,6 +283,15 @@ const anyPlan = plans([
   {when: {plan: ['basic', 'pro']}, expected: 'paid'},
   {when: {}, expected: 'free'},
 ]);
+// Array callbacks also receive an index and the array after the row.
+assert.deepEqual(
+  [
+    {plan: 'basic', n: 1},
+    {plan: 'pro', n: 1},
+    {plan: 'free', n: 1},
+  ].map(matchRule.bind(null, anyPlan)),
+  anyPlan.rules,
+);
 assert.equal(matchRule(anyPlan, {plan: 'pro', n: 1})?.expected, 'paid');
 assert.equal(matchRule(anyPlan, {plan: 'free', n: 1})?.expected, 'free');
 const anyPlanCases = generateCases(valuesOf(anyPlan), anyPlan);

@@ -10,7 +10,7 @@ import {validDomains, type Params} from './inputs.ts';
 import {
   indexPartitions,
   isExcluded,
-  matchRule,
+  matchRuleWithLookup,
   outcomeOf,
   partitionSamples,
   rowsForRules,
@@ -126,14 +126,16 @@ export function maskWarnings(spec: Spec, rows: Row[], base?: Row): string[] {
   }
   const warnings: string[] = [];
   const resolve = indexPartitions(spec);
-  const baseRule = base && matchRule(spec, base, resolve);
+  const baseRule = base && matchRuleWithLookup(spec, base, resolve);
   if (baseRule && baseRule !== last) {
     const rule = spec.rules.indexOf(baseRule) + 1;
     warnings.push(
       `warning: negative base row matches rule ${rule} (${baseRule.expected}), not the catch-all`,
     );
   }
-  const reaching = rows.filter(row => matchRule(spec, row, resolve) === last);
+  const reaching = rows.filter(
+    row => matchRuleWithLookup(spec, row, resolve) === last,
+  );
   if (!reaching.length) return warnings;
   for (const field of spec.fields) {
     // Either an explicit condition or a row reaching the catch-all suffices.
@@ -165,7 +167,7 @@ export function validateAuditModel(
   if (spec.rules.some(rule => rule.formula)) {
     const resolve = indexPartitions(spec);
     for (const input of positiveRows(domains, strength, spec))
-      ruleOutcome(matchRule(spec, input, resolve), input);
+      ruleOutcome(matchRuleWithLookup(spec, input, resolve), input);
   } else {
     validateRules(spec, domains);
   }
@@ -213,7 +215,7 @@ export function generateSuite(
   const resolve = spec?.rules.length ? indexPartitions(spec) : partitionOf;
   const positive = rows.map(input => ({
     valid: true,
-    ...ruleOutcome(spec && matchRule(spec, input, resolve), input),
+    ...ruleOutcome(spec && matchRuleWithLookup(spec, input, resolve), input),
     input,
   }));
   const base = baseRow(domains, spec);
