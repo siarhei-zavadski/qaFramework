@@ -1,8 +1,9 @@
 /** @fileoverview Choose setup steps from detected state. */
 
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {readFileSync, writeFileSync} from 'node:fs';
-import {readMcpFile} from '../../installer/detect.mjs';
+import {detectClone, readMcpFile} from '../../installer/detect.mjs';
 import {verifyResult} from '../../installer/verify.mjs';
 import {tempDir} from '../helpers.ts';
 import {join} from 'node:path';
@@ -405,6 +406,44 @@ assert.ok(
     `unlink ${home}/skills/renamed`,
   ),
 );
+// An ignored draft must survive even if origin starts tracking its path.
+const origin = tempDir('qaf origin ');
+const local = tempDir('qaf plugin ');
+function git(cwd: string, ...args: string[]) {
+  return execFileSync('git', args, {cwd, encoding: 'utf8'}).trim();
+}
+git(origin, 'init', '-q', '-b', 'main');
+git(origin, 'config', 'user.name', 'Test');
+git(origin, 'config', 'user.email', 'test@example.invalid');
+git(origin, 'config', 'commit.gpgSign', 'false');
+writeFileSync(join(origin, '.gitignore'), 'draft.json\n');
+git(origin, 'add', '.gitignore');
+git(origin, 'commit', '-m', 'base');
+git(origin, 'clone', '-q', origin, local);
+const ignored = join(local, 'draft.json');
+writeFileSync(ignored, 'local');
+function updateClone() {
+  const plugin = detectClone(local, true, 'update');
+  const env = fakeEnv({
+    source: origin,
+    cloneUrl: origin,
+    cursor: {...cursorEnv(origin), plugin},
+  });
+  const commands = planSteps(update, env).filter(s => s.kind === 'run');
+  assert.ok(commands.length);
+  return runSteps(commands, update, env);
+}
+git(origin, 'commit', '--allow-empty', '-m', 'unrelated update');
+assert.equal(updateClone(), true);
+const safeHead = git(origin, 'rev-parse', 'HEAD');
+assert.equal(git(local, 'rev-parse', 'HEAD'), safeHead);
+writeFileSync(join(origin, 'draft.json'), 'upstream');
+git(origin, 'add', '-f', 'draft.json');
+git(origin, 'commit', '-m', 'track draft');
+assert.equal(updateClone(), false);
+assert.equal(readFileSync(ignored, 'utf8'), 'local');
+assert.equal(git(local, 'rev-parse', 'HEAD'), safeHead);
+
 // A foreign clone no longer blocks updating ours.
 const foreignPlugin = {
   ...absent(pluginDir),
@@ -422,7 +461,8 @@ const mixed = {
 };
 assert.equal(stops(plan(['update', '--cursor'], mixed)), 0);
 assert.deepEqual(runs(plan(['update', '--cursor'], mixed)), [
-  `git -C ${copyDir} pull --ff-only --quiet`,
+  'git fetch --quiet origin',
+  'git merge --ff-only --quiet --no-overwrite-ignore @{upstream}',
 ]);
 const wrongCopy = {
   ...github,
@@ -475,6 +515,16 @@ assert.deepEqual(
   edits(plan(['uninstall', '--cursor'], withCursor({plugin: clone}))),
   ['remove'],
 );
+// A clone can be replaced while the installer waits for confirmation.
+const replaced = tempDir('qaf-replaced-');
+const before = withCursor({plugin: {...clone, path: replaced}});
+const uninstall = parseArgs(['uninstall', '--cursor']);
+const removal = planSteps(uninstall, before);
+const draft = join(replaced, 'notes.txt');
+writeFileSync(draft, 'keep');
+assert.equal(runSteps(removal, uninstall, before), false);
+assert.equal(readFileSync(draft, 'utf8'), 'keep');
+
 assert.deepEqual(
   parseJsonc('{"a": "x,}//", // note\n "b": [1, 2,], /* c */}'),
   {value: {a: 'x,}//', b: [1, 2]}, comments: true, error: undefined},

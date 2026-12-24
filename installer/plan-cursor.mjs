@@ -190,7 +190,7 @@ export function planCursorUpdate(_options, env, steps) {
       steps.push(dirty(clone));
       return;
     } else {
-      planned.push(pullStep(clone));
+      planned.push(...updateSteps(clone));
     }
   }
   const configured =
@@ -308,7 +308,7 @@ export function planCursorUninstall(_options, env, steps) {
 /** @param {CursorEnv} cursor */
 export function invalidMcp(cursor) {
   return (
-    `${cursor.mcpFile} is not valid JSON (${cursor.mcpError ?? 'unreadable'}); ` +
+    `${cursor.mcpFile} is not valid JSON for Cursor (${cursor.mcpError ?? 'unreadable'}); ` +
     'Cursor tolerates some errors, but the installer will not rewrite it: fix it first'
   );
 }
@@ -373,8 +373,8 @@ function notOurs(env, clone) {
 function dirty(clone) {
   return stop(
     'cursor',
-    `${clone.path} has local changes, unpushed commits or stashes: ` +
-      'push or remove them first',
+    `Cannot confirm a clean clone at ${clone.path}. ` +
+      'Check git status --ignored --branch, stashes and worktrees. Back up local files before retrying.',
   );
 }
 
@@ -394,15 +394,28 @@ function cloneStep(env, path) {
 
 /**
  * @param {Clone} clone
- * @returns {Step}
+ * @returns {Step[]}
  */
-function pullStep(clone) {
-  return {
+function updateSteps(clone) {
+  // Pull can overwrite ignored files. Merge explicitly to refuse collisions.
+  /** @param {...string} args @returns {Step} */
+  const git = (...args) => ({
     kind: 'run',
     harness: 'cursor',
     cmd: 'git',
-    args: ['-C', clone.path, 'pull', '--ff-only', '--quiet'],
-  };
+    cwd: clone.path,
+    args,
+  });
+  return [
+    git('fetch', '--quiet', 'origin'),
+    git(
+      'merge',
+      '--ff-only',
+      '--quiet',
+      '--no-overwrite-ignore',
+      '@{upstream}',
+    ),
+  ];
 }
 
 /**

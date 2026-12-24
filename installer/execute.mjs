@@ -10,9 +10,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {dirname} from 'node:path';
-import {PLUGIN} from './source.mjs';
+import {PLUGIN, ours} from './source.mjs';
 import {WINDOWS, isRecord, exec} from './system.mjs';
-import {classifyLink, parseJsonc} from './detect.mjs';
+import {classifyLink, detectClone, parseJsonc} from './detect.mjs';
 import {verifyResult} from './verify.mjs';
 
 /** @import {Harness, Options, McpServer, Env, RunStep, Step, Result} from './types.mjs' */
@@ -107,6 +107,11 @@ function runStep(step, dryRun, env) {
   print('→', step.harness, describe(step) ?? '');
   if (dryRun) return true;
   if (step.kind === 'remove') {
+    const clone = detectClone(step.path, env.git, 'uninstall');
+    if (!ours(env, clone) || clone.dirty) {
+      print('✖', 'cursor', `Clone changed since preflight: ${step.path}`);
+      return false;
+    }
     rmSync(step.path, {recursive: true, force: true});
   } else if (step.kind === 'link') {
     mkdirSync(dirname(step.path), {recursive: true});

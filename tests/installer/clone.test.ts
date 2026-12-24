@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
@@ -72,6 +72,38 @@ test('a gone upstream blocks removal even if another branch has the commit', t =
   git('update-ref', 'refs/remotes/origin/other', 'HEAD');
   git('update-ref', '-d', 'refs/remotes/origin/main');
   assert.equal(dirty(), true);
+});
+
+test('ignored project data blocks removal without blocking updates', t => {
+  const {dir, git, dirty} = checkout(t);
+  writeFileSync(join(dir, '.git/info/exclude'), 'projects/\ngenerated/\n');
+  for (const folder of ['projects', 'generated']) {
+    mkdirSync(join(dir, folder));
+    const file = join(dir, folder, 'draft.json');
+    writeFileSync(file, '{}');
+    assert.equal(git('status', '--porcelain'), '');
+    assert.equal(dirty(), true);
+    assert.equal(detectClone(dir, true, 'update').dirty, false);
+    assert.equal(detectClone(dir, true, 'doctor').dirty, false);
+    rmSync(file);
+    assert.equal(dirty(), false);
+  }
+});
+
+test('a different upstream would make update pull from the wrong remote', t => {
+  const {dir, git} = checkout(t);
+  git('remote', 'add', 'other', dir);
+  git('update-ref', 'refs/remotes/other/main', 'HEAD');
+  git('branch', '--set-upstream-to=other/main');
+  assert.equal(detectClone(dir, true, 'update').dirty, true);
+});
+
+test('a clean checkout behind origin can still be updated', t => {
+  const {dir, git} = checkout(t);
+  git('commit', '--allow-empty', '-m', 'upstream');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('reset', '--soft', 'HEAD^');
+  assert.equal(detectClone(dir, true, 'update').dirty, false);
 });
 
 test('a broken branch prevents a clean result when history cannot be read', t => {
