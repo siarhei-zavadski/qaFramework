@@ -3,7 +3,12 @@
 import assert from 'node:assert/strict';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {generateCases, report, validDomains} from '../../src/pairwise.ts';
+import {
+  excludedBy,
+  generateCases,
+  report,
+  validDomains,
+} from '../../src/pairwise.ts';
 import {rowsForRules, uncoveredRules} from '../../src/rules.ts';
 import {parseSpec} from '../../src/spec.ts';
 import {valuesOf, cli, tempDir} from '../helpers.ts';
@@ -190,3 +195,14 @@ assert.match(
   /warning: \{"A":"a0","B":"b0","C":"c0"\} is excluded/,
 );
 assert.match(excludedVerify.stderr, /B="b0" & C="c0"/);
+
+const allAmounts = excludeSpec([{state: 'closed', amount: ['under', 'over']}]);
+for (const reverse of [false, true]) {
+  const blocked = excludedBy(allAmounts, validDomains(valuesOf(allAmounts)));
+  assert.ok(blocked);
+  const partial = {state: 'closed'};
+  const unknown = {...partial, amount: '?'};
+  if (reverse) assert.equal(blocked(partial), true);
+  assert.equal(blocked(unknown), false);
+  assert.equal(blocked(partial), true);
+}

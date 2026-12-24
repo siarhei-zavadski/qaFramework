@@ -1,5 +1,6 @@
 /** @fileoverview Validate a spec and expand shorthand fields into partitions. */
 
+import {constants} from 'node:buffer';
 import {parseFormula, type Formula} from './formula.ts';
 import {
   decimalParts,
@@ -85,6 +86,7 @@ interface Scale {
   maxKey: string;
   /** Lowest point on the scale; an open lower side is closed here. */
   floor: number;
+  ceiling?: number;
   toValue: (point: number) => Value;
   /** Inverse of toValue; undefined when the value is not on this scale. */
   toPoint: (value: Value) => number | undefined;
@@ -115,6 +117,7 @@ const FIELD_TYPES: Record<FieldType, FieldTypeInfo> = {
       minKey: 'minLength',
       maxKey: 'maxLength',
       floor: 0,
+      ceiling: constants.MAX_STRING_LENGTH,
       toValue: point => 'x'.repeat(point),
       toPoint: value => (typeof value === 'string' ? value.length : undefined),
     },
@@ -307,7 +310,7 @@ function completeRanges(
   const {name, step} = field;
   function neighbour(bound: number, direction: -1n | 1n): number {
     const point = gridPoint(boundIndex(field, bound) + direction, step);
-    if (point === undefined) {
+    if (point === undefined || point > (scale.ceiling ?? Infinity)) {
       throw new Error(
         `${name}: cannot represent an invalid boundary one step from ${bound} with step ${step}. Set autoInvalid: false to disable automatic invalid ranges`,
       );
@@ -319,6 +322,10 @@ function completeRanges(
     for (const bound of [p.min, p.max]) {
       if (bound === undefined) continue;
       boundIndex(field, bound);
+      if (scale.ceiling !== undefined && bound > scale.ceiling)
+        throw new Error(
+          `${name}: ${bound} exceeds maximum length ${scale.ceiling}`,
+        );
       if (bound < scale.floor) {
         throw new Error(`${name}: ${bound} is below ${scale.floor}`);
       }
@@ -454,25 +461,32 @@ function parseField(raw: unknown): Field {
       ? completeRanges(ranges, field, info.scale, autoInvalid)
       : []),
     ...sets,
-    ...invalid.map(value => ({
-      label: `invalid:${String(value)}`,
-      valid: false,
-      values: [value],
-    })),
   ];
+  const labels = new Set<string>();
+  for (const {label} of field.partitions) {
+    if (labels.has(label))
+      throw new Error(`${name}: duplicate partition label ${label}`);
+    labels.add(label);
+  }
+  // Distinct JSON scalars such as null and "null" can share a display label.
+  if (field.explicitInvalid && field.explicitInvalid.size !== invalid.length)
+    throw new Error(`${name}: duplicate invalid value`);
+  for (const value of invalid) {
+    const base = `invalid:${String(value)}`;
+    let label = base;
+    for (let suffix = 2; labels.has(label); suffix++)
+      label = `${base}#${suffix}`;
+    labels.add(label);
+    field.partitions.push({label, valid: false, values: [value]});
+  }
 
   // Ranges (including automatic invalid ranges) take precedence over sets.
   // Index set values as we go so a large enum needs only one pass.
   const rangeField = ranges.length
     ? {...field, partitions: field.partitions.filter(p => !p.values)}
     : undefined;
-  const labels = new Set<string>();
   const owners = new Map<Value, Partition>();
   for (const p of field.partitions) {
-    if (labels.has(p.label)) {
-      throw new Error(`${name}: duplicate partition label ${p.label}`);
-    }
-    labels.add(p.label);
     for (const value of p.values ?? []) {
       const owner =
         owners.get(value) ?? (rangeField && partitionOf(rangeField, value));
