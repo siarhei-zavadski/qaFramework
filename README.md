@@ -129,6 +129,9 @@ For example, replace the token below with the one from the start reply.
    A missing contract can end the session with `blocked`. The CLI exits with an error for blocked or incomplete sessions.
 
 Supply `assertion` only for an existing test.
+For the same case ID, keep `verify.expected` consistent with the original `assertion`.
+If MCP omits details, check `omittedResult`, `omittedRemaining` and `truncated`. Keep the original requests for a full review.
+
 At `handoff`, send the original `suiteId` and `snapshotId` with `actual` and `observationSource`.
 Stale IDs stop the step. Missing IDs leave observations unbound. Never add current IDs to an old result.
 
@@ -223,7 +226,8 @@ Review `summary.conflicts`, skipped cases, missing assertions and uncovered rule
 
 For formulas, the tool checks model samples and supplied inputs. It never credits samples as original cases or treats an audit as execution.
 Use finite numbers at each step of a formula. Use a positive step for `round`, `floor` and `ceil`.
-For exact amounts, supply integer units such as cents within the 12 significant digits of the result.
+Formulas use exact decimal ratios before the final conversion to 12 significant digits.
+Check that this precision is sufficient for the required amount.
 
 ### Follow each requirement through review
 
@@ -235,8 +239,11 @@ npx --yes github:siarhei-zavadski/qaFramework plan < plan.json
 
 The host interprets the source and lists authorized capabilities. The planner ranks claims and tracks checks, assertions, results and independent challenges.
 It never calls the target or discovers missing source clauses by itself. Compare the inventory with the original after each revision.
+
 For `plan`, use strings for integers outside the safe range of JavaScript numbers.
 Apply this rule to `expected`, `assertion` and `actual`.
+The CLI and MCP reject JSON numbers that change value when the tool converts them back to decimal.
+Repeat the check if the selected tool, its authorization or its `readOnly` setting changes.
 
 For audits, inspect `assertions` separately from input hits. An unreachable rule fails validation. An empty positive domain triggers a warning.
 
@@ -323,6 +330,8 @@ The `strength` and `technique` fields show the effective strength.
 
 For local pairwise output, use regular files for the suite and its `.system.json` companion.
 The CLI rejects directories and symbolic links at either destination.
+Keep both paths separate from all inputs. A failed replacement triggers a rollback.
+If rollback fails, check the error for the backup path. Avoid concurrent writes to the same pair.
 
 ### Spec defaults
 
@@ -436,7 +445,10 @@ config of Cursor by default:
 A conflicting skill path stops installation or update before migration. Cleanup of old links follows checks of the runtime files, skill and MCP.
 The installer tests both inline workers with synthetic data.
 The links point to a clone in `~/.cursor/qa-framework`. The `update` command
-pulls that clone.
+fetches changes from `origin`. The update stops if a tracked file would replace an ignored file.
+
+Before `uninstall`, back up local work. The installer keeps a clone with ignored files, local changes, unpublished commits, stashes or linked worktrees.
+Git checks use local references to the remote branches.
 
 If your Cursor permits local plugins, the installer clones the repo into
 `~/.cursor/plugins/local/qa-framework` as a plugin. `--cursor-mode` selects

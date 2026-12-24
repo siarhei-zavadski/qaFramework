@@ -18,7 +18,7 @@ For different valid outcomes use a decision table. First match wins.
 - `expected` accepts literals (`"rejected"`) or per-case `=` formulas. `"=19.99"` gives a number. `"19.99"` stays a string.
   - Formulas can have field names (letters, digits and `_`, not a leading digit), numbers (`1.5`, `1e-5`), `+ - * / ( )`, unary `-` and `+`, `min` and `max`.
   - `round(x, step)`, `floor(x, step)` and `ceil(x, step)` give step multiples. Ties round toward +infinity, so `round(-2.5, 1)` gives -2.
-  - Results retain 12 significant digits. `round(x, 0.01)` loses cents at 10,000,000,000.01. Use required output rounding or declare an assumption.
+  - Formulas use exact decimal ratios until the final result. Results retain 12 significant digits. At 10,000,000,000.01 the result loses cents.
 - For unsupported power, comparison or string functions, group representative inputs in one enum.
   For an annuity `(1 + r)^-n`, let the adapter split `"5000|7.5|24"`.
   Supply external numeric results as literal `=` formulas.
