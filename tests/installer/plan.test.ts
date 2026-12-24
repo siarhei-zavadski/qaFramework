@@ -548,8 +548,12 @@ assert.equal(
 );
 assert.throws(() => parseArgs(['--scope', 'team']), /--scope must be one of/);
 assert.throws(() => parseArgs(['--nope']), /unknown argument --nope/);
-// --source: owner/repo is always GitHub, paths need /, ./ or ~, and
+// --source: owner/repo is always GitHub, paths can be absolute, dot or home relative, and
 // option-like values are refused.
+assert.deepEqual(resolveSource(repo, 'checkout', repo, {}), {
+  source: repo,
+  cloneUrl: repo,
+});
 assert.deepEqual(resolveSource(repo, 'checkout', 'src/x', {}), {
   source: 'src/x',
   cloneUrl: 'https://github.com/src/x.git',

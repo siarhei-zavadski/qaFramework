@@ -34,7 +34,7 @@ export function resolveSource(root, mode, flag, pkg) {
   ) {
     throw new Error(`--source ${flag}: unsafe characters`);
   }
-  if (flag !== undefined && /^(\/|\.|~)/.test(flag)) {
+  if (flag !== undefined && (isAbsolute(flag) || /^[.~]/.test(flag))) {
     const local = resolve(flag.replace(/^~(?=$|[/\\])/, homedir()));
     if (!existsSync(local))
       throw new Error(`--source ${flag}: no such directory`);
