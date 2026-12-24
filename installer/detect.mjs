@@ -270,21 +270,50 @@ export function detectClone(path, git) {
     };
   }
   if (!git) return {path, state: 'clone', origin: undefined, dirty: true};
-  const origin = exec('git', ['-C', path, 'remote', 'get-url', 'origin']);
-  const status = exec('git', ['-C', path, 'status', '--porcelain', '--branch']);
+  /** @param {...string} args */
+  const inspect = (...args) => exec('git', args, {cwd: path});
+  const origin = inspect('remote', 'get-url', 'origin');
+  const status = inspect(
+    'status',
+    '--porcelain',
+    '--branch',
+    '--untracked-files=normal',
+  );
   const lines = status.stdout.split('\n').filter(Boolean);
   const branch = lines[0] ?? '';
-  const stash = exec('git', ['-C', path, 'stash', 'list']).stdout.trim();
+  const stash = inspect('stash', 'list', '-1');
+  // Status covers only the current branch. One commit outside origin is enough.
+  const local = inspect(
+    'rev-list',
+    '--max-count=1',
+    '--branches',
+    '--tags',
+    '--not',
+    '--remotes=origin',
+  );
+  // A second checkout can depend on this clone even with a detached HEAD.
+  const trees = inspect('worktree', 'list', '--porcelain');
+  const index = inspect('ls-files', '-v', '-z');
   return {
     path,
     state: 'clone',
     origin: origin.stdout.trim() || undefined,
     dirty:
+      !origin.ok ||
       !status.ok ||
       lines.length > 1 ||
       !branch.includes('...') ||
-      /\[ahead /.test(branch) ||
-      stash !== '',
+      branch.includes('[ahead ') ||
+      branch.includes('[gone]') ||
+      !stash.ok ||
+      stash.stdout.trim() !== '' ||
+      !local.ok ||
+      local.stdout.trim() !== '' ||
+      !trees.ok ||
+      trees.stdout.match(/^worktree /gm)?.length !== 1 ||
+      !index.ok ||
+      // Lowercase tags mean assume-unchanged. S means skip-worktree.
+      /(?:^|\0)[a-zS] /.test(index.stdout),
   };
 }
 

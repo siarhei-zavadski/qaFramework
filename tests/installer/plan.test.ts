@@ -1,7 +1,8 @@
 /** @fileoverview Choose setup steps from detected state. */
 
 import assert from 'node:assert/strict';
-import {writeFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
+import {readMcpFile} from '../../installer/detect.mjs';
 import {verifyResult} from '../../installer/verify.mjs';
 import {tempDir} from '../helpers.ts';
 import {join} from 'node:path';
@@ -14,6 +15,7 @@ import {
   planSteps,
   pluginRoot,
   resolveSource,
+  runSteps,
   type Env,
 } from '../../installer/setup.mjs';
 import {oldSkills} from './legacy.ts';
@@ -275,17 +277,38 @@ assert.deepEqual(edits(plan(['uninstall', '--cursor'], configured)), [
   `unlink ${home}/agents/change-judge.md`,
 ]);
 // A Node upgrade left a dead command: install and update rewrite it.
+const staleHome = tempDir('qaf-stale-node-');
+const mcpFile = join(staleHome, 'mcp.json');
+const previous = {
+  ...ourServer,
+  command: join(staleHome, 'gone', 'node'),
+  env: {LANG: 'be_BY.UTF-8'},
+  disabled: true,
+};
+const other = {command: 'other'};
+writeFileSync(
+  mcpFile,
+  JSON.stringify({mcpServers: {'qa-framework': previous, other}}),
+);
 const staleNode = withCursor({
-  mcpState: 'stale-node',
-  mcpServer: {command: '/gone/node', args: [`${join(repo, 'src', 'mcp.ts')}`]},
+  mcpFile,
+  ...readMcpFile(mcpFile, repo, '/usr/bin/node'),
   links: links(repo, 'ours'),
 });
+assert.equal(staleNode.cursor.mcpState, 'stale-node');
 assert.deepEqual(edits(plan(['--cursor'], staleNode)), [
   `mcp /usr/bin/node ${join(repo, 'src', 'mcp.ts')}`,
 ]);
-assert.deepEqual(edits(plan(['update', '--cursor'], staleNode)), [
+const update = parseArgs(['update', '--cursor']);
+const updateSteps = planSteps(update, staleNode);
+assert.deepEqual(edits(updateSteps), [
   `mcp /usr/bin/node ${join(repo, 'src', 'mcp.ts')}`,
 ]);
+const repair = updateSteps.filter(s => s.kind === 'mcp-set');
+assert.ok(runSteps(repair, update, staleNode));
+assert.deepEqual(parseJsonc(readFileSync(mcpFile, 'utf8')).value, {
+  mcpServers: {'qa-framework': {...previous, command: staleNode.node}, other},
+});
 // The checkout moved: dangling entries are replaced, then removed on uninstall.
 const moved = withCursor({
   mcpState: 'dangling',

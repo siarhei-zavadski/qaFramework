@@ -139,8 +139,12 @@ function editMcpFile(file, server) {
     : {};
   if (!isRecord(config)) throw new Error(`${file} is not valid JSON`);
   const servers = isRecord(config.mcpServers) ? {...config.mcpServers} : {};
-  if (server) servers[PLUGIN] = server;
-  else delete servers[PLUGIN];
+  if (server) {
+    const current = servers[PLUGIN];
+    servers[PLUGIN] = isRecord(current) ? {...current, ...server} : server;
+  } else {
+    delete servers[PLUGIN];
+  }
   mkdirSync(dirname(file), {recursive: true});
   writeFileSync(
     file,
