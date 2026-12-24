@@ -1,8 +1,9 @@
 """Replay the three aggregate budgets using frozen measurements and review labels.
 
-Run python3 bench/replay_sweep.py [--tokenizer /path/to/js-tiktoken].
-Use --inputs to emit JSONL for select.py. The optional tokenizer remeasures
-the installed files. Scores use recorded assessments, not live model calls.
+Run python3 bench/replay_sweep.py in a full clone to check the draft at ad63ed2.
+Use --working-tree to check local files against the same measurements.
+Use --inputs to emit JSONL for select.py and --tokenizer /path/to/js-tiktoken
+to count tokens again. Scores use recorded assessments, not live model calls.
 The earlier per-file experiment remains at commit 28c7b91.
 """
 import argparse
@@ -14,6 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / ".agents/skills/optimize-instructions/scripts/select.py"
+APPLIED_COMMIT = "ad63ed22f512a4b1adbe01e4742a96eebcf94c58"
 
 
 def require(condition, message):
@@ -29,17 +31,28 @@ def select(request):
     return json.loads(result.stdout)
 
 
-def verify_files(files, tokenizer, probes):
-    texts = []
+def read_instruction(path, working_tree):
+    if working_tree:
+        return (ROOT / path).read_text(encoding="utf-8")
+    try:
+        return subprocess.check_output(
+            ["git", "show", f"{APPLIED_COMMIT}:{path}"], cwd=ROOT
+        ).decode("utf-8")
+    except subprocess.CalledProcessError:
+        raise SystemExit(f"Cannot read {path} at {APPLIED_COMMIT}. Use a full clone.") from None
+
+
+def verify_files(files, tokenizer, probes, working_tree):
+    texts = {}
     for path, row in files.items():
-        text = (ROOT / path).read_text(encoding="utf-8")
+        text = read_instruction(path, working_tree)
         digest = hashlib.sha256(text.encode()).hexdigest()
         require(digest == row["sha256"], f"Changed instructions in {path}")
-        texts.append([path, text, row["tokens"]])
+        texts[path] = text
     for probe, (path, *terms) in probes.items():
-        content = (ROOT / path).read_text(encoding="utf-8")
-        require(all(term in content for term in terms), probe)
+        require(all(term in texts[path] for term in terms), probe)
     if tokenizer:
+        counts = [[path, text, files[path]["tokens"]] for path, text in texts.items()]
         code = """
 const enc = require(process.argv[1]).getEncoding("o200k_base");
 for (const [path, text, expected] of JSON.parse(require("fs").readFileSync(0, "utf8"))) {
@@ -47,11 +60,12 @@ for (const [path, text, expected] of JSON.parse(require("fs").readFileSync(0, "u
 }
 """
         subprocess.run(["node", "-e", code, str(tokenizer.resolve())],
-                       input=json.dumps(texts), text=True, check=True)
+                       input=json.dumps(counts), text=True, check=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--working-tree", action="store_true")
     parser.add_argument("--inputs", action="store_true")
     parser.add_argument("--tokenizer", type=Path)
     args = parser.parse_args()
@@ -90,10 +104,10 @@ def main():
                   f"weight {result['weight']}/{result['total_weight']}, "
                   f"missing {result['uncovered']}")
     require(winners and winners[0] == data["applied"], "No matching winner")
-    installed = list(data["files"].values())
-    require([row["tokens"] for row in installed] == candidates[winners[0]]["tokens"],
-            "Installed counts differ")
-    verify_files(data["files"], args.tokenizer, data["probes"])
+    recorded = data["files"].values()
+    require([row["tokens"] for row in recorded] == candidates[winners[0]]["tokens"],
+            "Recorded counts differ")
+    verify_files(data["files"], args.tokenizer, data["probes"], args.working_tree)
 
 
 if __name__ == "__main__":
