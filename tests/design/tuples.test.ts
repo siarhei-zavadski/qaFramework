@@ -44,6 +44,42 @@ assert.deepEqual(report(mixedDomains, partialRows, 2), {
   uncovered: ['a="1" & z=false', 'a="1" & b="x"', 'c=1 & z=false'],
 });
 
+// A forbidden pair cannot cover either singleton, even in a partial row.
+const binary = {a: [0, 1], b: [0, 1]};
+const blockedRows = [
+  {a: 0, b: 0},
+  {a: 1, b: 1},
+];
+const blockedReport = report(
+  binary,
+  blockedRows,
+  1,
+  row => row.a === 1 && row.b === 1,
+);
+assert.deepEqual(blockedReport.newTuplesPerCase, [2, 0]);
+assert.deepEqual(blockedReport.uncovered, ['a=1', 'b=1']);
+assert.equal(blockedReport.totalTuples, 4);
+assert.equal(blockedReport.excludedTuples, 0);
+const partialReport = report(
+  {...binary, c: [0]},
+  [...blockedRows, {a: 1, c: 0}],
+  1,
+  row => row.a === 1 && row.b === 1,
+);
+assert.deepEqual(partialReport.newTuplesPerCase, [2, 0, 2]);
+assert.deepEqual(partialReport.uncovered, ['b=1']);
+
+// Names containing tuple separators must not turn two pairs into one witness.
+const separators = {x: [0], 'x=0 & y': [0], 'y=0 & z': [0], z: [0]};
+const pairs = report(separators, [], 2);
+assert.equal(new Set(pairs.uncovered).size, 6);
+assert.ok(pairs.uncovered.includes('"y=0 & z"=0 & x=0'));
+assert.ok(pairs.uncovered.includes('"x=0 & y"=0 & z=0'));
+const firstPair = '"x=0 & y"=0 & x=0';
+const bounded = report(separators, [], 2, undefined, firstPair.length + 1);
+assert.deepEqual(bounded.uncovered, [firstPair]);
+assert.equal(bounded.uncoveredCount, 6);
+
 // Direct callers can supply duplicates. The first field in the sort order
 // need not have the most distinct values. Formulas can see the sign of zero.
 const repeated = {a: [-0, -0, -0], b: [2, 3], c: [4, 5]};
