@@ -262,6 +262,7 @@ function inventory(result: Data) {
     mappedClaims: counts.mappedClaims,
     unmappedCases: counts.unmappedCases,
     totalTuples: counts.totalTuples,
+    excludedTuples: counts.excludedTuples,
     uncovered: counts.uncovered,
     totalRules: counts.totalRules,
     uncoveredRules: counts.uncoveredRules,

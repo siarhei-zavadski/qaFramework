@@ -529,3 +529,27 @@ test('a retry cannot supply a missing claim for the original cases', () => {
     if (missing) assert.equal(summary.latestAudit?.mappedClaims, 2);
   }
 });
+
+test('review reports separate excluded counts in original and generated coverage', () => {
+  const send = prepare(true);
+  const fields = ['plan', 'market'].map(name => ({
+    name,
+    type: 'enum',
+    values: ['A', 'B'],
+  }));
+  send('audit', {
+    spec: {...spec, fields, exclude: [{plan: 'A', market: 'B'}]},
+    verify: [{id: 'one', input: {plan: 'A', market: 'A'}, expected: 'basic'}],
+  });
+  send('generate', {});
+  send('handoff', {notRun: 'Coverage comparison'});
+  send('analysis', {
+    byClaim: {C: 'Compared access coverage'},
+    review: 'One excluded pair',
+  });
+  const {summary} = finish(send);
+  for (const counts of [summary.originalAudit, summary.generation]) {
+    assert.equal(counts?.totalTuples, 3);
+    assert.equal(counts?.excludedTuples, 1);
+  }
+});

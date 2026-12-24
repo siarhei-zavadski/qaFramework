@@ -19,7 +19,10 @@ An audit does not show that the system ran.
 ## Response views
 
 Use view full by default. View summary keeps counts and findings.
-Use view select with caseIds for records from the original inputs. Counts cover the entire suite.
+Use view select with caseIds for records from the original inputs.
+
+All views keep counts for the entire suite, even if the response exceeds the size limit.
+`counts.totalTuples` gives the number of feasible tuples. `counts.excludedTuples` gives the number of excluded tuples.
 
 Resend the same inputs for each view. The service has no lookup by ID.
 If the MCP response exceeds 100000 characters, check truncated, omitted and reason.

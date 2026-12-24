@@ -218,6 +218,7 @@ export function handoff(value: unknown, limit?: number) {
   const counts = {
     cases: rows.length,
     totalTuples: coverage.totalTuples,
+    excludedTuples: coverage.excludedTuples,
     boundaryPoints: coverage.boundaryNeighbours.total,
     missedBoundaries:
       coverage.boundaryNeighbours.total - coverage.boundaryNeighbours.covered,
