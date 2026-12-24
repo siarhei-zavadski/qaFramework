@@ -146,18 +146,21 @@ function verifyRows(
         continue;
       }
       const value = row[name];
-      const sampled = samples.has(value);
+      // These samples already passed model validation or came from the spec.
+      if (samples.has(value)) {
+        input[name] = value;
+        continue;
+      }
       const partition = field && partitionOf(field, value);
       if (
         value === DONT_CARE &&
-        !sampled &&
         !invalidDash &&
         !partition?.valid &&
         !partition?.values
       )
         continue;
-      if (!sampled) unknown.add(cell(name, value));
-      if (field ? !partition?.valid : !sampled) invalid = true;
+      unknown.add(cell(name, value));
+      if (!partition?.valid) invalid = true;
       input[name] = value;
     }
     if (invalid) {

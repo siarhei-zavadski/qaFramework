@@ -294,6 +294,31 @@ for (const confidence of ['confirmed', 'conflicting']) {
   );
 }
 
+test('a later match cannot hide a conflict on the middle attempt', () => {
+  const send = prepare(true);
+  for (const [index, expected] of ['basic', 'premium', 'basic'].entries()) {
+    if (index) {
+      send('gaps', {retry: 'Recheck the supplied assertion'});
+      strategy(send);
+    }
+    send('audit', {spec, verify: [verify[0], {...verify[1], expected}]});
+    const generated = send('generate', {});
+    assert.ok('result' in generated && isRecord(generated.result));
+    const {suiteId, snapshotId} = generated.result;
+    send('handoff', {
+      suiteId,
+      snapshotId,
+      actual: {'TC-001': 'basic', 'TC-002': 'basic'},
+      observationSource: 'Both cases',
+    });
+    send('analysis', {byClaim: {C: 'Checked both cases'}, review: 'Compare B'});
+  }
+  const {summary, remaining} = finish(send);
+  assert.equal(summary.originalAudit?.conflicts, 0);
+  assert.equal(summary.execution?.matched, 2);
+  assert.deepEqual(remaining, ['Review conflicts from earlier audits']);
+});
+
 test('two audits with equal totals and different inputs stay distinct', () => {
   const send = prepare(true);
   for (const prefix of ['old-', 'new-']) {

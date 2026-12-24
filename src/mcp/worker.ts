@@ -47,11 +47,10 @@ function truncate(text: string, stream?: 'stdout' | 'stderr'): string {
 /** Pass only JSON to the check process. It can read the module directory. */
 function checkInline(
   args: Record<string, unknown>,
-  planning = false,
-  transfer = false,
+  mode: 'mcp-plan' | 'mcp-check' | 'mcp-handoff',
   limit = MAX_RESPONSE_CHARS,
 ): ToolResult {
-  if (!planning && !isRecord(args.spec)) {
+  if (mode !== 'mcp-plan' && !isRecord(args.spec)) {
     return textResult('error: spec must be an inline object', true);
   }
   if (
@@ -73,7 +72,7 @@ function checkInline(
       '--permission',
       `--allow-fs-read=${SRC}`,
       resolve(SRC, 'workflow.ts'),
-      transfer ? 'mcp-handoff' : planning ? 'mcp-plan' : 'mcp-check',
+      mode,
       String(limit),
     ],
     {
@@ -133,11 +132,9 @@ function boundedReview(reply: Record<string, unknown>) {
 /** Isolate review calculations like standalone plan and handoff requests. */
 export function reviewCalculation(request: Record<string, unknown>) {
   // Reserve space for the next instruction and the single-use token.
-  const transfer = Object.hasOwn(request, 'spec');
   const reply = checkInline(
     request,
-    !transfer,
-    transfer,
+    Object.hasOwn(request, 'spec') ? 'mcp-handoff' : 'mcp-plan',
     MAX_RESPONSE_CHARS - 1024,
   );
   const text = reply.content[0].text;
@@ -183,9 +180,9 @@ export function callTool(params: Record<string, unknown>): ToolResult {
       );
     }
   }
-  if (tool.name === 'qa_handoff') return checkInline(args, false, true);
-  if (tool.name === 'qa_check') return checkInline(args);
-  if (tool.name === 'qa_plan') return checkInline(args, true);
+  if (tool.name === 'qa_handoff') return checkInline(args, 'mcp-handoff');
+  if (tool.name === 'qa_check') return checkInline(args, 'mcp-check');
+  if (tool.name === 'qa_plan') return checkInline(args, 'mcp-plan');
   const {cwd, ...flags} = args;
   if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd)) {
     return textResult('error: cwd must be an existing absolute path', true);

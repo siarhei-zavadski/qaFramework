@@ -73,6 +73,7 @@ interface Session {
   priorMismatchAttempts: number;
   plannedAssertions?: Map<string, Value>;
   planConflict?: boolean;
+  priorAuditConflict?: boolean;
   originalAudit?: Data;
   originalAuditId?: string;
   latestAudit?: Data;
@@ -501,6 +502,8 @@ function advance(s: Session, data: Data, calculate: Calculate) {
         text(data.retry, 'retry');
         if (s.execution?.binding === 'matched' && s.execution.mismatches)
           s.priorMismatchAttempts++;
+        if (s.latestAudit !== s.originalAudit && s.latestAudit?.conflicts)
+          s.priorAuditConflict = true;
         s.latestAudit = undefined;
         s.generation = undefined;
         s.execution = undefined;
@@ -515,6 +518,9 @@ function advance(s: Session, data: Data, calculate: Calculate) {
         ...new Set([
           ...(s.planConflict
             ? ['Review conflicting assertions in the plan']
+            : []),
+          ...(s.priorAuditConflict
+            ? ['Review conflicts from earlier audits']
             : []),
           ...s.remaining,
           ...strings(data.remaining, 'remaining'),

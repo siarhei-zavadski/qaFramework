@@ -15,9 +15,13 @@ import {plan} from './plan.ts';
 
 export {audit, check};
 
+function readRequest() {
+  return parseJson(readFileSync(0, 'utf8'));
+}
+
 function runRequest(limit?: number) {
   const options = parseOutput(limit === undefined ? process.argv.slice(3) : []);
-  const input: unknown = parseJson(readFileSync(0, 'utf8'));
+  const input: unknown = readRequest();
   const result =
     isRecord(input) && Object.hasOwn(input, 'verify')
       ? audit(input, limit)
@@ -56,7 +60,7 @@ if (import.meta.main) {
     } else if (command === 'handoff' || command === 'mcp-handoff') {
       const mcp = command === 'mcp-handoff';
       const options = parseOutput(mcp ? [] : process.argv.slice(3), 'handoff');
-      const request: unknown = parseJson(readFileSync(0, 'utf8'));
+      const request: unknown = readRequest();
       if (!isRecord(request)) throw new Error('Expected a handoff object');
       if (options.summary) {
         if (request.view !== undefined && request.view !== 'summary')
@@ -86,7 +90,7 @@ if (import.meta.main) {
       } else {
         const {manifest, route, selectKnowledge} = await import('./routing.ts');
         if (mode === 'resolve' || mode === 'select') {
-          const input: unknown = parseJson(readFileSync(0, 'utf8'));
+          const input: unknown = readRequest();
           if (mode === 'select')
             process.stdout.write(JSON.stringify(selectKnowledge(input)) + '\n');
           else write(undefined, route(input));
@@ -103,9 +107,9 @@ if (import.meta.main) {
       const bodies = names.map(name => workflowGuide('auto', name));
       process.stdout.write(bodies.join('\n') + '\n');
     } else if (command === 'plan' && mode === undefined) {
-      write(undefined, plan(parseJson(readFileSync(0, 'utf8'))));
+      write(undefined, plan(readRequest()));
     } else if (command === 'mcp-plan' && Number.isSafeInteger(Number(mode))) {
-      const result = plan(parseJson(readFileSync(0, 'utf8')));
+      const result = plan(readRequest());
       process.stdout.write(boundedPlan(result, Number(mode)));
     } else if (
       command === 'guide' &&

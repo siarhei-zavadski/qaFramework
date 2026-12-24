@@ -149,9 +149,14 @@ assert.equal(compact.findings[1].omittedId, true);
 
 // A one-character ID frees enough space for the other ID to fit exactly.
 const conflicts = [
-  {id: 'X'.repeat(99179), input: {plan: 'free'}, expected: 'X'.repeat(100021)},
+  {id: 'X', input: {plan: 'free'}, expected: 'X'.repeat(100021)},
   {id: 'K', input: {plan: 'pro'}, expected: 'basic'},
 ];
+const compactSize = boundedResult(
+  audit({spec: inlineRequest.spec, verify: conflicts}),
+  100000,
+).length;
+conflicts[0].id += 'X'.repeat(100000 - compactSize);
 for (const verify of [conflicts, conflicts.toReversed()]) {
   const report = audit({spec: inlineRequest.spec, verify});
   const text = boundedResult(report, 100000);
