@@ -13,7 +13,13 @@ import {dirname} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {PLUGIN, ours} from './source.mjs';
 import {WINDOWS, isRecord, exec} from './system.mjs';
-import {classifyLink, detectClone, parseJsonc} from './detect.mjs';
+import {canRemoveMarketplace} from './plan-claude.mjs';
+import {
+  classifyLink,
+  detectClaude,
+  detectClone,
+  parseJsonc,
+} from './detect.mjs';
 import {verifyResult} from './verify.mjs';
 
 /** @import {Harness, Options, Env, RunStep, Step, Result} from './types.mjs' */
@@ -104,7 +110,7 @@ function runStep(step, dryRun, env) {
   }
   if (step.kind === 'stop') return false;
   if (step.kind === 'verify') return verify(step, dryRun, env);
-  if (step.kind === 'run') return runCommand(step, dryRun);
+  if (step.kind === 'run') return runCommand(step, dryRun, env);
   print('→', step.harness, describe(step) ?? '');
   if (dryRun) return true;
   if (step.kind === 'remove') {
@@ -171,10 +177,24 @@ function editMcpFile(step) {
 /**
  * @param {RunStep} step
  * @param {boolean} dryRun
+ * @param {Env} env
  */
-function runCommand(step, dryRun) {
+function runCommand(step, dryRun, env) {
   print('→', step.harness, describe(step) ?? '');
   if (dryRun) return true;
+  if (step.recheckMarketplace) {
+    const claude = detectClaude((cmd, args) =>
+      exec(cmd, args, {cwd: step.cwd}),
+    );
+    if (!canRemoveMarketplace({...env, claude})) {
+      print(
+        '✖',
+        'claude',
+        'Cannot confirm an unused marketplace from the expected source. Marketplace kept.',
+      );
+      return false;
+    }
+  }
   const child = exec(step.cmd, step.args, {cwd: step.cwd, timeout: 300_000});
   const result = step.json
     ? parseResult(child.stdout)

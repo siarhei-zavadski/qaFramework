@@ -1,7 +1,9 @@
 /** @fileoverview Choose setup steps from detected state. */
 
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import childProcess, {execFileSync} from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+import {test} from 'node:test';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {
   detectClaude,
@@ -308,6 +310,56 @@ for (const remaining of [
     'claude plugin marketplace remove siarhei-zavadski --json',
   ]);
 }
+test('marketplace cleanup checks the live source and dependents after confirmation', t => {
+  const env = inventory('[]');
+  const steps = cleanup(env);
+  const options = parseArgs(['uninstall', '--claude']);
+  let calls = 0;
+  let removals = 0;
+  let plugins = '[]';
+  let markets = JSON.stringify([ourMarket]);
+  t.mock.method(childProcess, 'spawnSync', (cmd: string, args: string[]) => {
+    calls++;
+    assert.equal(cmd, 'claude');
+    const ok = (stdout: string) => ({status: 0, stdout, stderr: ''});
+    if (args[0] === '--version') return ok('2.1.317');
+    if (args[1] === 'list') return ok(plugins);
+    if (args[2] === 'list') return ok(markets);
+    assert.deepEqual(args, [
+      'plugin',
+      'marketplace',
+      'remove',
+      'siarhei-zavadski',
+      '--json',
+    ]);
+    removals++;
+    return ok(
+      JSON.stringify({command: 'remove', outcome: 'ok', message: 'removed'}),
+    );
+  });
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  syncBuiltinESMExports();
+  assert.ok(runSteps(steps, {...options, dryRun: true}, env));
+  assert.equal(calls, 0);
+  for (plugins of [
+    JSON.stringify([another]),
+    JSON.stringify([userPlugin]),
+    '{',
+  ]) {
+    assert.equal(runSteps(steps, options, env), false);
+  }
+  plugins = '[]';
+  markets = JSON.stringify(foreign.claude.marketplaces);
+  assert.equal(runSteps(steps, options, env), false);
+  assert.equal(removals, 0);
+  markets = JSON.stringify([ourMarket]);
+  assert.ok(runSteps(steps, options, env));
+  assert.equal(removals, 1);
+});
+
 // Another project's local install: update and uninstall leave it alone.
 const elsewhere = {
   ...userPlugin,

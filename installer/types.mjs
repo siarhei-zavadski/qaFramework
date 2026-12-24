@@ -106,7 +106,7 @@
 
 /**
  * @typedef {{kind: 'run', harness: Harness, cmd: string, args: string[],
- *   cwd?: string, json?: boolean}} RunStep
+ *   cwd?: string, json?: boolean, recheckMarketplace?: boolean}} RunStep
  * @typedef {RunStep
  *   | {kind: 'remove', harness: Harness, path: string}
  *   | {kind: 'link', harness: Harness, path: string, target: string}

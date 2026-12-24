@@ -213,15 +213,16 @@ export function planClaudeUninstall(options, env, steps) {
       ),
     );
   } else {
-    steps.push(
-      claudeRun(env, [
+    steps.push({
+      ...claudeRun(env, [
         'plugin',
         'marketplace',
         'remove',
         MARKETPLACE,
         '--json',
       ]),
-    );
+      recheckMarketplace: true,
+    });
   }
 }
 
@@ -274,6 +275,22 @@ function marketplace(env) {
     matchesSource: sameSource({repo, url, path, source}, env.source),
     uncertain: env.claude.marketplaceListFailed || matches.length > 1,
   };
+}
+
+/**
+ * Check again after confirmation and any plugin uninstall. No dependent,
+ * including our own plugin, should still be installed at this point.
+ * @param {Env} env
+ */
+export function canRemoveMarketplace(env) {
+  const {market, uncertain, matchesSource} = marketplace(env);
+  return Boolean(
+    market &&
+    !uncertain &&
+    matchesSource &&
+    !env.claude.pluginListFailed &&
+    !env.claude.plugins.some(p => p.id.endsWith(`@${MARKETPLACE}`)),
+  );
 }
 
 /**
