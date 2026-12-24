@@ -24,10 +24,22 @@ function textResult(text: string, isError: boolean): ToolResult {
   return {content: [{type: 'text', text}], isError};
 }
 
+/** Check file tool inputs before path resolution or CLI argument conversion. */
+function flagError(flags: Record<string, unknown>): string {
+  for (const [flag, value] of Object.entries(flags)) {
+    if (flag === 'debug') {
+      if (typeof value !== 'boolean') return 'debug must be a boolean';
+    } else if (typeof value !== 'string' && !Number.isFinite(value)) {
+      return `${flag} must be a string or number`;
+    }
+  }
+  return '';
+}
+
 /** `--flag=value` keeps a value that starts with `--` from becoming a flag. */
 function toArgv(flags: Record<string, unknown>): string[] {
   return Object.entries(flags).flatMap(([flag, value]) => {
-    if (value === false || value === undefined) return [];
+    if (value === false) return [];
     if (value === true) return [`--${flag}`];
     return [`--${flag}=${String(value)}`];
   });
@@ -187,8 +199,8 @@ export function callTool(params: Record<string, unknown>): ToolResult {
   if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd)) {
     return textResult('error: cwd must be an existing absolute path', true);
   }
-  const confined = pathError(flags, cwd);
-  if (confined) return textResult(`error: ${confined}`, true);
+  const error = flagError(flags) || pathError(flags, cwd);
+  if (error) return textResult(`error: ${error}`, true);
   // ponytail: one node process per call (~50 ms) keeps the CLI's exit codes
   // and messages; import the modules directly if latency ever matters.
   const child = spawnSync(

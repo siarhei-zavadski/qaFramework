@@ -3,8 +3,43 @@
  * rows so that every rule is exercised at least once.
  */
 
-import {partitionOf, type Rule, type Spec} from '../model/spec.ts';
+import {
+  partitionOf,
+  type Field,
+  type Partition,
+  type Rule,
+  type Spec,
+} from '../model/spec.ts';
 import type {Value, Row, Domains, Confidence} from '../model/values.ts';
+
+/** Index set values and resolve each distinct range value once per operation. */
+export function indexPartitions(spec: Spec): typeof partitionOf {
+  const index = new Map(
+    spec.fields.map(field => {
+      const byValue = new Map<Value, Partition | undefined>();
+      const ranges: Field = {...field, partitions: []};
+      // Spec validation ensures that ranges and explicit sets are disjoint.
+      for (const partition of field.partitions) {
+        if (partition.values) {
+          for (const value of partition.values) byValue.set(value, partition);
+        } else {
+          ranges.partitions.push(partition);
+        }
+      }
+      return [field, {byValue, ranges}];
+    }),
+  );
+  return (field, value) => {
+    const column = index.get(field);
+    if (!column) return partitionOf(field, value);
+    const {byValue, ranges} = column;
+    if (ranges.partitions.length && !byValue.has(value)) {
+      byValue.set(value, partitionOf(ranges, value));
+    }
+    return byValue.get(value);
+  };
+}
+
 /**
  * Whether the row matches the rule; undefined when no named value rules it
  * out but one is in no valid partition (an off-step number, a `-` cell).
@@ -13,13 +48,14 @@ function ruleMatch(
   spec: Spec,
   rule: Pick<Rule, 'when'>,
   row: Partial<Row>,
+  resolve = partitionOf,
 ): boolean | undefined {
   let decided = true;
   for (const [name, labels] of Object.entries(rule.when)) {
     const field = spec.fields.find(f => f.name === name);
     const value = row[name];
     const partition =
-      field && value !== undefined ? partitionOf(field, value) : undefined;
+      field && value !== undefined ? resolve(field, value) : undefined;
     if (!partition?.valid) decided = false;
     else if (!labels.includes(partition.label)) return false;
   }
@@ -44,8 +80,17 @@ export function isExcluded(spec: Spec, row: Partial<Row>): boolean {
  * when a value the row's rule depends on is in no valid partition.
  */
 export function matchRule(spec: Spec, row: Row): Rule | undefined {
+  return matchRuleWithLookup(spec, row, partitionOf);
+}
+
+/** Batch operations can reuse their partition lookup across rows. */
+export function matchRuleWithLookup(
+  spec: Spec,
+  row: Row,
+  resolve: typeof partitionOf,
+): Rule | undefined {
   for (const rule of spec.rules) {
-    const match = ruleMatch(spec, rule, row);
+    const match = ruleMatch(spec, rule, row, resolve);
     if (match !== false) return match ? rule : undefined;
   }
   return undefined;
@@ -88,9 +133,11 @@ export function uncoveredRules(spec: Spec, rows: Row[]): Rule[] {
 /** Only the first matching rule earns coverage for each row. */
 export function matchedRules(spec: Spec, rows: Row[]): Set<Rule> {
   const hit = new Set<Rule>();
+  if (!spec.rules.length) return hit;
+  const resolve = indexPartitions(spec);
   for (const row of rows) {
     if (hit.size === spec.rules.length) break;
-    const rule = matchRule(spec, row);
+    const rule = matchRuleWithLookup(spec, row, resolve);
     if (rule) hit.add(rule);
   }
   return hit;
@@ -116,42 +163,56 @@ export function partitionSamples(
   return [...byLabel.values()];
 }
 
-/**
- * Returns `row` when no rule before `rule` and no exclude matches it; otherwise a copy whose
- * fields that only earlier rules mention, or that `rule` allows several
- * labels for (except `fixed`), are reassigned so none matches, or undefined
- * when no assignment does.
- */
+/** Fields that can change a match without breaking the rule's conditions. */
+function freeColumns(spec: Spec, domains: Domains, rule: Rule): string[] {
+  const names = new Set<string>();
+  for (const earlier of spec.rules) {
+    if (earlier === rule) break;
+    for (const name of Object.keys(earlier.when)) names.add(name);
+  }
+  for (const when of spec.exclude) {
+    for (const name of Object.keys(when)) names.add(name);
+  }
+  return [...names].filter(
+    name =>
+      domains[name]?.length > 1 &&
+      (!(name in rule.when) || rule.when[name].length > 1),
+  );
+}
+
+/** A witness must escape earlier rules. A moved probe only needs to be legal. */
 function escapeEarlierRules(
   spec: Spec,
   domains: Domains,
   rule: Rule,
   row: Row,
-  fixed?: string,
+  free: string[],
+  resolve: typeof partitionOf,
+  allowCapture = false,
 ): Row | undefined {
   // ponytail: exhaustive search over one sample per partition of the fields
   // earlier rules mention, run per rule and per captured moved row;
   // exponential in that field count, fine for real decision tables (a handful
   // of conditions), use a SAT solver if tables get huge.
-  const earlier: Pick<Rule, 'when'>[] = [
-    ...spec.rules.slice(0, spec.rules.indexOf(rule)),
-    ...spec.exclude.map(when => ({when})),
-  ];
-  const captured = (target: Row) =>
-    earlier.some(earlierRule => matches(spec, earlierRule, target));
-  if (!captured(row)) return row;
-  const free = [...new Set(earlier.flatMap(r => Object.keys(r.when)))].filter(
-    name =>
-      name in domains &&
-      name !== fixed &&
-      (!(name in rule.when) || rule.when[name].length > 1),
-  );
+  const earlier = spec.rules.slice(0, spec.rules.indexOf(rule));
+  let fallback: Row | undefined;
+  const escapes = (target: Row) => {
+    if (isExcluded(spec, target)) return false;
+    if (!earlier.some(prior => ruleMatch(spec, prior, target, resolve)))
+      return true;
+    // Keep the first legal probe in case every assignment is captured.
+    // The search reuses its candidate, so save a copy before backtracking.
+    if (allowCapture) fallback ??= {...target};
+    return false;
+  };
+  if (escapes(row)) return row;
+  if (!free.length) return fallback;
   const samples = free.map(name =>
     partitionSamples(spec, domains, name, rule.when[name]),
   );
   const candidate = {...row};
   const search = (depth: number): boolean => {
-    if (depth === free.length) return !captured(candidate);
+    if (depth === free.length) return escapes(candidate);
     const name = free[depth];
     for (const value of samples[depth]) {
       candidate[name] = value;
@@ -159,7 +220,7 @@ function escapeEarlierRules(
     }
     return false;
   };
-  return search(0) ? candidate : undefined;
+  return search(0) ? candidate : fallback;
 }
 
 /**
@@ -167,7 +228,12 @@ function escapeEarlierRules(
  * the required partition; fields that only earlier rules mention are searched
  * so that no earlier rule matches.
  */
-function rowForRule(spec: Spec, domains: Domains, rule: Rule): Row {
+function rowForRule(
+  spec: Spec,
+  domains: Domains,
+  rule: Rule,
+  resolve: typeof partitionOf,
+) {
   const index = spec.rules.indexOf(rule);
   for (const name of Object.keys(rule.when)) {
     if (!(name in domains)) {
@@ -179,7 +245,7 @@ function rowForRule(spec: Spec, domains: Domains, rule: Rule): Row {
     const labels = rule.when[name];
     const field = spec.fields.find(f => f.name === name);
     const fit = values.find(v => {
-      const label = field && partitionOf(field, v)?.label;
+      const label = field && resolve(field, v)?.label;
       return !labels || (label !== undefined && labels.includes(label));
     });
     if (fit === undefined) {
@@ -189,13 +255,21 @@ function rowForRule(spec: Spec, domains: Domains, rule: Rule): Row {
     }
     row[name] = fit;
   }
-  const firstMatch = escapeEarlierRules(spec, domains, rule, row);
+  const free = freeColumns(spec, domains, rule);
+  const firstMatch = escapeEarlierRules(
+    spec,
+    domains,
+    rule,
+    row,
+    free,
+    resolve,
+  );
   if (!firstMatch) {
     throw new Error(
       `rule ${index + 1} (${rule.expected}) can never match: earlier rules or excludes cover it`,
     );
   }
-  return firstMatch;
+  return {base: firstMatch, free};
 }
 
 /**
@@ -203,7 +277,9 @@ function rowForRule(spec: Spec, domains: Domains, rule: Rule): Row {
  * Generation performs the same check as it obtains each rule's witness.
  */
 export function validateRules(spec: Spec, domains: Domains): void {
-  for (const rule of spec.rules) rowForRule(spec, domains, rule);
+  if (!spec.rules.length) return;
+  const resolve = indexPartitions(spec);
+  for (const rule of spec.rules) rowForRule(spec, domains, rule, resolve);
 }
 
 /**
@@ -217,8 +293,10 @@ export function validateRules(spec: Spec, domains: Domains): void {
  */
 export function rowsForRules(spec: Spec, domains: Domains, rows: Row[]): Row[] {
   if (!spec.rules.length) return [];
+  const resolve = indexPartitions(spec);
   const seen = new Set<string>();
   for (const row of rows) seen.add(JSON.stringify(row));
+  const varied = new Set<string>();
   const extra: Row[] = [];
   const add = (row: Row) => {
     const key = JSON.stringify(row);
@@ -227,13 +305,25 @@ export function rowsForRules(spec: Spec, domains: Domains, rows: Row[]): Row[] {
     extra.push(row);
   };
   for (const rule of spec.rules) {
-    const base = rowForRule(spec, domains, rule);
+    const {base, free} = rowForRule(spec, domains, rule, resolve);
     add(base);
     for (const name of Object.keys(rule.when)) {
+      if (domains[name].length < 2) continue;
+      const other = free.filter(column => column !== name);
+      if (!other.length) {
+        // The other values fully determine this set of probes. Once covered,
+        // later rules with the same fixed values cannot add a different row.
+        const fixed = JSON.stringify({...base, [name]: undefined});
+        if (varied.has(fixed)) continue;
+        varied.add(fixed);
+      }
       for (const value of domains[name]) {
         if (value === base[name]) continue;
         const moved = {...base, [name]: value};
-        add(escapeEarlierRules(spec, domains, rule, moved, name) ?? moved);
+        const probe = other.length
+          ? escapeEarlierRules(spec, domains, rule, moved, other, resolve, true)
+          : moved;
+        if (probe) add(probe);
       }
     }
   }

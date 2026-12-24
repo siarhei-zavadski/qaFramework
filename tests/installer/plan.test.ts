@@ -457,13 +457,56 @@ const oursCopy = {
 };
 const mixed = {
   ...github,
-  cursor: {...cursorEnv(copyDir), plugin: foreignPlugin, copy: oursCopy},
+  cursor: {
+    ...cursorEnv(copyDir),
+    plugin: foreignPlugin,
+    copy: oursCopy,
+    links: links(copyDir, 'ours'),
+  },
 };
-assert.equal(stops(plan(['update', '--cursor'], mixed)), 0);
-assert.deepEqual(runs(plan(['update', '--cursor'], mixed)), [
+const mixedUpdate = planSteps(update, mixed);
+assert.equal(stops(mixedUpdate), 0);
+assert.deepEqual(runs(mixedUpdate), [
   'git fetch --quiet origin',
   'git merge --ff-only --quiet --no-overwrite-ignore @{upstream}',
 ]);
+assert.deepEqual(edits(mixedUpdate), [
+  `mcp /usr/bin/node ${join(copyDir, 'src', 'mcp.ts')}`,
+]);
+assert.ok(mixedUpdate.some(s => s.kind === 'verify' && s.mode === 'config'));
+
+// A clone alone is not consent to reconnect a removed config.
+const disconnected = {...cursorEnv(copyDir), copy: oursCopy};
+const conflict = {
+  ...disconnected,
+  links: [links(copyDir, 'foreign')[0], links(copyDir)[1]],
+};
+for (const cursor of [disconnected, conflict]) {
+  const skipped = planSteps(update, {...github, cursor});
+  assert.deepEqual(kinds(skipped), ['skip', 'note']);
+  assert.match(texts(skipped), /no managed links or MCP entry/);
+}
+const blocked = planSteps(update, {
+  ...github,
+  cursor: {...conflict, mcpState: 'ours'},
+});
+assert.deepEqual(kinds(blocked), ['stop']);
+assert.match(texts(blocked), /skills\/qa already exists/);
+
+// An independent plugin still updates when the config clone is disconnected.
+const pluginOnly = planSteps(update, {
+  ...github,
+  cursor: {...conflict, plugin: {...oursCopy, path: pluginDir}},
+});
+assert.deepEqual(
+  pluginOnly.filter(s => s.kind === 'run').map(s => s.cwd),
+  [pluginDir, pluginDir],
+);
+assert.deepEqual(edits(pluginOnly), []);
+assert.deepEqual(
+  pluginOnly.filter(s => s.kind === 'verify').map(s => s.mode),
+  ['plugin'],
+);
 const wrongCopy = {
   ...github,
   cursor: {

@@ -1,10 +1,15 @@
 /** @fileoverview Audit mapped cases without adding generated ones. */
 
-import {parseSpec, partitionOf, type Rule} from '../model/spec.ts';
+import {parseSpec, type Rule} from '../model/spec.ts';
 import {isRecord, isValue, isRow, type Row} from '../model/values.ts';
 import {paramsFromSpec, validDomains} from '../design/inputs.ts';
 import {validateAuditModel} from '../design/generate.ts';
-import {isExcluded, matchRule, ruleOutcome} from '../design/rules.ts';
+import {
+  indexPartitions,
+  isExcluded,
+  matchRuleWithLookup,
+  ruleOutcome,
+} from '../design/rules.ts';
 import {applyEvidence, measure, type Finding} from './coverage.ts';
 
 /** Audit only mapped tracker cases. Never generate replacements or infer a run. */
@@ -25,6 +30,7 @@ export function audit(
   const params = paramsFromSpec(spec);
   const domains = validDomains(params);
   validateAuditModel(spec, domains, params);
+  const resolve = indexPartitions(spec);
   const hit = new Set<Rule>();
   const asserted = new Set<Rule>();
   const samples = new Map(
@@ -61,7 +67,7 @@ export function audit(
     const invalid = spec.fields.find(
       field =>
         !Object.hasOwn(input, field.name) ||
-        !partitionOf(field, input[field.name])?.valid,
+        !resolve(field, input[field.name])?.valid,
     );
     if (invalid || isExcluded(spec, input)) {
       const reason = invalid
@@ -85,7 +91,7 @@ export function audit(
         message: `No exact tuple sample for ${other.join(', ')}. Rule coverage still applies.`,
       });
     }
-    const rule = matchRule(spec, input);
+    const rule = matchRuleWithLookup(spec, input, resolve);
     if (rule) hit.add(rule);
     if (rule?.claimIds) trace.push({id, claimIds: rule.claimIds});
     // A non-sample input can expose a formula error even without an assertion.

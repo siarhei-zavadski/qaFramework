@@ -59,3 +59,16 @@ assert.throws(
   /duplicate ID/,
 );
 assert.throws(() => score([{...trial, results: [{id: 'bad'}]}]), /unknown ID/);
+
+function contextTotal(...counts: Array<number | null>) {
+  const results = counts.map((contextChars, i) => ({
+    ...annotated[i],
+    contextChars,
+  }));
+  return score([{...trial, results}])[0].totals.contextChars;
+}
+
+const limit = Number.MAX_SAFE_INTEGER;
+assert.equal(contextTotal(limit - 1, 1), limit);
+assert.throws(() => contextTotal(limit, 1), /unsafe contextChars total/);
+assert.equal(contextTotal(limit, 1, null), null);

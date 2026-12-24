@@ -67,6 +67,7 @@ function snapshotValue(
 function changedValues(
   cases: Case[],
   systemCases: {input: Record<string, unknown>}[],
+  base?: Row,
 ): string[] {
   interface ChangeSummary {
     count: number;
@@ -78,7 +79,8 @@ function changedValues(
     const system = systemCases[index].input;
     for (const [name, value] of Object.entries(testCase.input)) {
       if (!Object.hasOwn(system, name) || system[name] === value) continue;
-      if (testCase.fault?.startsWith(`${name}: `)) {
+      // Only the faulty field differs from the base in a generated negative.
+      if (!testCase.valid && base && value !== base[name]) {
         warnings.push(
           `warning: ${testCase.id}: toInput changes the faulty value ${name} from ${JSON.stringify(value)} to ${JSON.stringify(system[name])}`,
         );
@@ -157,5 +159,5 @@ export async function adaptCases(adapter: string, cases: Case[], base?: Row) {
     }
   }
 
-  return {systemCases, warnings: changedValues(cases, systemCases)};
+  return {systemCases, warnings: changedValues(cases, systemCases, base)};
 }

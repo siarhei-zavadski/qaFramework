@@ -19,12 +19,12 @@ def cli_tests():
     example = (SKILL / "references/budget.md").read_text().split("```json")[1].split("```")[0]
     data = json.loads(example)
 
-    def invoke(payload, code):
+    def invoke(payload, code, error="Invalid input"):
         result = subprocess.run([sys.executable, str(SCRIPT)], input=payload,
                                 text=True, capture_output=True, check=False)
         assert result.returncode == code, (result.stderr, result.stdout)
         if code == 1:
-            assert "Invalid input" in result.stderr and not result.stdout
+            assert error in result.stderr and not result.stdout, result.stderr
         else:
             return json.loads(result.stdout)
 
@@ -32,8 +32,12 @@ def cli_tests():
     assert out["selected"] == ["core", "short", "names"] and out["cost"] == 96
     assert invoke(json.dumps(dict(data, budget=60)), 0)["selected"] == ["core"]
     assert invoke(json.dumps(dict(data, budget=59)), 2)["shortfall"] == 1
-    invoke(example.replace('"required": true', '"required": true,"required": false'), 1)
-    invoke(example.replace('"budget": 100', '"budget": 0,"budget": 100'), 1)
+    # Keep duplicate keys in raw JSON, independent of the example's formatting.
+    invoke('{"budget":1,"unit":"words","weights":{"basic":1},"blocks":['
+           '{"id":"core","cost":1,"covers":["basic"],"required":true,"required":false}]}',
+           1, "Invalid input: duplicate JSON key: 'required'")
+    invoke('{"budget":0,"budget":1,"unit":"words","weights":{},"blocks":[]}',
+           1, "Invalid input: duplicate JSON key: 'budget'")
     invoke(json.dumps(dict(data, budget=True)), 1)
     invoke(json.dumps(dict(data, weights={})), 1)
 

@@ -33,16 +33,15 @@ export const inputOptions = {
 
 type SpecFlags = Partial<Record<keyof typeof inputOptions, string>>;
 
-/** Parses a comma-separated CLI list, keeping numbers, booleans and null typed. */
+/** An empty flag means an empty list. Empty cells within a list are strings. */
 function parseList(list: string): Value[] {
-  return list
-    .split(',')
-    .filter(Boolean)
-    .map(item => {
-      if (item === 'null') return null;
-      if (item === 'true' || item === 'false') return item === 'true';
-      return String(Number(item)) === item ? Number(item) : item;
-    });
+  if (list === '') return [];
+  return list.split(',').map(item => {
+    if (item === 'null') return null;
+    if (item === 'true' || item === 'false') return item === 'true';
+    const number = Number(item);
+    return Number.isFinite(number) && String(number) === item ? number : item;
+  });
 }
 
 /** Keep decimal flag forms such as +.5 while checking for rounding. */

@@ -349,19 +349,24 @@ function focusOrder(
 ) {
   // Give prerequisites the priority of their most urgent consumer. Sequence
   // is already topological, so a stable sort keeps prerequisites first on ties.
-  const pending = entries.filter(e => e.changed || e.status !== 'verified');
-  const rank = new Map(pending.map((entry, index) => [entry.id, index]));
+  const rank = new Map(
+    entries
+      .filter(e => e.changed || e.status !== 'verified')
+      .map((entry, index) => [entry.id, index]),
+  );
+  // Unchanged verified claims relay priority but stay out of the focus list.
+  const pending = new Set(rank.keys());
   for (const claim of sequence.toReversed()) {
     const priority = rank.get(claim.id);
     if (priority === undefined) continue;
     for (const id of claim.dependsOn) {
       const current = rank.get(id);
-      if (current !== undefined && current > priority) rank.set(id, priority);
+      if (current === undefined || current > priority) rank.set(id, priority);
     }
   }
   const focus = sequence.flatMap(({id}) => {
     const priority = rank.get(id);
-    return priority === undefined ? [] : [{id, priority}];
+    return priority === undefined || !pending.has(id) ? [] : [{id, priority}];
   });
   return focus.sort((a, b) => a.priority - b.priority).map(entry => entry.id);
 }

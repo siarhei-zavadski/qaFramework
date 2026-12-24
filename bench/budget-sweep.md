@@ -48,14 +48,19 @@ All four versions passed 96 tests after repairs. Twelve CLI fixture comparisons 
 
 ## Replay
 
-Run `python3 bench/replay_sweep.py` from the repository.
-Add `--inputs` to print the three selector requests.
-Add `--tokenizer /path/to/js-tiktoken` to count the installed files again.
-For the earlier per-file results, use `python3 bench/replay_instructions.py` in a full clone.
+Run `python3 bench/replay_sweep.py` from the root of a full clone.
+The script uses `git show` to read the selected draft at commit `ad63ed22f512a4b1adbe01e4742a96eebcf94c58`.
+It verifies the 23 file hashes and six reference checks without a change to the working tree.
+
+- Add `--inputs` to print the three selector requests as JSON Lines.
+- Add `--tokenizer /path/to/js-tiktoken` to count tokens again with `js-tiktoken@1.0.21`.
+- Add `--working-tree` to verify local files against the same records. This check fails if the instructions differ.
+
+For the earlier per-file results, run `python3 bench/replay_instructions.py`.
 
 Each draft is one alternative. No two fit together.
 Each correct decision has estimated weight 5. Each reference check has weight 1.
 Require all checks and at least the main decision and quality scores.
 The exact search breaks ties by lower cost. Any positive weights give the same qualifying draft here.
 The replay uses frozen counts and assessments for discarded drafts.
-It verifies the installed text against recorded hashes and probes. It does not regenerate model answers.
+It does not regenerate model answers.

@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {analyzeBoundaries} from '../../src/bva.ts';
 import {analyzePartitions} from '../../src/ep.ts';
-import {parseSpec} from '../../src/spec.ts';
+import {loadSpec, parseSpec} from '../../src/spec.ts';
 import {cli, tempDir} from '../helpers.ts';
 
 const dir = tempDir('qaf-verify-');
@@ -16,6 +16,41 @@ function verify(spec: object, rows: object) {
   writeFileSync(suite, JSON.stringify(rows));
   return cli('pairwise', '--spec', model, '--verify', suite);
 }
+
+test('an empty cell in --values counts toward coverage', () => {
+  const suite = join(dir, 'empty-cell.json');
+  writeFileSync(suite, JSON.stringify([{x: 'a'}, {x: 'b'}]));
+  const result = cli(
+    'pairwise',
+    '--name',
+    'x',
+    '--values=a,,b',
+    '--verify',
+    suite,
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /1-tuples covered: 2\/3/);
+});
+
+test('CLI lists preserve empty cells and nonnumeric strings in either flag', () => {
+  const field = {name: 'x', type: 'enum'};
+  for (const cells of [
+    ['', 'a'],
+    ['a', ''],
+    ['NaN', '', 'Infinity', '-Infinity'],
+  ]) {
+    const list = cells.join(',');
+    assert.deepEqual(
+      loadSpec({name: 'x', values: list, invalid: ''}),
+      parseSpec({fields: [{...field, values: cells, invalid: []}]}),
+    );
+    assert.deepEqual(
+      loadSpec({name: 'x', values: 'b', invalid: list}),
+      parseSpec({fields: [{...field, values: ['b'], invalid: cells}]}),
+    );
+  }
+  assert.throws(() => loadSpec({name: 'x', values: ''}), /non-empty array/);
+});
 
 const valid = {plan: 'free', country: 'DE', currency: 'EUR'};
 const model = {

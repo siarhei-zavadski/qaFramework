@@ -321,6 +321,11 @@ node src/bva.ts --name price --min 0.01 --max 999.99 --step 0.01
 
 See the [spec format](.cursor/skills/qa/references/design.md) and the [QA workflow](.cursor/skills/qa/SKILL.md).
 
+For nonempty `--values` and `--invalid` lists, each empty cell represents an empty string, even at either end.
+For example, `--values=a,,b` gives `["a","","b"]`.
+Use `--invalid=` for an empty list. The CLI rejects `--values=` because an enum needs at least one value.
+For a list with only one empty string, use `[""]` in a JSON spec with `--spec`.
+
 If you edit EP or BVA samples, supply the current `--spec` with both files.
 Each value must belong to its stated partition and have the correct `valid` flag.
 In `--verify`, a declared invalid `"-"` makes the row invalid. Only an undeclared `"-"` acts as a wildcard.
@@ -342,7 +347,7 @@ If the next invalid boundary cannot fit the numeric scale, use `autoInvalid: fal
 ## Install in other projects
 
 The repo is a Claude Code and Cursor plugin. It has one `qa` skill, three subagents and the `qa-framework` MCP server. The server has the `qa` prompt and seven tools.
-Use `qa_workflow`, `qa_plan` and `qa_check` for inline work. For local files, use `bva`, `ep` and `pairwise`.
+Use `qa_workflow`, `qa_plan`, `qa_check` and `qa_handoff` for inline work. For local files, use `bva`, `ep` and `pairwise`.
 
 The MCP server runs the CLI in your project. The plugin needs Node 22.18 or
 later and `git` on `PATH`. It does not need `npm ci`.
@@ -352,11 +357,12 @@ npx github:siarhei-zavadski/qaFramework
 ```
 
 The installer asks if you want to install for Claude Code, Cursor or both.
-It runs the steps below and checks that the MCP server answers. Other
-commands: `update`, `uninstall` and `doctor`. With `doctor`, `--smoke` adds
-one real Claude Code prompt. Flags: `--claude`, `--cursor`,
-`--scope user|local|project`, `--cursor-mode config|plugin`, `--yes`,
-`--dry-run`.
+It runs the steps below and checks that the MCP server answers.
+Other commands are `update`, `uninstall` and `doctor`.
+The installer accepts `--claude`, `--cursor`, `--scope user|local|project`, `--cursor-mode config|plugin`, `--yes` and `--dry-run`.
+
+Use `doctor --dry-run` to preview the checks. The installer makes no external calls or changes, even with `--smoke`.
+Without `--dry-run`, `doctor --smoke` can send one real Claude Code prompt. Charges can apply.
 
 In the Claude Code plugin, use `qa-framework:qa`. For Cursor links, use `npx github:siarhei-zavadski/qaFramework update --cursor`.
 The installer leaves unrelated skills in place.
@@ -442,10 +448,13 @@ config of Cursor by default:
 - It links the skill into `~/.cursor/skills/` and the subagents into
   `~/.cursor/agents/`.
 
-A conflicting skill path stops installation or update before migration. Cleanup of old links follows checks of the runtime files, skill and MCP.
+If a skill path conflicts during installation or update, the installer stops before migration.
+The installer checks the runtime files, skill and MCP before it removes old links.
 The installer tests both inline workers with synthetic data.
-The links point to a clone in `~/.cursor/qa-framework`. The `update` command
-fetches changes from `origin`. The update stops if a tracked file would replace an ignored file.
+
+The links point to a clone in `~/.cursor/qa-framework`.
+If the clone has neither a managed MCP entry nor managed links, `update` skips the clone.
+Otherwise, `update` fetches changes from `origin`. The update stops if a tracked file would replace an ignored file.
 
 Before `uninstall`, back up local work. The installer keeps a clone with ignored files, local changes, unpublished commits, stashes or linked worktrees.
 Git checks use local references to the remote branches.
@@ -472,7 +481,7 @@ npm run setup    # install from this checkout instead of GitHub
 
 Test groups are `design`, `qa`, `cli`, `mcp`, `installer` and `contracts`.
 You can select several groups with one command, for example `npm test -- qa mcp`.
-See [the module layout and design rules](AGENTS.md#layout) before you add a technique or a tool.
+See the [project layout](docs/project-layout.md) and [design rules](AGENTS.md#design-rules) before you add a technique or a tool.
 
 If you install from the checkout, Claude Code loads the plugin in place, and
 the Cursor links point to the checkout. Your changes apply after

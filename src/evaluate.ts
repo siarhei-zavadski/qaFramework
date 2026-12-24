@@ -104,10 +104,15 @@ function compare(
   };
 }
 
-function sum(values: Array<number | null>) {
-  return values.some(v => v === null)
-    ? null
-    : values.reduce<number>((total, v) => total + (v ?? 0), 0);
+function sum(field: string, values: Array<number | null>) {
+  let total = 0;
+  for (const value of values) {
+    if (value === null) return null;
+    total += value;
+  }
+  if (!Number.isSafeInteger(total))
+    throw new Error(`eval: unsafe ${field} total`);
+  return total;
 }
 
 /** Keep counts on a common task set. An omitted answer fails the run. */
@@ -144,12 +149,22 @@ export function score(input: unknown) {
       missedTechniques: details.flatMap(d => d.missedTechniques).length,
       wrongVerdicts: details.filter(d => d.decision !== d.expected).length,
       violations: details.flatMap(d => d.violations).length,
-      calls: sum(details.map(d => d.calls)),
+      calls: sum(
+        'calls',
+        details.map(d => d.calls),
+      ),
       unnecessaryCalls: sum(
+        'unnecessaryCalls',
         details.map(d => d.unnecessaryCalls?.length ?? null),
       ),
-      repeatedReads: sum(details.map(d => d.repeatedReads)),
-      contextChars: sum(details.map(d => d.contextChars)),
+      repeatedReads: sum(
+        'repeatedReads',
+        details.map(d => d.repeatedReads),
+      ),
+      contextChars: sum(
+        'contextChars',
+        details.map(d => d.contextChars),
+      ),
     };
     return {
       model: text(entry.model),

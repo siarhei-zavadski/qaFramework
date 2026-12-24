@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {readiness} from '../../src/qa/dependencies.ts';
+import {ordered, readiness} from '../../src/qa/dependencies.ts';
 import {boundedHandoff, handoff} from '../../src/qa/handoff.ts';
 import {plan} from '../../src/qa/plan.ts';
 
@@ -12,6 +12,43 @@ const claims = [
   {id: 'A', dependsOn: [], confidence: 'confirmed'},
   {id: 'D', dependsOn: [], confidence: 'confirmed'},
 ];
+
+test('ordering keeps input order within each dependency pass', () => {
+  const input = [
+    {id: 'X', dependsOn: ['E']},
+    {id: 'B', dependsOn: ['A']},
+    {id: 'A', dependsOn: []},
+    {id: 'C', dependsOn: ['A']},
+    {id: 'D', dependsOn: []},
+    {id: 'E', dependsOn: ['B', 'C']},
+    {id: 'F', dependsOn: ['D']},
+    {id: 'G', dependsOn: ['E']},
+  ];
+  const sequence = ordered(new Map(input.map(claim => [claim.id, claim])));
+  assert.deepEqual(
+    sequence.map(claim => claim.id),
+    ['A', 'C', 'D', 'F', 'B', 'E', 'G', 'X'],
+  );
+});
+
+test('a reversed chain needs only a linear number of dependency reads', () => {
+  const length = 4000;
+  let reads = 0;
+  const chain = Array.from({length}, (_, index) => {
+    const dependsOn = index ? [String(index - 1)] : [];
+    return {
+      id: String(index),
+      get dependsOn() {
+        reads++;
+        return dependsOn;
+      },
+    };
+  });
+  const reversed = new Map(chain.toReversed().map(claim => [claim.id, claim]));
+  const sequence = ordered(reversed);
+  assert.ok(reads <= 3 * length, `${reads} dependency reads`);
+  assert.deepEqual(sequence, chain);
+});
 
 test('one unsupported prerequisite blocks only its descendants', () => {
   assert.deepEqual(

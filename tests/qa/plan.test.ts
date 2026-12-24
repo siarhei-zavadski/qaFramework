@@ -229,3 +229,39 @@ assert.deepEqual(
   }).focus,
   ['C1', 'M', 'C2', 'C3'],
 );
+
+function reviewedChain(claims: (typeof countClaim)[]) {
+  const observations: typeof results = [];
+  const challenges: (typeof challenge)[] = [];
+  const request = {...inventory, claims, results: observations, challenges};
+  for (const {id} of claims) {
+    const check = assess(request).entries.find(c => c.id === id)?.checks[0];
+    assert.ok(check);
+    observations.push({...results[0], id: check.id, key: check.key});
+    const observed = assess(request).entries.find(c => c.id === id);
+    assert.ok(observed);
+    challenges.push({...challenge, id, key: observed.reviewKey});
+  }
+  return request;
+}
+
+// Restoring C2 reuses its unchanged fingerprint, but C3 still needs C1 first.
+const pair = [prerequisite, {...downstream, risk: 'low'}];
+const original = assess(reviewedChain(pair));
+const amended = assess({
+  ...inventory,
+  claims: [{...prerequisite, source: 'amended'}],
+  previous: original.snapshot,
+});
+const urgent = {
+  ...countClaim,
+  id: 'C3',
+  dependsOn: ['C2'],
+  checks: [{...countCheck, id: 'C3-count'}],
+};
+const restored = assess({
+  ...reviewedChain([...pair, urgent]),
+  previous: amended.snapshot,
+});
+assert.equal(restored.verdict, 'pass');
+assert.deepEqual(restored.focus, ['C1', 'C3']);

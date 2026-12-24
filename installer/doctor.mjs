@@ -25,11 +25,48 @@ import {TOOLS, probe, handshake} from './verify.mjs';
 /** @import {Harness, Options, ClaudePlugin, Clone, Env, Result, Check} from './types.mjs' */
 
 const MIN_AGENT = '2026.08.11';
+
+/**
+ * Describe the selected checks without detecting hosts or starting workers.
+ * @param {Options} options
+ */
+export function previewDoctor(options) {
+  const both = !options.claude && !options.cursor;
+  console.log('Dry run. No checks or prompts will run.');
+  console.log('→ Check Node');
+  if (options.claude || both) {
+    console.log(
+      options.cliOnly
+        ? '→ Verify Claude Code CLI-only files and runtime'
+        : '→ Check Claude Code files and verify the CLI or plugin MCP server',
+    );
+    if (options.smoke) {
+      if (WINDOWS || options.cliOnly)
+        console.log('· Claude Code smoke check unavailable');
+      else
+        console.log(
+          '→ Send one smoke prompt if a user-scope plugin is installed',
+        );
+    }
+  }
+  if (options.cursor || both) {
+    console.log(
+      options.cliOnly
+        ? '→ Verify Cursor CLI-only files and runtime'
+        : '→ Check Cursor configuration, links, plugins and runtime',
+    );
+  }
+}
+
 /**
  * @param {Options} options
  * @param {Env} env
  */
 export function doctor(options, env) {
+  if (options.dryRun) {
+    previewDoctor(options);
+    return true;
+  }
   /** @type {Check[]} */
   const checks = [
     {status: 'ok', harness: 'node', text: `Node ${process.versions.node}`},
