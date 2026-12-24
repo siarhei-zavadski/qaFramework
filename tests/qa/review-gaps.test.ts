@@ -294,14 +294,15 @@ for (const confidence of ['confirmed', 'conflicting']) {
   );
 }
 
-test('a later match cannot hide a conflict on the middle attempt', () => {
+function reviewWithMiddleAudit(middle: object[]) {
   const send = prepare(true);
-  for (const [index, expected] of ['basic', 'premium', 'basic'].entries()) {
+  const clean = [verify[0], {...verify[1], expected: 'basic'}];
+  for (const [index, cases] of [clean, middle, clean].entries()) {
     if (index) {
       send('gaps', {retry: 'Recheck the supplied assertion'});
       strategy(send);
     }
-    send('audit', {spec, verify: [verify[0], {...verify[1], expected}]});
+    send('audit', {spec, verify: cases});
     const generated = send('generate', {});
     assert.ok('result' in generated && isRecord(generated.result));
     const {suiteId, snapshotId} = generated.result;
@@ -315,8 +316,29 @@ test('a later match cannot hide a conflict on the middle attempt', () => {
   }
   const {summary, remaining} = finish(send);
   assert.equal(summary.originalAudit?.conflicts, 0);
+  assert.equal(summary.originalAudit?.unresolved, 0);
+  assert.equal(summary.latestAudit, undefined);
   assert.equal(summary.execution?.matched, 2);
-  assert.deepEqual(remaining, ['Review conflicts from earlier audits']);
+  return remaining;
+}
+
+test('a later match cannot hide a conflict on the middle attempt', () => {
+  assert.deepEqual(reviewWithMiddleAudit(verify), [
+    'Review conflicts from earlier audits',
+  ]);
+});
+
+test('a clean retry preserves unresolved assertions from the middle audit', () => {
+  const missing = {id: 'testA', input: {plan: 'A'}};
+  const unresolved = 'Review unresolved assertions from earlier audits';
+  assert.deepEqual(
+    reviewWithMiddleAudit([missing, {...verify[1], expected: 'basic'}]),
+    [unresolved],
+  );
+  assert.deepEqual(reviewWithMiddleAudit([missing, verify[1]]), [
+    'Review conflicts from earlier audits',
+    unresolved,
+  ]);
 });
 
 test('two audits with equal totals and different inputs stay distinct', () => {
