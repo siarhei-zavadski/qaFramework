@@ -34,24 +34,24 @@ import {
 import {
   parseResult,
   partitionOf,
-  type Partition,
   type Result,
+  type Rule,
   type Spec,
 } from '../model/spec.ts';
-import {
-  isRecord,
-  isRow,
-  type Row,
-  type Domains,
-  type Value,
-} from '../model/values.ts';
+import {isRecord, isRow, type Row, type Domains} from '../model/values.ts';
 import {
   paramsFromSpec,
   merge,
   validDomains,
   type Params,
 } from '../design/inputs.ts';
-import {outcomeOf, matchedRules} from '../design/rules.ts';
+import {
+  indexPartitions,
+  matchedRules,
+  matchRuleWithLookup,
+  outcomeOf,
+  ruleOutcome,
+} from '../design/rules.ts';
 import {cell, report, type Report} from '../design/tuples.ts';
 
 /** Marks a cell as "any value" in a hand-written suite passed to --verify. */
@@ -62,6 +62,7 @@ function printReport(
   coverage: Report,
   spec: Spec | undefined,
   rows: Row[],
+  evaluated?: ReadonlySet<Rule>,
 ): boolean {
   const {
     strength,
@@ -84,7 +85,7 @@ function printReport(
   if (partial) lines.splice(-2, 0, `partial cases: ${partial}`);
   let complete = totalTuples > 0 && !uncovered.length;
   if (spec?.rules.length) {
-    const hit = matchedRules(spec, rows);
+    const hit = evaluated ?? matchedRules(spec, rows);
     const missed = spec.rules.flatMap((rule, index) =>
       hit.has(rule) ? [] : [`rule ${index + 1} (${rule.expected})`],
     );
@@ -132,6 +133,7 @@ function verifyRows(
   rows: Row[],
   domains: Domains,
   params: Params,
+  lookup: typeof partitionOf,
   spec?: Spec,
 ) {
   const columns = Object.entries(domains).map(([name, values]) => ({
@@ -161,7 +163,7 @@ function verifyRows(
         input[name] = value;
         continue;
       }
-      const partition = field && partitionOf(field, value);
+      const partition = field && lookup(field, value);
       if (
         value === DONT_CARE &&
         !invalidDash &&
@@ -193,7 +195,11 @@ function verifyRows(
 }
 
 /** Check each sample before merge can hide a conflicting duplicate. */
-function checkPartitionValues(spec: Spec, results: Result[]): void {
+function checkPartitionValues(
+  spec: Spec,
+  results: Result[],
+  lookup: typeof partitionOf,
+): void {
   const names = new Set(spec.fields.map(field => field.name));
   for (const {fields} of results) {
     for (const name of Object.keys(fields)) {
@@ -202,19 +208,10 @@ function checkPartitionValues(spec: Spec, results: Result[]): void {
     }
   }
   for (const field of spec.fields) {
-    // Index sets once to check large enums in linear time.
-    const sets = new Map<Value, Partition>();
-    for (const partition of field.partitions) {
-      for (const value of partition.values ?? []) sets.set(value, partition);
-    }
-    const ranges = {
-      ...field,
-      partitions: field.partitions.filter(p => !p.values),
-    };
     const covered = new Set<string>();
     for (const {fields} of results) {
       for (const item of fields[field.name] ?? []) {
-        const actual = sets.get(item.value) ?? partitionOf(ranges, item.value);
+        const actual = lookup(field, item.value);
         if (actual?.label !== item.partition || actual.valid !== item.valid) {
           const expected = actual
             ? `${actual.label} (valid=${actual.valid})`
@@ -367,9 +364,13 @@ export async function main() {
     files.push(file);
     results.push(result);
   }
+  const lookup =
+    spec && (files.length || flags.verify)
+      ? indexPartitions(spec)
+      : partitionOf;
   let params: Params;
   if (files.length) {
-    if (spec) checkPartitionValues(spec, results);
+    if (spec) checkPartitionValues(spec, results, lookup);
     params = merge(results);
     if (!Object.keys(params).length)
       throw new Error('no fields in --bva/--ep files');
@@ -389,10 +390,22 @@ export async function main() {
     const domains = validDomains(params);
     if (spec) validateAuditModel(spec, domains, params, strength);
     const rows = parseSuite(readJson(flags.verify), flags.verify, domains);
-    const {kept, complete, excluded} = verifyRows(rows, domains, params, spec);
+    const {kept, complete, excluded} = verifyRows(
+      rows,
+      domains,
+      params,
+      lookup,
+      spec,
+    );
     // Complete supplied rows can reach formula errors between model samples.
+    let evaluated: Set<Rule> | undefined;
     if (spec?.rules.some(rule => rule.formula)) {
-      for (const row of complete) outcomeOf(spec, row);
+      evaluated = new Set<Rule>();
+      for (const row of complete) {
+        const rule = matchRuleWithLookup(spec, row, lookup);
+        if (rule) evaluated.add(rule);
+        ruleOutcome(rule, row);
+      }
     }
     const coverage = report(domains, kept, strength, excluded);
     if (!coverage.totalTuples)
@@ -400,7 +413,7 @@ export async function main() {
         'warning: No positive case is possible. Review the exclusions.',
       );
     // The MCP worker distinguishes gaps from errors without inspecting user text.
-    if (!printReport(coverage, spec, complete))
+    if (!printReport(coverage, spec, complete, evaluated))
       process.exitCode = mcpOutput ? 2 : 1;
     return;
   }

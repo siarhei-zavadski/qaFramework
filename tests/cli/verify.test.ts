@@ -358,3 +358,35 @@ test('verify evaluates formulas on complete non-sample inputs', () => {
   assert.equal(bad.status, 1, bad.stderr);
   assert.match(bad.stderr, /not a finite number/);
 });
+
+test('only feasible complete rows evaluate the first matching formula', () => {
+  const spec = {
+    fields: [
+      {
+        name: 'x',
+        type: 'number',
+        partitions: [{label: 'range', min: 1, max: 5}],
+      },
+      {name: 'kind', type: 'enum', values: ['skip', 'calculate', 'blocked']},
+    ],
+    exclude: [{x: 'range', kind: 'blocked'}],
+    rules: [
+      {when: {kind: 'skip'}, expected: 'skipped'},
+      {when: {x: 'range'}, expected: '=1/(x-2)'},
+    ],
+  };
+  const rows = [
+    {x: 2, kind: 'blocked'},
+    {x: 2, kind: '-'},
+    {x: 2, kind: 'skip'},
+    {x: 4, kind: 'calculate'},
+  ];
+  const result = verify(spec, rows);
+  assert.match(result.stderr, /is excluded/);
+  assert.match(result.stderr, /positive cases: 2/);
+  assert.match(result.stderr, /partial cases: 1/);
+  assert.match(result.stderr, /rules covered: 2\/2/);
+  const bad = verify(spec, [...rows, {x: 2, kind: 'calculate'}]);
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.match(bad.stderr, /not a finite number/);
+});
