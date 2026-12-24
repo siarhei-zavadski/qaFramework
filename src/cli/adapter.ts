@@ -18,31 +18,45 @@ function describe(value: unknown): string {
   return typeof name === 'string' && name ? `a ${name}` : typeof value;
 }
 
-/** The first item of `value` that is not JSON, as `events.0.qty is NaN`. */
-function findNonJson(
+/** Capture each getter once, before the next toInput call can reuse its objects. */
+function snapshotObject(
+  value: Record<string, unknown>,
+  path = '',
+  copies = new Map<object, unknown>([[value, undefined]]),
+) {
+  return Object.fromEntries(
+    Object.keys(value).map(key => [
+      key,
+      snapshotValue(value[key], path ? `${path}.${key}` : key, copies),
+    ]),
+  );
+}
+
+function snapshotValue(
   value: unknown,
   path: string,
-  parents = new Set<unknown>(),
-): string | undefined {
-  if (isValue(value)) return undefined;
+  copies: Map<object, unknown>,
+): unknown {
+  if (isValue(value)) return value;
   if (!Array.isArray(value) && !isPlainObject(value)) {
-    return `${path} is ${describe(value)}`;
-  }
-  if (parents.has(value)) return `${path} is circular`;
-  parents.add(value);
-  const items = Array.isArray(value)
-    ? Array.from(value).entries()
-    : Object.entries(value);
-  for (const [key, item] of items) {
-    const found = findNonJson(
-      item,
-      path ? `${path}.${key}` : `${key}`,
-      parents,
+    throw new Error(
+      `toInput must return a JSON object (${path} is ${describe(value)})`,
     );
-    if (found) return found;
   }
-  parents.delete(value);
-  return undefined;
+  // An unfinished copy marks an ancestor. Completed copies can be shared.
+  if (copies.has(value)) {
+    const result = copies.get(value);
+    if (result !== undefined) return result;
+    throw new Error(`toInput must return a JSON object (${path} is circular)`);
+  }
+  copies.set(value, undefined);
+  const result = Array.isArray(value)
+    ? Array.from({length: value.length}, (_, i) =>
+        snapshotValue(value[i], `${path}.${i}`, copies),
+      )
+    : snapshotObject(value, path, copies);
+  copies.set(value, result);
+  return result;
 }
 
 /**
@@ -88,6 +102,18 @@ function changedValues(
   ];
 }
 
+/** Compare JSON objects by their fields, keeping array elements in order. */
+function inputKey(input: Record<string, unknown>): string {
+  return JSON.stringify(input, (_key, value: unknown) => {
+    if (!isRecord(value)) return value;
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map(key => [key, value[key]]),
+    );
+  });
+}
+
 /** Only the trusted CLI can load local JavaScript. */
 export async function adaptCases(adapter: string, cases: Case[], base?: Row) {
   const mod: unknown = await import(pathToFileURL(resolve(adapter)).href);
@@ -105,11 +131,7 @@ export async function adaptCases(adapter: string, cases: Case[], base?: Row) {
           `toInput must return a JSON object (it returned ${got})`,
         );
       }
-      const nonJson = findNonJson(out, '');
-      if (nonJson) {
-        throw new Error(`toInput must return a JSON object (${nonJson})`);
-      }
-      return out;
+      return snapshotObject(out);
     } catch (e) {
       throw new Error(`${id}: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -118,18 +140,16 @@ export async function adaptCases(adapter: string, cases: Case[], base?: Row) {
     ...c,
     input: adapt(c.input, c.fault ? `${c.id} (${c.fault})` : c.id),
   }));
-  const validInputs = new Map<string, string>([
-    ...systemCases
-      .filter(c => c.valid)
-      .map((c): [string, string] => [JSON.stringify(c.input), c.id]),
-  ]);
+  const validInputs = new Map<string, string>();
+  for (const c of systemCases) {
+    if (c.valid) validInputs.set(inputKey(c.input), c.id);
+  }
   if (base) {
-    validInputs.set(JSON.stringify(adapt(base, 'base row')), 'base row');
+    validInputs.set(inputKey(adapt(base, 'base row')), 'base row');
   }
   for (const c of systemCases) {
-    const match = !c.valid
-      ? validInputs.get(JSON.stringify(c.input))
-      : undefined;
+    if (c.valid) continue;
+    const match = validInputs.get(inputKey(c.input));
     if (match) {
       throw new Error(
         `${c.id}: toInput maps the negative case (${c.fault}) onto a valid row (${match}), which hides its fault`,

@@ -1,12 +1,26 @@
 /** @fileoverview CLI flags, coverage reports and file output for t-wise suites. */
 
-import {lstatSync, rmSync} from 'node:fs';
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  lstatSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  type BigIntStats,
+} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {
   generatedPath,
   mcpOutput,
   inputOptions,
   loadSpec,
+  parseNumber,
   readJson,
   write,
 } from './io.ts';
@@ -17,8 +31,20 @@ import {
   maskWarnings,
   generateSuite,
 } from '../design/generate.ts';
-import {parseResult, partitionOf, type Spec} from '../model/spec.ts';
-import {isRecord, isRow, type Row, type Domains} from '../model/values.ts';
+import {
+  parseResult,
+  partitionOf,
+  type Partition,
+  type Result,
+  type Spec,
+} from '../model/spec.ts';
+import {
+  isRecord,
+  isRow,
+  type Row,
+  type Domains,
+  type Value,
+} from '../model/values.ts';
 import {
   paramsFromSpec,
   merge,
@@ -71,8 +97,12 @@ function printReport(
   return complete;
 }
 
-function isCase(x: unknown): x is {valid?: unknown; input: Row} {
-  return isRecord(x) && isRow(x.input);
+function isCase(x: unknown): x is {valid?: boolean; input: Row} {
+  return (
+    isRecord(x) &&
+    isRow(x.input) &&
+    (x.valid === undefined || typeof x.valid === 'boolean')
+  );
 }
 
 /** Positive rows of a suite: a JSON array of rows, or a pairwise output file. */
@@ -88,11 +118,19 @@ function parseSuite(raw: unknown, file: string): Row[] {
 }
 
 /** Credit known tuples in feasible wildcard rows. Only full rows can hit rules. */
-function verifyRows(rows: Row[], domains: Domains, spec?: Spec) {
+function verifyRows(
+  rows: Row[],
+  domains: Domains,
+  params: Params,
+  spec?: Spec,
+) {
   const columns = Object.entries(domains).map(([name, values]) => ({
     name,
     samples: new Set(values),
     field: spec?.fields.find(f => f.name === name),
+    invalidDash: params[name].some(
+      item => !item.valid && item.value === DONT_CARE,
+    ),
   }));
   const excluded = excludedBy(spec, domains);
   const unknown = new Set<string>();
@@ -102,23 +140,27 @@ function verifyRows(rows: Row[], domains: Domains, spec?: Spec) {
   for (const row of rows) {
     const input: Row = {};
     let invalid = false;
-    for (const {name, samples, field} of columns) {
+    for (const {name, samples, field, invalidDash} of columns) {
       if (!Object.hasOwn(row, name)) {
         invalid = true;
         continue;
       }
       const value = row[name];
-      const sampled = samples.has(value);
+      // These samples already passed model validation or came from the spec.
+      if (samples.has(value)) {
+        input[name] = value;
+        continue;
+      }
       const partition = field && partitionOf(field, value);
       if (
         value === DONT_CARE &&
-        !sampled &&
+        !invalidDash &&
         !partition?.valid &&
         !partition?.values
       )
         continue;
-      if (!sampled) unknown.add(cell(name, value));
-      if (field ? !partition?.valid : !sampled) invalid = true;
+      unknown.add(cell(name, value));
+      if (!partition?.valid) invalid = true;
       input[name] = value;
     }
     if (invalid) {
@@ -140,12 +182,42 @@ function verifyRows(rows: Row[], domains: Domains, spec?: Spec) {
   return {kept, complete, excluded};
 }
 
-/** Throws when the value files have no value for a partition of the spec. */
-function checkPartitionValues(spec: Spec, params: Params): void {
+/** Check each sample before merge can hide a conflicting duplicate. */
+function checkPartitionValues(spec: Spec, results: Result[]): void {
+  const names = new Set(spec.fields.map(field => field.name));
+  for (const {fields} of results) {
+    for (const name of Object.keys(fields)) {
+      if (!names.has(name))
+        throw new Error(`${name}: unknown field in --bva/--ep files`);
+    }
+  }
   for (const field of spec.fields) {
-    const covered = new Set<string>(
-      (params[field.name] ?? []).map(item => item.partition),
-    );
+    // Index sets once to check large enums in linear time.
+    const sets = new Map<Value, Partition>();
+    for (const partition of field.partitions) {
+      for (const value of partition.values ?? []) sets.set(value, partition);
+    }
+    const ranges = {
+      ...field,
+      partitions: field.partitions.filter(p => !p.values),
+    };
+    const covered = new Set<string>();
+    for (const {fields} of results) {
+      for (const item of fields[field.name] ?? []) {
+        const actual = sets.get(item.value) ?? partitionOf(ranges, item.value);
+        if (actual?.label !== item.partition || actual.valid !== item.valid) {
+          const expected = actual
+            ? `${actual.label} (valid=${actual.valid})`
+            : 'no partition';
+          throw new Error(
+            `${field.name}: ${JSON.stringify(item.value)} has partition ` +
+              `${item.partition} (valid=${item.valid}) in --bva/--ep files, ` +
+              `but --spec gives ${expected}`,
+          );
+        }
+        covered.add(item.partition);
+      }
+    }
     const missing = field.partitions.find(
       partition => !covered.has(partition.label),
     );
@@ -153,6 +225,95 @@ function checkPartitionValues(spec: Spec, params: Params): void {
       throw new Error(
         `${field.name}: partition ${missing.label} has no value in the --bva/--ep files, so pass both files or use --spec alone`,
       );
+    }
+  }
+}
+
+function outputFile(path: string, replace: boolean) {
+  const file = lstatSync(path, {throwIfNoEntry: false, bigint: true});
+  if (!file) return;
+  if (!file.isFile())
+    throw new Error(`${path}: expected a regular output file`);
+  if (replace) accessSync(path, constants.W_OK);
+  return file;
+}
+
+interface OutputPair {
+  out: string;
+  systemOut: string;
+  inputs: string[];
+}
+
+function sameFile(file?: BigIntStats, other?: BigIntStats) {
+  return file && other && file.dev === other.dev && file.ino === other.ino;
+}
+
+function checkOutputs(
+  {out, systemOut, inputs}: OutputPair,
+  withAdapter: boolean,
+) {
+  const primary = outputFile(out, true);
+  const system = outputFile(systemOut, withAdapter);
+  if (sameFile(primary, system))
+    throw new Error(`${out} and ${systemOut}: expected distinct output files`);
+  for (const path of inputs) {
+    const source = statSync(path, {bigint: true, throwIfNoEntry: false});
+    if (sameFile(primary, source) || sameFile(system, source))
+      throw new Error(`${path}: output would replace an input file`);
+  }
+  return {primary, system};
+}
+
+/**
+ * Stage both local files on the destination filesystem. The primary rename
+ * comes last, so only the adapter file needs rollback on an ordinary failure.
+ * The pair is not atomic across crashes or concurrent writers.
+ */
+function publish(pair: OutputPair, suite: unknown, adapted?: unknown) {
+  const {out, systemOut} = pair;
+  const {primary, system} = checkOutputs(pair, adapted !== undefined);
+  const dir = mkdtempSync(join(realpathSync(dirname(out)), '.pairwise-'));
+  const staged = join(dir, 'suite');
+  const sibling = join(dir, 'system');
+  const backup = join(dir, 'previous');
+  let saved = false;
+  let installed = false;
+  try {
+    write(staged, suite);
+    if (primary) chmodSync(staged, Number(primary.mode & 0o777n));
+    if (adapted !== undefined) {
+      write(sibling, adapted);
+      if (system) chmodSync(sibling, Number(system.mode & 0o777n));
+    }
+    if (system) {
+      renameSync(systemOut, backup);
+      saved = true;
+    }
+    if (adapted !== undefined) {
+      renameSync(sibling, systemOut);
+      installed = true;
+    }
+    renameSync(staged, out);
+    saved = false;
+  } catch (error) {
+    try {
+      if (saved) {
+        renameSync(backup, systemOut);
+        saved = false;
+      } else if (installed) unlinkSync(systemOut);
+    } catch (rollback) {
+      const location = saved ? ` Backup retained at ${backup}.` : '';
+      throw new Error(`${error}. Rollback failed: ${rollback}.${location}`);
+    }
+    throw error;
+  } finally {
+    // Keep the only backup if restoring it also failed.
+    if (!saved) {
+      try {
+        rmSync(dir, {recursive: true, force: true});
+      } catch (error) {
+        console.error(`warning: could not clean up ${dir}: ${error}`);
+      }
     }
   }
 }
@@ -170,12 +331,18 @@ export async function main() {
       adapter: {type: 'string'},
     },
   });
+  for (const flag of ['spec', 'adapter', 'verify', 'out'] as const) {
+    if (flags[flag]?.trim() === '') throw new Error(`--${flag} needs a file`);
+  }
   const spec = flags.spec || flags.name ? loadSpec(flags) : undefined;
   const files = [flags.ep, flags.bva].filter(f => f !== undefined);
   let params: Params;
   if (files.length) {
-    params = merge(files.map(f => parseResult(readJson(f), f)));
-    if (spec) checkPartitionValues(spec, params);
+    const results = files.map(f => parseResult(readJson(f), f));
+    if (spec) checkPartitionValues(spec, results);
+    params = merge(results);
+    if (!Object.keys(params).length)
+      throw new Error('no fields in --bva/--ep files');
   } else if (spec) {
     params = paramsFromSpec(spec);
   } else {
@@ -184,16 +351,16 @@ export async function main() {
   const strength =
     flags.strength === undefined
       ? (spec?.strength ?? 2)
-      : Number(flags.strength);
+      : parseNumber(flags.strength);
   if (!Number.isInteger(strength) || strength < 1) {
     throw new Error('--strength must be a positive integer');
   }
-  if (flags.verify) {
+  if (flags.verify !== undefined) {
     const domains = validDomains(params);
     if (flags.adapter) throw new Error('--verify does not take --adapter');
     if (spec) validateAuditModel(spec, domains, params, strength);
     const rows = parseSuite(readJson(flags.verify), flags.verify);
-    const {kept, complete, excluded} = verifyRows(rows, domains, spec);
+    const {kept, complete, excluded} = verifyRows(rows, domains, params, spec);
     const coverage = report(domains, kept, strength, excluded);
     if (!coverage.totalTuples)
       console.error(
@@ -224,13 +391,27 @@ export async function main() {
       }
     }
   }
-  const technique = `${strength}-wise`;
-  const systemOut = flags.out
-    ? flags.out.replace(/(\.json)?$/, '.system.json')
+  const effective = Math.min(strength, Object.keys(domains).length);
+  const metadata = {
+    technique: `${effective}-wise`,
+    strength: effective,
+    ...(strength !== effective && {requestedStrength: strength}),
+  };
+  const pair = flags.out
+    ? {
+        out: flags.out,
+        systemOut: flags.out.replace(/(\.json)?$/, '.system.json'),
+        inputs: [flags.spec, ...files, flags.adapter].filter(
+          f => f !== undefined,
+        ),
+      }
     : undefined;
+  let adapted;
   if (flags.adapter) {
     // ponytail: CLI only, never exposed through mcp.ts: this runs local JS.
-    if (!systemOut) throw new Error('--adapter needs --out');
+    if (!pair) throw new Error('--adapter needs --out');
+    // Reject bad destinations before running local code. Recheck at publication.
+    if (!mcpOutput) checkOutputs(pair, true);
 
     const {systemCases, warnings} = await adaptCases(
       flags.adapter,
@@ -238,17 +419,16 @@ export async function main() {
       negatives ? base : undefined,
     );
     for (const line of warnings) console.error(line);
-    write(systemOut, {
-      technique,
-      strength,
-      cases: systemCases,
-    });
-  } else if (systemOut) {
-    if (!mcpOutput) rmSync(systemOut, {force: true});
-    else if (
-      lstatSync(generatedPath(systemOut, false), {throwIfNoEntry: false})
-    )
-      throw new Error('Adapter output already exists. Choose a new name.');
+    adapted = {...metadata, cases: systemCases};
+  } else if (
+    pair &&
+    mcpOutput &&
+    lstatSync(generatedPath(pair.systemOut, false), {throwIfNoEntry: false})
+  ) {
+    throw new Error('Adapter output already exists. Choose a new name.');
   }
-  write(flags.out, {technique, strength, cases});
+  const suite = {...metadata, cases};
+  if (pair && !mcpOutput) return publish(pair, suite, adapted);
+  if (pair && adapted) write(pair.systemOut, adapted);
+  write(flags.out, suite);
 }

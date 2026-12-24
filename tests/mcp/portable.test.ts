@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {plan as assess} from '../../src/plan.ts';
 import {audit, check} from '../../src/workflow.ts';
 import {sectionNames, workflowGuide} from '../../src/guide.ts';
+import {boundedResult} from '../../src/mcp/report.ts';
 import {inlineRequest, mappedRequest, longAudit} from '../requests.ts';
 import {inventory, reviewed} from '../plan-request.ts';
 import {entry} from '../plugin.ts';
@@ -13,6 +14,7 @@ import {rpc} from './rpc.ts';
 const checked = check(inlineRequest);
 const mapped = audit(mappedRequest);
 const fullAudit = audit(longAudit);
+const sharedId = 'T'.repeat(100);
 const portable = spawnSync(process.execPath, [entry, 'mcp'], {
   encoding: 'utf8',
   input: [
@@ -61,6 +63,29 @@ const portable = spawnSync(process.execPath, [entry, 'mcp'], {
       name: 'qa_plan',
       arguments: {...inventory, revision: 'v'.repeat(101000)},
     }),
+    // Send raw JSON. Serializing Infinity in this process would send null.
+    rpc(83, 'tools/call', {
+      name: 'qa_plan',
+      arguments: {
+        ...reviewed,
+        results: [{...reviewed.results[0], actual: 'overflow'}],
+      },
+    }).replace('"overflow"', '1e400'),
+    rpc(84, 'tools/call', {
+      name: 'qa_check',
+      arguments: {
+        spec: inlineRequest.spec,
+        verify: [
+          {id: sharedId, input: {plan: 'free'}, expected: 'basic'},
+          {
+            id: sharedId + '-2',
+            input: {plan: 'pro'},
+            expected: 'X'.repeat(100001),
+          },
+          {id: '"'.repeat(60000), input: {plan: 'pro'}, expected: 'basic'},
+        ],
+      },
+    }),
     ...sectionNames.map((section, i) =>
       rpc(13 + i, 'tools/call', {name: 'qa_workflow', arguments: {section}}),
     ),
@@ -83,6 +108,8 @@ const [
   planReply,
   longReply,
   hugePlan,
+  overflow,
+  longIds,
   ...sections
 ] = portable.stdout
   .trim()
@@ -107,7 +134,40 @@ assert.equal(
   fullAudit.coverage.uncovered.length,
 );
 assert.deepEqual(partialAudit.summary, fullAudit.summary);
+for (const sample of partialAudit.coverage.uncovered) {
+  assert.ok(fullAudit.coverage.uncovered.includes(sample));
+}
 assert.equal(JSON.parse(hugePlan.result.content[0].text).truncated, true);
+assert.equal(overflow.result.isError, true);
+assert.match(overflow.result.content[0].text, /non-finite number/);
+const compact = JSON.parse(longIds.result.content[0].text);
+assert.equal(compact.truncated, true);
+assert.equal(compact.summary.conflicts, 2);
+assert.equal(compact.findings[0].id, sharedId + '-2');
+assert.equal(compact.findings[1].id, undefined);
+assert.equal(compact.findings[1].omittedId, true);
+
+// A one-character ID frees enough space for the other ID to fit exactly.
+const conflicts = [
+  {id: 'X', input: {plan: 'free'}, expected: 'X'.repeat(100021)},
+  {id: 'K', input: {plan: 'pro'}, expected: 'basic'},
+];
+const compactSize = boundedResult(
+  audit({spec: inlineRequest.spec, verify: conflicts}),
+  100000,
+).length;
+conflicts[0].id += 'X'.repeat(100000 - compactSize);
+for (const verify of [conflicts, conflicts.toReversed()]) {
+  const report = audit({spec: inlineRequest.spec, verify});
+  const text = boundedResult(report, 100000);
+  assert.equal(text.length, 100000);
+  const {findings} = JSON.parse(text);
+  for (const [index, item] of verify.entries()) {
+    assert.equal(findings[index].id, item.id);
+    assert.equal(findings[index].omittedId, undefined);
+  }
+}
+
 assert.equal(sections.length, sectionNames.length);
 for (const [index, section] of sectionNames.entries()) {
   assert.equal(

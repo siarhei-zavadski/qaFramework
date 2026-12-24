@@ -1,6 +1,6 @@
 /** @fileoverview Offline scoring for independently annotated host responses. */
 import {readFileSync} from 'node:fs';
-import {isRecord} from './model/values.ts';
+import {isRecord, parseJson} from './model/values.ts';
 import {readJson, run, write} from './cli/io.ts';
 
 function text(value: unknown) {
@@ -169,6 +169,6 @@ if (import.meta.main)
     if (extra !== undefined) throw new Error('eval: unexpected argument');
     if (command === 'prompts') return write(undefined, prompts());
     if (command === 'score')
-      return write(undefined, score(JSON.parse(readFileSync(0, 'utf8'))));
+      return write(undefined, score(parseJson(readFileSync(0, 'utf8'))));
     throw new Error('eval: use prompts or score');
   });

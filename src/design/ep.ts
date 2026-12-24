@@ -4,8 +4,9 @@
  */
 
 import {
+  boundIndex,
+  gridPoint,
   pointToValue,
-  round,
   type Field,
   type Item,
   type Result,
@@ -16,24 +17,28 @@ import {type Value} from '../model/values.ts';
 
 // ponytail: an open range is sampled 10 steps past its closed side; add a
 // per-partition `nominal` if a requirement cares where that value lands.
-const OPEN_RANGE_OFFSET = 10;
+const OPEN_RANGE_OFFSET = 10n;
 
 /** A value from the middle of the partition, away from its edges. */
 export function representative(field: Field, partition: Partition): Value {
   const {min, max, values} = partition;
   const step = field.step;
   if (values) return values[0];
-  let point: number;
-  if (min !== undefined && max !== undefined) {
-    point = Math.round((min + max) / 2 / step) * step;
-  } else if (min !== undefined) {
-    point = min + OPEN_RANGE_OFFSET * step;
-  } else if (max !== undefined) {
-    point = max - OPEN_RANGE_OFFSET * step;
-  } else {
+  const edge = min ?? max;
+  if (edge === undefined) {
     throw new Error(`${field.name}.${partition.label}: range has no bounds`);
   }
-  return pointToValue(field, round(point, step));
+  const index = boundIndex(field, edge);
+  let sample: bigint;
+  if (min !== undefined && max !== undefined) {
+    // Measure from the lower edge so midpoint ties round up for either sign.
+    sample = index + (boundIndex(field, max) - index + 1n) / 2n;
+  } else {
+    sample =
+      index + (min === undefined ? -OPEN_RANGE_OFFSET : OPEN_RANGE_OFFSET);
+  }
+  // The chosen point can overflow or lose precision. The edge is validated.
+  return pointToValue(field, gridPoint(sample, step) ?? edge);
 }
 
 /** Equivalence classes of one field, one item each. */

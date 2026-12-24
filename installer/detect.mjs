@@ -65,7 +65,7 @@ export function detect(options) {
     cwd: process.cwd(),
     node,
     claude: detectClaude(),
-    cursor: detectCursor(root, source, git, node),
+    cursor: detectCursor(root, source, git, node, options.command),
   };
 }
 
@@ -122,9 +122,10 @@ export function detectClaude() {
  * @param {string} source
  * @param {boolean} git
  * @param {string} node
+ * @param {Options['command']} command
  * @returns {CursorEnv}
  */
-function detectCursor(root, source, git, node) {
+function detectCursor(root, source, git, node, command) {
   const home = join(homedir(), '.cursor');
   let cli;
   let cliVersion;
@@ -175,8 +176,8 @@ function detectCursor(root, source, git, node) {
     cli,
     cliVersion,
     localPlugins: readLocalPluginPolicy(),
-    plugin: detectClone(join(home, 'plugins', 'local', PLUGIN), git),
-    copy: detectClone(copy, git),
+    plugin: detectClone(join(home, 'plugins', 'local', PLUGIN), git, command),
+    copy: detectClone(copy, git, command),
     root: cursorRoot,
     mcpFile,
     ...mcp,
@@ -254,13 +255,13 @@ function listNames(dir, files) {
 }
 
 /**
- * Dirty also covers unpushed commits, a missing upstream and stashes, so
- * uninstall never deletes work that exists only there.
+ * Removal also checks ignored files such as projects/ and generated/.
  * @param {string} path
  * @param {boolean} git
+ * @param {Options['command']} [command]
  * @returns {Clone}
  */
-export function detectClone(path, git) {
+export function detectClone(path, git, command = 'uninstall') {
   if (!existsSync(join(path, '.git'))) {
     return {
       path,
@@ -270,22 +271,56 @@ export function detectClone(path, git) {
     };
   }
   if (!git) return {path, state: 'clone', origin: undefined, dirty: true};
-  const origin = exec('git', ['-C', path, 'remote', 'get-url', 'origin']);
-  const status = exec('git', ['-C', path, 'status', '--porcelain', '--branch']);
-  const lines = status.stdout.split('\n').filter(Boolean);
-  const branch = lines[0] ?? '';
-  const stash = exec('git', ['-C', path, 'stash', 'list']).stdout.trim();
+  const origin = exec('git', ['remote', 'get-url', 'origin'], {cwd: path});
   return {
     path,
     state: 'clone',
     origin: origin.stdout.trim() || undefined,
-    dirty:
-      !status.ok ||
-      lines.length > 1 ||
-      !branch.includes('...') ||
-      /\[ahead /.test(branch) ||
-      stash !== '',
+    dirty: !origin.ok || hasLocalWork(path, command === 'uninstall'),
   };
+}
+
+/** @param {string} path @param {boolean} removing */
+function hasLocalWork(path, removing) {
+  /** @param {...string} args */
+  const inspect = (...args) => exec('git', args, {cwd: path});
+  const status = inspect(
+    'status',
+    '--porcelain=v2',
+    '--branch',
+    '--show-stash',
+    '--untracked-files=normal',
+    ...(removing ? ['--ignored'] : []),
+  );
+  // A clean checkout has only branch headers. A missing upstream has no
+  // ahead/behind counts, and a different remote would change the pull source.
+  if (
+    !status.ok ||
+    !/^# branch\.upstream origin\//m.test(status.stdout) ||
+    !/^# branch\.ab \+0 -\d+$/m.test(status.stdout) ||
+    status.stdout
+      .trimEnd()
+      .split('\n')
+      .some(line => !line.startsWith('# branch.'))
+  )
+    return true;
+  // Status covers only the current branch. One commit outside origin is enough.
+  const local = inspect(
+    'rev-list',
+    '--max-count=1',
+    '--branches',
+    '--tags',
+    '--not',
+    '--remotes=origin',
+  );
+  if (!local.ok || local.stdout.trim() !== '') return true;
+  // A second checkout can depend on this clone even with a detached HEAD.
+  const trees = inspect('worktree', 'list', '--porcelain');
+  if (!trees.ok || trees.stdout.match(/^worktree /gm)?.length !== 1)
+    return true;
+  // Lowercase tags mean assume-unchanged. S means skip-worktree.
+  const index = inspect('ls-files', '-v', '-z');
+  return !index.ok || /(?:^|\0)[a-zS] /.test(index.stdout);
 }
 
 /**
@@ -305,18 +340,24 @@ export function readMcpFile(file, cursorRoot, node) {
     return {...none, mcpState: 'missing', mcpComments: false};
   }
   const {value, comments, error} = parseJsonc(readFileSync(file, 'utf8'));
-  if (!isRecord(value)) {
-    return {
-      ...none,
-      mcpState: 'invalid',
-      mcpError: error,
-      mcpComments: comments,
-    };
-  }
+  /** @param {string} reason */
+  const invalid = reason => ({
+    ...none,
+    mcpState: /** @type {const} */ ('invalid'),
+    mcpError: reason,
+    mcpComments: comments,
+  });
+  if (!isRecord(value)) return invalid(error ?? 'expected an object');
   const servers = value.mcpServers;
-  const entry = isRecord(servers) ? servers[PLUGIN] : undefined;
-  if (!isRecord(entry)) {
+  if (servers !== undefined && !isRecord(servers)) {
+    return invalid('mcpServers must be an object');
+  }
+  const entry = servers?.[PLUGIN];
+  if (entry === undefined) {
     return {...none, mcpState: 'missing', mcpComments: comments};
+  }
+  if (!isRecord(entry)) {
+    return invalid(`mcpServers.${PLUGIN} must be an object`);
   }
   const server = {
     command: String(entry.command ?? ''),

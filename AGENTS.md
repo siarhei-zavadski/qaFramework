@@ -67,7 +67,7 @@ In Claude Code, only `disallowedTools: Write, Edit, NotebookEdit` and their inst
 See `design` and `relations` for limits on relations, state, formulas, string lengths and negative masking.
 
 - Report unsupported event sequence generation, timing and races as gaps. Expected traces need a second implementation.
-- At 12 significant digits, results less than a 12th digit below a half step still round up. This affects 4,744 of 5,315,415,000 annuity rows.
+- Formula results retain 12 significant digits. Check that the final amount fits the required scale.
 - Use optional decision rule `claimIds`. Keep full mappings for other claims. No standard qualification or validation.
 - Limit tuples to 1,000,000 before `exclude`. For 20 fields of 10 values, strength 2 gives 19,000 tuples and 3 gives 1,140,000.
 - For large `maxLength` (1048576), use `out`. MCP limits stdout and stderr to 100,000 characters each and runs to 120 s.

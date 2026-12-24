@@ -1,7 +1,13 @@
 /** @fileoverview Ordered review sessions shared by the CLI and MCP. */
 
 import {randomUUID} from 'node:crypto';
-import {isRecord, parseConfidence, type Confidence} from '../model/values.ts';
+import {
+  isRecord,
+  isValue,
+  parseConfidence,
+  type Confidence,
+  type Value,
+} from '../model/values.ts';
 import {ordered, readiness} from './dependencies.ts';
 
 const prompts = {
@@ -19,7 +25,7 @@ const prompts = {
     'Combine complementary methods. Include changed limits and adjacent values when relevant. Send {byClaim:{C1:text}} for every claim.',
   plan: 'Send {byClaim:{C1:[{id,input,need,expected}]}} for every claim. Use unique check IDs and text inputs. Include assertion only for a supplied test. Omit unknown expected values.',
   audit:
-    'Audit the original tests. Send {spec,verify:[{id,input,expected}]} with claimIds on rules. For non-modelable tests send {direct:original findings}.',
+    'Audit the original tests. Send {spec,verify:[{id,input,expected}]} with claimIds on rules. For the same check ID, use the original plan assertion as verify.expected. For non-modelable tests send {direct:original findings}.',
   generate:
     'Send {} for the audited spec. Otherwise send {spec} with claimIds on rules. For effects outside the generator send {direct:reason}.',
   handoff:
@@ -65,6 +71,9 @@ interface Session {
   claims: Claim[];
   owners: Map<string, string>;
   priorMismatchAttempts: number;
+  plannedAssertions?: Map<string, Value>;
+  planConflict?: boolean;
+  priorAuditConflict?: boolean;
   originalAudit?: Data;
   originalAuditId?: string;
   latestAudit?: Data;
@@ -147,6 +156,7 @@ function effects(s: Session, value: unknown) {
   const missing = new Set(s.requirements.map(r => r.id));
   s.owners = new Map();
   const claims = items(value).map(({row, id}) => {
+    keys(row, ['id', 'requirement', 'statement', 'dependsOn']);
     const req = s.requirements.find(r => r.id === row.requirement);
     if (!req) throw new Error(id + ': unknown requirement');
     missing.delete(req.id);
@@ -181,6 +191,7 @@ function reviewSpec(s: Session, value: unknown) {
 }
 
 function buildPlan(s: Session, data: Data) {
+  const assertions = new Map<string, Value>();
   const claims = byClaim(s, data.byClaim).map(({claim, value}) => ({
     id: claim.id,
     statement: claim.statement,
@@ -193,6 +204,8 @@ function buildPlan(s: Session, data: Data) {
       keys(row, ['id', 'input', 'need', 'expected', 'assertion']);
       if (!s.existing && Object.hasOwn(row, 'assertion'))
         throw new Error('assertion requires a supplied test');
+      if (isValue(row.assertion))
+        assertions.set(text(row.id, 'check.id'), row.assertion);
       return {
         ...row,
         input: text(row.input, 'input'),
@@ -200,7 +213,23 @@ function buildPlan(s: Session, data: Data) {
       };
     }),
   }));
+  s.plannedAssertions = assertions;
   return {revision: s.revision, claims};
+}
+
+/** Plan inputs are free text. Only check IDs link the supplied assertions. */
+function auditCases(s: Session, value: unknown) {
+  const cases = list(value, 'verify');
+  for (const raw of cases) {
+    const row = record(raw, 'verify');
+    if (typeof row.id !== 'string' || row.expected === undefined) continue;
+    const assertion = s.plannedAssertions?.get(row.id);
+    if (assertion !== undefined && assertion !== row.expected)
+      throw new Error(
+        row.id + ': verify.expected differs from the plan assertion',
+      );
+  }
+  return cases;
 }
 
 /** An unsupported effect blocks its whole requirement, including dependents. */
@@ -274,6 +303,7 @@ type Calculate = (request: Data) => Data;
 
 function advance(s: Session, data: Data, calculate: Calculate) {
   function next(step: Step, result?: unknown) {
+    if (step === 'generate') s.plannedAssertions = undefined;
     s.next = step;
     return {next: step, instruction: prompts[step], result};
   }
@@ -354,12 +384,14 @@ function advance(s: Session, data: Data, calculate: Calculate) {
         ]),
       );
       return next('plan');
-    case 'plan':
+    case 'plan': {
       keys(data, ['byClaim']);
-      return next(
-        s.existing ? 'audit' : 'generate',
-        calculate(buildPlan(s, data)).summary,
-      );
+      const result = calculate(buildPlan(s, data));
+      // This plan has no execution or challenge. Only a supplied assertion
+      // can trigger revision. A later model cannot clear that conflict.
+      if (result.verdict === 'revise') s.planConflict = true;
+      return next(s.existing ? 'audit' : 'generate', result.summary);
+    }
     case 'audit': {
       if (Object.hasOwn(data, 'direct')) {
         keys(data, ['direct']);
@@ -373,7 +405,7 @@ function advance(s: Session, data: Data, calculate: Calculate) {
       const audit = calculate({
         ...input,
         spec: s.spec,
-        verify: list(data.verify, 'verify'),
+        verify: auditCases(s, data.verify),
       });
       rememberAudit(s, audit);
       return next('generate', audit);
@@ -470,6 +502,8 @@ function advance(s: Session, data: Data, calculate: Calculate) {
         text(data.retry, 'retry');
         if (s.execution?.binding === 'matched' && s.execution.mismatches)
           s.priorMismatchAttempts++;
+        if (s.latestAudit !== s.originalAudit && s.latestAudit?.conflicts)
+          s.priorAuditConflict = true;
         s.latestAudit = undefined;
         s.generation = undefined;
         s.execution = undefined;
@@ -481,7 +515,16 @@ function advance(s: Session, data: Data, calculate: Calculate) {
       }
       keys(data, ['remaining']);
       s.remaining = [
-        ...new Set([...s.remaining, ...strings(data.remaining, 'remaining')]),
+        ...new Set([
+          ...(s.planConflict
+            ? ['Review conflicting assertions in the plan']
+            : []),
+          ...(s.priorAuditConflict
+            ? ['Review conflicts from earlier audits']
+            : []),
+          ...s.remaining,
+          ...strings(data.remaining, 'remaining'),
+        ]),
       ];
       return next('report', s.remaining);
     case 'report':
@@ -490,7 +533,7 @@ function advance(s: Session, data: Data, calculate: Calculate) {
       return {
         status: 'complete',
         revision: s.revision,
-        // The gaps step already returned all reasons. Avoid repeating a large list.
+        // Keep the full list at the gaps step. MCP can bound either reply.
         remaining: s.remaining.slice(0, 5),
         omittedRemaining: Math.max(0, s.remaining.length - 5),
         summary: {

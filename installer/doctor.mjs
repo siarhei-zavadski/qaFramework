@@ -149,10 +149,11 @@ function cursorChecks(options, env) {
     false: 'admin settings block local plugins: using the user config',
     undefined: 'admin settings unknown: using the user config',
   };
+  const mode = cursorMode(options, env);
   checks.push({
     status: 'ok',
     harness: 'cursor',
-    text: `${policy[String(cursor.localPlugins)]} (mode: ${cursorMode(options, env)})`,
+    text: `${policy[String(cursor.localPlugins)]} (mode: ${mode})`,
   });
   for (const text of cursorWarnings(options, env)) {
     checks.push({status: 'warn', harness: 'cursor', text});
@@ -164,11 +165,14 @@ function cursorChecks(options, env) {
     [...cursor.links, ...cursor.extraLinks].some(
       link => link.state !== 'missing' && link.state !== 'foreign',
     );
-  if (configured) checks.push(...configChecks(env));
-  if (cursor.plugin.state !== 'absent') checks.push(...pluginChecks(env));
-  if (!configured && cursor.plugin.state === 'absent') {
+  if (configured) {
+    checks.push(...configChecks(env));
+  } else if (cursor.mcpState === 'invalid' && mode === 'config') {
+    checks.push({status: 'fail', harness: 'cursor', text: invalidMcp(cursor)});
+  } else if (cursor.plugin.state === 'absent') {
     checks.push({status: 'skip', harness: 'cursor', text: 'not installed'});
   }
+  if (cursor.plugin.state !== 'absent') checks.push(...pluginChecks(env));
   return checks;
 }
 

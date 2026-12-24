@@ -45,7 +45,11 @@ function session(run = calculate) {
   };
 }
 
-function strategy(send: ReturnType<typeof session>, ids = ['C']) {
+function strategy(
+  send: ReturnType<typeof session>,
+  ids = ['C'],
+  check: object = {},
+) {
   function byClaim(value: (id: string) => unknown) {
     return {byClaim: Object.fromEntries(ids.map(id => [id, value(id)]))};
   }
@@ -60,7 +64,9 @@ function strategy(send: ReturnType<typeof session>, ids = ['C']) {
   );
   send(
     'plan',
-    byClaim(id => [{id: 'check-' + id, input: 'A or B', need: 'access'}]),
+    byClaim(id => [
+      {id: 'check-' + id, input: 'A or B', need: 'access', ...check},
+    ]),
   );
 }
 
@@ -106,6 +112,24 @@ test('a known but unavailable source cannot support a requirement', () => {
   );
 });
 
+test('claims reject extra fields and inherit confidence from requirements', () => {
+  const send = session();
+  send('sources', sources);
+  send('requirements', {items: [requirement]});
+  assert.throws(
+    () => send('claims', {items: [{...claim, confidence: 'conflicting'}]}),
+    /Unexpected field: confidence/,
+  );
+  assert.throws(
+    () => send('claims', {items: [{...claim, sourceIds: ['S']}]}),
+    /Unexpected field: sourceIds/,
+  );
+  send('claims', {items: [claim]});
+  strategy(send);
+  inspect(send);
+  assert.equal(finish(send).summary.sources.readyClaims, 1);
+});
+
 test('direct evidence leaves an assumed claim unconfirmed', () => {
   const send = prepare(false, 'assumed');
   inspect(send);
@@ -117,6 +141,73 @@ test('medium risk accepts both unresolved reasons from the reviewer', () => {
   inspect(send);
   const gaps = ['Missing integration run', 'Missing exception rule'];
   assert.deepEqual(finish(send, [...gaps]).remaining, gaps);
+});
+
+test('an audit cannot replace the supplied assertion with the source expectation', () => {
+  const send = session();
+  send('sources', {...sources, existing: true});
+  send('requirements', {items: [requirement]});
+  send('claims', {items: [claim]});
+  strategy(send, ['C'], {id: 'testA', expected: 'basic', assertion: 'premium'});
+  assert.throws(() => send('audit', {spec, verify}), /testA.*plan assertion/);
+  const original = {...verify[0], expected: 'premium'};
+  send('audit', {spec, verify: [original, {...verify[1], expected: 'basic'}]});
+  const generated = send('generate', {});
+  assert.ok('result' in generated && isRecord(generated.result));
+  const {suiteId, snapshotId} = generated.result;
+  send('handoff', {
+    suiteId,
+    snapshotId,
+    actual: {'TC-001': 'premium'},
+    observationSource: 'First attempt',
+  });
+  send('analysis', {byClaim: {C: 'Conflict in testA'}, review: 'Inspect A'});
+  send('gaps', {retry: 'Audit the revised test'});
+  strategy(send, ['C'], {id: 'testA', assertion: null});
+  assert.throws(() => send('audit', {spec, verify}), /testA.*plan assertion/);
+  send('audit', {spec, verify: [{...original, expected: null}]});
+  send('generate', {});
+  send('handoff', {notRun: 'No target access'});
+  send('analysis', {byClaim: {C: 'Unexpected null'}, review: 'Inspect A'});
+  const {summary, remaining} = finish(send);
+  assert.equal(summary.originalAudit?.conflicts, 1);
+  assert.equal(summary.latestAudit?.conflicts, 1);
+  assert.equal(summary.priorMismatchAttempts, 1);
+  assert.ok(remaining.includes('Review conflicting assertions in the plan'));
+  assert.ok(remaining.includes('Review mismatches from earlier attempts'));
+});
+
+test('a direct audit cannot erase a known plan conflict', () => {
+  const send = session();
+  send('sources', {...sources, existing: true});
+  send('requirements', {items: [requirement]});
+  send('claims', {items: [claim]});
+  strategy(send, ['C'], {id: 'testA', expected: 'basic', assertion: 'premium'});
+  send('audit', {direct: 'Reviewed the source paths'});
+  inspect(send);
+  assert.deepEqual(finish(send).remaining, [
+    'Review conflicting assertions in the plan',
+  ]);
+});
+
+test('a missing assertion stays unresolved and unrelated IDs are independent', () => {
+  const send = session();
+  send('sources', {...sources, existing: true});
+  send('requirements', {items: [requirement]});
+  send('claims', {items: [claim]});
+  strategy(send, ['C'], {id: 'testA', input: 'plan=A', assertion: false});
+  const result = send('audit', {
+    spec,
+    verify: [
+      {id: 'other', input: {plan: 'A'}, expected: 'basic'},
+      {id: 'testA', input: {plan: 'A'}},
+    ],
+  });
+  assert.ok('result' in result && isRecord(result.result));
+  assert.partialDeepStrictEqual(result.result.assertions, {
+    correct: 1,
+    unresolved: 1,
+  });
 });
 
 test('a direct retry keeps the original second-case conflict and drops the old model', () => {
@@ -202,6 +293,31 @@ for (const confidence of ['confirmed', 'conflicting']) {
     },
   );
 }
+
+test('a later match cannot hide a conflict on the middle attempt', () => {
+  const send = prepare(true);
+  for (const [index, expected] of ['basic', 'premium', 'basic'].entries()) {
+    if (index) {
+      send('gaps', {retry: 'Recheck the supplied assertion'});
+      strategy(send);
+    }
+    send('audit', {spec, verify: [verify[0], {...verify[1], expected}]});
+    const generated = send('generate', {});
+    assert.ok('result' in generated && isRecord(generated.result));
+    const {suiteId, snapshotId} = generated.result;
+    send('handoff', {
+      suiteId,
+      snapshotId,
+      actual: {'TC-001': 'basic', 'TC-002': 'basic'},
+      observationSource: 'Both cases',
+    });
+    send('analysis', {byClaim: {C: 'Checked both cases'}, review: 'Compare B'});
+  }
+  const {summary, remaining} = finish(send);
+  assert.equal(summary.originalAudit?.conflicts, 0);
+  assert.equal(summary.execution?.matched, 2);
+  assert.deepEqual(remaining, ['Review conflicts from earlier audits']);
+});
 
 test('two audits with equal totals and different inputs stay distinct', () => {
   const send = prepare(true);

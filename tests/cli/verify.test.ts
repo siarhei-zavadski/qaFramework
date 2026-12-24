@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test} from 'node:test';
+import {analyzeBoundaries} from '../../src/bva.ts';
+import {analyzePartitions} from '../../src/ep.ts';
+import {parseSpec} from '../../src/spec.ts';
 import {cli, tempDir} from '../helpers.ts';
 
 const dir = tempDir('qaf-verify-');
@@ -130,4 +133,96 @@ test('an empty feasible space cannot prove complete coverage', () => {
   );
   assert.match(result.stderr, /No positive case/);
   assert.equal(result.status, 1);
+});
+
+test('malformed validity and field names cannot earn coverage', () => {
+  const tagged = verify(model, {cases: [{input: valid, valid: 'false'}]});
+  assert.equal(tagged.status, 1);
+  assert.match(tagged.stderr, /expected an array/);
+  const ep = join(dir, 'reserved.json');
+  const samples = analyzePartitions(parseSpec(model));
+  const fields = {...samples.fields, ['__proto__']: samples.fields.plan};
+  writeFileSync(ep, JSON.stringify({...samples, fields}));
+  const result = cli('pairwise', '--ep', ep);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /reserved field name/);
+});
+
+test('empty BVA needs a companion file with fields', () => {
+  const spec = parseSpec(model);
+  const bva = join(dir, 'bva.json');
+  const ep = join(dir, 'ep.json');
+  const suite = join(dir, 'suite.json');
+  writeFileSync(bva, JSON.stringify(analyzeBoundaries(spec)));
+  writeFileSync(ep, JSON.stringify(analyzePartitions(spec)));
+  writeFileSync(suite, '[{}]');
+  const empty = cli('pairwise', '--bva', bva, '--verify', suite);
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /no fields/);
+  assert.doesNotMatch(empty.stderr, /tuples covered/);
+  writeFileSync(suite, JSON.stringify([valid]));
+  const both = cli('pairwise', '--bva', bva, '--ep', ep, '--verify', suite);
+  assert.equal(both.status, 0, both.stderr);
+  assert.match(both.stderr, /tuples covered: 3\/3/);
+});
+
+test('a declared dash is a literal even in a file-only audit', () => {
+  const ep = join(dir, 'ep.json');
+  const suite = join(dir, 'suite.json');
+  const rows = Object.keys(valid).map(name => ({...valid, [name]: '-'}));
+  for (const kind of ['invalid', 'wildcard', 'valid']) {
+    const fields = model.fields.map(field => ({
+      ...field,
+      invalid: kind === 'invalid' ? ['-'] : [],
+      values: kind === 'valid' ? ['-'] : field.values,
+    }));
+    const inputs =
+      kind === 'valid' ? [{plan: '-', country: '-', currency: '-'}] : rows;
+    writeFileSync(suite, JSON.stringify(inputs));
+    writeFileSync(ep, JSON.stringify(analyzePartitions(parseSpec({fields}))));
+    const files = cli('pairwise', '--ep', ep, '--verify', suite);
+    const spec = verify({fields}, inputs);
+    assert.equal(files.stderr, spec.stderr);
+    assert.equal(files.status, kind === 'invalid' ? 1 : 0, files.stderr);
+    assert.match(
+      files.stderr,
+      kind === 'invalid' ? /covered: 0\/3/ : /covered: 3\/3/,
+    );
+    if (kind === 'wildcard') assert.match(files.stderr, /partial cases: 3/);
+    if (kind === 'valid') assert.match(files.stderr, /positive cases: 1/);
+  }
+});
+
+test('adding the spec keeps a declared invalid dash in an edited EP', () => {
+  const fields = ['a', 'b', 'c'].map(name => ({
+    name,
+    type: 'string',
+    minLength: 2,
+    maxLength: 2,
+    invalid: [],
+  }));
+  const samples = analyzePartitions(parseSpec({fields}));
+  for (const items of Object.values(samples.fields)) {
+    const below = items.find(item => item.partition === 'below');
+    assert.ok(below);
+    below.value = '-';
+  }
+  const ep = join(dir, 'edited.json');
+  const spec = join(dir, 'model.json');
+  const suite = join(dir, 'rows.json');
+  const rows = fields.map(({name}) => ({
+    a: 'xx',
+    b: 'xx',
+    c: 'xx',
+    [name]: '-',
+  }));
+  writeFileSync(ep, JSON.stringify(samples));
+  writeFileSync(spec, JSON.stringify({fields}));
+  writeFileSync(suite, JSON.stringify(rows));
+  const args = ['--ep', ep, '--verify', suite];
+  for (const flags of [args, [...args, '--spec', spec]]) {
+    const result = cli('pairwise', ...flags);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /covered: 0\/3/);
+  }
 });

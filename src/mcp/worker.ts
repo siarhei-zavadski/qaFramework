@@ -33,20 +33,24 @@ function toArgv(flags: Record<string, unknown>): string[] {
   });
 }
 
-function truncate(text: string, hint = ''): string {
-  return text.length > MAX_RESPONSE_CHARS
-    ? `${text.slice(0, MAX_RESPONSE_CHARS)}\n... truncated${hint}`
-    : text;
+/** Only file tools append the marker outside each stream's payload budget. */
+function truncate(text: string, stream?: 'stdout' | 'stderr'): string {
+  if (text.length <= MAX_RESPONSE_CHARS) return text;
+  const marker = '\n... truncated';
+  const limit = stream
+    ? MAX_RESPONSE_CHARS
+    : MAX_RESPONSE_CHARS - marker.length;
+  const hint = stream === 'stdout' ? '; pass out to write a file' : '';
+  return text.slice(0, limit) + marker + hint;
 }
 
 /** Pass only JSON to the check process. It can read the module directory. */
 function checkInline(
   args: Record<string, unknown>,
-  planning = false,
-  transfer = false,
+  mode: 'mcp-plan' | 'mcp-check' | 'mcp-handoff',
   limit = MAX_RESPONSE_CHARS,
 ): ToolResult {
-  if (!planning && !isRecord(args.spec)) {
+  if (mode !== 'mcp-plan' && !isRecord(args.spec)) {
     return textResult('error: spec must be an inline object', true);
   }
   if (
@@ -55,18 +59,25 @@ function checkInline(
   ) {
     return textResult('error: actual must map case IDs to JSON scalars', true);
   }
+  // JSON.stringify would silently replace a nested overflow with null.
+  let overflow = false;
+  const input = JSON.stringify(args, (_key: string, value: unknown) => {
+    if (typeof value === 'number' && !Number.isFinite(value)) overflow = true;
+    return value;
+  });
+  if (overflow) return textResult('error: non-finite number in input', true);
   const child = spawnSync(
     process.execPath,
     [
       '--permission',
       `--allow-fs-read=${SRC}`,
       resolve(SRC, 'workflow.ts'),
-      transfer ? 'mcp-handoff' : planning ? 'mcp-plan' : 'mcp-check',
+      mode,
       String(limit),
     ],
     {
       cwd: SRC,
-      input: JSON.stringify(args),
+      input,
       encoding: 'utf8',
       maxBuffer: MAX_BUFFER_BYTES,
       timeout: TIMEOUT_MS,
@@ -81,14 +92,49 @@ function checkInline(
 
 const sessions = new Reviews();
 
+/** Never cut a token, an ID or a gap. Calculations already reserve header space. */
+function boundedReview(reply: Record<string, unknown>) {
+  const full = JSON.stringify(reply);
+  if (full.length <= MAX_RESPONSE_CHARS) return full;
+  const short = {...reply, truncated: true};
+  const field = Array.isArray(reply.remaining) ? 'remaining' : 'result';
+  const rows = reply[field];
+  if (!Array.isArray(rows)) {
+    // The remaining unbounded values are blocked and direct-check reasons.
+    const omit = {reason: undefined, omittedReason: true};
+    if (isRecord(rows))
+      return JSON.stringify({...short, result: {...rows, ...omit}});
+    return JSON.stringify({...short, ...omit});
+  }
+  const count = field === 'remaining' ? 'omittedRemaining' : 'omittedResult';
+  const total = rows.length + Number(reply[count] ?? 0);
+  const kept: string[] = [];
+  const compact: Record<string, unknown> = {
+    ...short,
+    [field]: kept,
+    [count]: total,
+  };
+  if (JSON.stringify(compact).length > MAX_RESPONSE_CHARS) {
+    delete compact.revision;
+    compact.omittedRevision = true;
+  }
+  let room = MAX_RESPONSE_CHARS - JSON.stringify(compact).length;
+  for (const row of rows) {
+    const cost = JSON.stringify(row).length + (kept.length ? 1 : 0);
+    if (cost > room) continue;
+    kept.push(row);
+    room -= cost;
+  }
+  compact[count] = total - kept.length;
+  return JSON.stringify(compact);
+}
+
 /** Isolate review calculations like standalone plan and handoff requests. */
 export function reviewCalculation(request: Record<string, unknown>) {
   // Reserve space for the next instruction and the single-use token.
-  const transfer = Object.hasOwn(request, 'spec');
   const reply = checkInline(
     request,
-    !transfer,
-    transfer,
+    Object.hasOwn(request, 'spec') ? 'mcp-handoff' : 'mcp-plan',
     MAX_RESPONSE_CHARS - 1024,
   );
   const text = reply.content[0].text;
@@ -102,7 +148,10 @@ export function reviewCalculation(request: Record<string, unknown>) {
 
 export function callTool(params: Record<string, unknown>): ToolResult {
   const tool = TOOLS.find(t => t.name === params.name);
-  if (!tool) return textResult(`error: unknown tool ${params.name}`, true);
+  if (!tool) {
+    const name = typeof params.name === 'string' ? params.name : '';
+    return textResult(truncate(`error: unknown tool ${name}`), true);
+  }
   const args = params.arguments === undefined ? {} : params.arguments;
   if (!isRecord(args)) {
     return textResult('error: arguments must be an object', true);
@@ -111,26 +160,29 @@ export function callTool(params: Record<string, unknown>): ToolResult {
     f => !Object.hasOwn(tool.inputSchema.properties, f),
   );
   if (unknown !== undefined) {
-    return textResult(`error: unknown argument ${unknown}`, true);
+    return textResult(truncate(`error: unknown argument ${unknown}`), true);
   }
   if (tool.name === 'qa_workflow') {
     try {
       if (['step', 'token', 'data'].some(key => Object.hasOwn(args, key)))
         return textResult(
-          JSON.stringify(sessions.submit(args, reviewCalculation)),
+          boundedReview(sessions.submit(args, reviewCalculation)),
           false,
         );
-      return textResult(workflowGuide(args.mode, args.section), false);
+      return textResult(
+        truncate(workflowGuide(args.mode, args.section)),
+        false,
+      );
     } catch (e) {
       return textResult(
-        `error: ${e instanceof Error ? e.message : String(e)}`,
+        truncate(`error: ${e instanceof Error ? e.message : String(e)}`),
         true,
       );
     }
   }
-  if (tool.name === 'qa_handoff') return checkInline(args, false, true);
-  if (tool.name === 'qa_check') return checkInline(args);
-  if (tool.name === 'qa_plan') return checkInline(args, true);
+  if (tool.name === 'qa_handoff') return checkInline(args, 'mcp-handoff');
+  if (tool.name === 'qa_check') return checkInline(args, 'mcp-check');
+  if (tool.name === 'qa_plan') return checkInline(args, 'mcp-plan');
   const {cwd, ...flags} = args;
   if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd)) {
     return textResult('error: cwd must be an existing absolute path', true);
@@ -152,8 +204,8 @@ export function callTool(params: Record<string, unknown>): ToolResult {
   );
   if (child.error) return textResult(`error: ${child.error.message}`, true);
   const text = [
-    truncate(child.stdout, '; pass out to write a file'),
-    truncate(child.stderr),
+    truncate(child.stdout, 'stdout'),
+    truncate(child.stderr, 'stderr'),
   ]
     .filter(Boolean)
     .join('\n');

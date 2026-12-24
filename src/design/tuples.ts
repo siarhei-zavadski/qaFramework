@@ -135,6 +135,7 @@ function tupleIndex(domains: Domains, strength: number, excluded?: Excluded) {
   const digits: number[] = [];
   let start = 0;
   let totalTuples = 0;
+  let excludedTuples = 0;
   let lowerBound = 0;
   for (const combo of combinations(order, strength)) {
     const length = combo.reduce((n, field) => n * field.values.length, 1);
@@ -156,12 +157,17 @@ function tupleIndex(domains: Domains, strength: number, excluded?: Excluded) {
         open[key] = 1;
       }
     }
+    if (excluded) {
+      // A key is excluded only if every occurrence was rejected.
+      const distinct = combo.reduce((n, field) => n * field.positions.size, 1);
+      excludedTuples += distinct - allowed;
+    }
     if (allowed) groups.push(group);
     lowerBound = Math.max(lowerBound, allowed);
     totalTuples += allowed;
     start = group.end;
   }
-  return {fields, order, groups, open, totalTuples, lowerBound};
+  return {fields, order, groups, open, totalTuples, excludedTuples, lowerBound};
 }
 
 /** Yield each uncovered tuple in its original product order. */
@@ -338,25 +344,23 @@ export function report(
   detailBudget = Infinity,
 ): Report {
   const size = Math.min(strength, Object.keys(domains).length);
-  const {fields, groups, open, totalTuples, lowerBound} = tupleIndex(
-    domains,
-    size,
-    excluded,
-  );
+  const {fields, groups, open, totalTuples, excludedTuples, lowerBound} =
+    tupleIndex(domains, size, excluded);
+  let missing = totalTuples;
   const newTuplesPerCase = rows.map(row => {
     const digits = fields.map(({name, positions}) => {
       const value = row[name];
       return value === undefined ? -1 : (positions.get(value) ?? -1);
     });
-    return cover(groups, open, digits);
+    const gain = cover(groups, open, digits);
+    missing -= gain;
+    return gain;
   });
   const uncovered: string[] = [];
-  let missing = 0;
   const digits: number[] = [];
   for (const group of groups) {
+    if (detailBudget <= 0 || uncovered.length === missing) break;
     for (const id of pending(group, open)) {
-      missing++;
-      if (detailBudget <= 0) continue;
       decode(group, id, digits);
       const cells = group.fields.map(({name, index, values}) =>
         cell(name, values[digits[index]]),
@@ -364,12 +368,13 @@ export function report(
       const line = cells.sort().join(' & ');
       detailBudget -= line.length + 1;
       if (detailBudget >= 0) uncovered.push(line);
+      if (detailBudget <= 0) break;
     }
   }
   return {
     strength: size,
     totalTuples,
-    excludedTuples: open.length - totalTuples,
+    excludedTuples,
     newTuplesPerCase,
     lowerBound,
     uncovered,

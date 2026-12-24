@@ -1,6 +1,12 @@
 /** @fileoverview Measure coverage for the supplied set of rows. */
 
-import {round, type Spec, type Rule, type Field} from '../model/spec.ts';
+import {
+  boundIndex,
+  gridPoint,
+  type Spec,
+  type Rule,
+  type Field,
+} from '../model/spec.ts';
 import type {Value, Confidence, Row, Domains} from '../model/values.ts';
 import {excludedBy} from '../design/generate.ts';
 import {uncoveredRules} from '../design/rules.ts';
@@ -30,18 +36,15 @@ function boundaryPoints(field: Field, excluded?: Excluded) {
       continue;
     for (const edge of new Set([min, max])) {
       if (edge === undefined) continue;
-      const unit = Math.round(edge / step);
-      if (!Number.isSafeInteger(unit)) {
+      const unit = boundIndex(field, edge);
+      if (!Number.isSafeInteger(Number(unit))) {
         skipped++;
         continue;
       }
       let incomplete = false;
-      for (const index of [unit - 1, unit, unit + 1]) {
-        const value = round(index * step, step);
-        if (
-          !Number.isSafeInteger(index) ||
-          Math.round(value / step) !== index
-        ) {
+      for (const index of [unit - 1n, unit, unit + 1n]) {
+        const value = gridPoint(index, step);
+        if (!Number.isSafeInteger(Number(index)) || value === undefined) {
           incomplete = true;
           continue;
         }

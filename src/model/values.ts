@@ -9,6 +9,51 @@ export type Domains = Record<string, Value[]>;
 /** How well the source supports an expected outcome. */
 export type Confidence = 'confirmed' | 'assumed' | 'unknown' | 'conflicting';
 
+/** Split a finite decimal into integer digits and a power of ten. */
+export function decimalParts(text: string) {
+  const [mantissa, exponent = '0'] = text.toLowerCase().split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const digits = (whole + fraction).replace(/^-?0*/, '');
+  if (!digits) return {digits: '0', power: 0};
+  let end = digits.length;
+  while (digits[end - 1] === '0') end--;
+  const sign = text.startsWith('-') ? '-' : '';
+  return {
+    digits: sign + digits.slice(0, end),
+    power: Number(exponent) - fraction.length + (digits.length - end),
+  };
+}
+
+/** A number must survive a JSON round trip without changing its decimal value. */
+export function numberError(source: string, value: number) {
+  if (!Number.isFinite(value)) return 'non-finite number in input';
+  const printed = String(value);
+  if (source === printed) return;
+  const before = decimalParts(source);
+  const after = decimalParts(printed);
+  if (before.digits !== after.digits || before.power !== after.power)
+    return 'number loses precision in input';
+}
+
+/** Reject rounded numbers before comparing observations or forwarding JSON. */
+export function parseJson(
+  text: string,
+  onNumberError?: (message: string, source: string) => unknown,
+): unknown {
+  return JSON.parse(
+    text,
+    (_key: string, value: unknown, context?: {source?: string}) => {
+      if (typeof value !== 'number') return value;
+      const source = context?.source;
+      if (!source) throw new Error('Missing JSON number source');
+      const message = numberError(source, value);
+      if (!message) return value;
+      if (onNumberError) return onNumberError(message, source);
+      throw new Error(message);
+    },
+  );
+}
+
 /** Validate a confidence label at an untrusted JSON boundary. */
 export function parseConfidence(value: unknown, where: string): Confidence {
   if (

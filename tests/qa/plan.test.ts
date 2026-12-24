@@ -32,6 +32,27 @@ assert.equal(
   'stale',
 );
 assert.equal(assess(reviewed).verdict, 'pass');
+const large = Number.MAX_SAFE_INTEGER + 1;
+for (const field of ['expected', 'assertion']) {
+  const checks = [{...countCheck, [field]: large}];
+  assert.throws(
+    () => assess({...inventory, claims: [{...countClaim, checks}]}),
+    /large integers as strings/,
+  );
+}
+assert.throws(
+  () => assess({...reviewed, results: [{...results[0], actual: -large}]}),
+  /result.actual: supply large integers as strings/,
+);
+const expected = '9007199254740992';
+const checks = [{...countCheck, expected, assertion: expected}];
+const ids = {...inventory, claims: [{...countClaim, checks}]};
+const key = assess(ids).entries[0].checks[0].key;
+const different = {...results[0], key, actual: '9007199254740993'};
+assert.equal(
+  assess({...ids, results: [different]}).entries[0].checks[0].execution,
+  'mismatch',
+);
 assert.equal(
   assess({...reviewed, revision: 'r2'}).entries[0].checks[0].execution,
   'stale',
@@ -75,6 +96,24 @@ const viewer = {
   readOnly: true,
 };
 const denied = {...viewer, id: 'no', authorized: false};
+const inspect = {...viewer, id: 'inspect'};
+const replay = {...reviewed, previous: assess(reviewed).snapshot};
+assert.deepEqual(
+  assess({...replay, capabilities: [inspect, viewer]}).focus,
+  [],
+);
+for (const capabilities of [
+  [{...inspect, readOnly: false}],
+  [{...inspect, authorized: false}],
+  [viewer],
+]) {
+  const updated = assess({...replay, capabilities});
+  assert.equal(updated.entries[0].checks[0].execution, 'stale');
+  assert.equal(updated.summary.withCurrentResults, 0);
+  assert.equal(updated.entries[0].review, null);
+  assert.equal(updated.verdict, 'unverified');
+  assert.deepEqual(updated.focus, ['C1']);
+}
 assert.equal(
   assess({
     ...inventory,

@@ -2,6 +2,8 @@
 
 import {parseFormula, type Formula} from './formula.ts';
 import {
+  decimalParts,
+  numberError,
   parseConfidence,
   isRecord,
   isValue,
@@ -121,9 +123,40 @@ const FIELD_TYPES: Record<FieldType, FieldTypeInfo> = {
   enum: {defaultInvalid: ['__invalid__']},
 };
 
-function decimals(step: number): number {
-  const [mantissa, exponent] = String(step).split('e-');
-  return (mantissa.split('.')[1] ?? '').length + Number(exponent ?? 0);
+function decimals(value: number): number {
+  return Math.max(0, -decimalParts(String(value)).power);
+}
+
+/** The exact step index of a JSON decimal, or undefined off the grid. */
+function gridIndex(value: number, step: number): bigint | undefined {
+  if (value === 0) return 0n;
+  if (step === 1 && Number.isSafeInteger(value)) return BigInt(value);
+  const point = decimalParts(String(value));
+  const unit = decimalParts(String(step));
+  // Neither coefficient has trailing zeros, so finer points cannot divide.
+  if (point.power < unit.power) return undefined;
+  const scaled = BigInt(point.digits) * 10n ** BigInt(point.power - unit.power);
+  const divisor = BigInt(unit.digits);
+  return scaled % divisor === 0n ? scaled / divisor : undefined;
+}
+
+/** Require a declared boundary to be an exact multiple of the field step. */
+export function boundIndex(field: Field, bound: number): bigint {
+  const index = gridIndex(bound, field.step);
+  if (index === undefined) {
+    throw new Error(
+      `${field.name}: ${bound} is not a multiple of step ${field.step}`,
+    );
+  }
+  return index;
+}
+
+/** Return a grid point only if its exact decimal survives JSON serialization. */
+export function gridPoint(index: bigint, step: number): number | undefined {
+  const {digits, power} = decimalParts(String(step));
+  const source = `${index * BigInt(digits)}e${power}`;
+  const point = Number(source);
+  return numberError(source, point) ? undefined : point;
 }
 
 /** Rounds away float noise such as 0.1 + 0.2, to the precision of `step`. */
@@ -137,6 +170,22 @@ export function pointToValue(field: Field, point: number): Value {
   return scale ? scale.toValue(point) : point;
 }
 
+/** Check a point against a range on the field's step grid. */
+export function inRange(
+  range: Partition,
+  point: number,
+  step: number,
+): boolean {
+  return (
+    Number.isFinite(point) &&
+    (range.min === undefined || point >= range.min) &&
+    (range.max === undefined || point <= range.max) &&
+    (step === 1
+      ? Number.isInteger(point)
+      : gridIndex(point, step) !== undefined)
+  );
+}
+
 /**
  * Partition that a value falls into, or undefined if it is in none. A range
  * holds only values on the step, so an off-step value can be `invalid`.
@@ -146,11 +195,7 @@ export function partitionOf(field: Field, value: Value): Partition | undefined {
   return field.partitions.find(p =>
     p.values
       ? p.values.some(v => sameValue(v, value))
-      : point !== undefined &&
-        round(Math.round(point / field.step) * field.step, field.step) ===
-          point &&
-        (p.min === undefined || point >= p.min) &&
-        (p.max === undefined || point <= p.max),
+      : point !== undefined && inRange(p, point, field.step),
   );
 }
 
@@ -257,16 +302,23 @@ function completeRanges(
   ranges: Partition[],
   field: Field,
   scale: Scale,
+  autoInvalid: boolean,
 ): Partition[] {
   const {name, step} = field;
-  const units = (bound: number) => Math.round(bound / step);
+  function neighbour(bound: number, direction: -1n | 1n): number {
+    const point = gridPoint(boundIndex(field, bound) + direction, step);
+    if (point === undefined) {
+      throw new Error(
+        `${name}: cannot represent an invalid boundary one step from ${bound} with step ${step}. Set autoInvalid: false to disable automatic invalid ranges`,
+      );
+    }
+    return point;
+  }
   for (const p of ranges) {
     if (p.min === undefined && scale.floor > -Infinity) p.min = scale.floor;
     for (const bound of [p.min, p.max]) {
       if (bound === undefined) continue;
-      if (round(units(bound) * step, step) !== bound) {
-        throw new Error(`${name}: ${bound} is not a multiple of step ${step}`);
-      }
+      boundIndex(field, bound);
       if (bound < scale.floor) {
         throw new Error(`${name}: ${bound} is below ${scale.floor}`);
       }
@@ -280,43 +332,42 @@ function completeRanges(
   );
   const complete: Partition[] = [];
   const first = sorted[0];
-  if (first?.min !== undefined && first.min - step >= scale.floor) {
+  if (autoInvalid && first?.min !== undefined && first.min > scale.floor) {
     const min = scale.floor > -Infinity ? scale.floor : undefined;
     complete.push({
       label: 'below',
       valid: false,
       min,
-      max: round(first.min - step, step),
+      max: neighbour(first.min, -1n),
     });
   }
   sorted.forEach((p, i) => {
     const next = sorted[i + 1];
     complete.push(p);
     if (!next) return;
-    if (
-      p.max === undefined ||
-      next.min === undefined ||
-      units(next.min) <= units(p.max)
-    ) {
+    if (p.max === undefined || next.min === undefined || next.min <= p.max) {
       throw new Error(
         `${name}: partitions ${p.label} and ${next.label} overlap`,
       );
     }
-    if (units(next.min) - units(p.max) > 1) {
+    if (
+      autoInvalid &&
+      boundIndex(field, next.min) - boundIndex(field, p.max) > 1n
+    ) {
       complete.push({
         label: `gap:${p.label}:${next.label}`,
         valid: false,
-        min: round(p.max + step, step),
-        max: round(next.min - step, step),
+        min: neighbour(p.max, 1n),
+        max: neighbour(next.min, -1n),
       });
     }
   });
   const last = sorted.at(-1);
-  if (last?.max !== undefined) {
+  if (autoInvalid && last?.max !== undefined) {
     complete.push({
       label: 'above',
       valid: false,
-      min: round(last.max + step, step),
+      min: neighbour(last.max, 1n),
     });
   }
   return complete;
@@ -333,16 +384,21 @@ const FIELD_KEYS = [
   'invalidConfidence',
 ];
 
-function parseField(raw: unknown): Field {
-  if (!isRecord(raw) || typeof raw.name !== 'string' || !raw.name) {
+function fieldName(name: unknown): string {
+  if (typeof name !== 'string' || !name) {
     throw new Error('every field needs a name');
   }
-  const name = raw.name;
   // Rows and value maps are plain objects keyed by field name, so a name that
   // Object.prototype defines (`__proto__`, `constructor`) is lost or misread.
   if (Object.hasOwn(Object.prototype, name)) {
     throw new Error(`${name}: reserved field name`);
   }
+  return name;
+}
+
+function parseField(raw: unknown): Field {
+  if (!isRecord(raw)) throw new Error('every field needs a name');
+  const name = fieldName(raw.name);
   if (!isFieldType(raw.type)) {
     throw new Error(`${name}: unknown type ${String(raw.type)}`);
   }
@@ -353,6 +409,8 @@ function parseField(raw: unknown): Field {
   const info = FIELD_TYPES[type];
   const step = optionalNumber(raw, 'step', name) ?? 1;
   if (!(step > 0)) throw new Error(`${name}: step must be > 0`);
+  if (decimals(step) > 100)
+    throw new Error(`${name}: step supports at most 100 decimal places`);
   if (type !== 'number' && step !== 1) {
     throw new Error(`${name}: step only applies to number fields`);
   }
@@ -393,9 +451,7 @@ function parseField(raw: unknown): Field {
   }
   field.partitions = [
     ...(info.scale && ranges.length
-      ? completeRanges(ranges, field, info.scale).filter(
-          p => autoInvalid || ranges.includes(p),
-        )
+      ? completeRanges(ranges, field, info.scale, autoInvalid)
       : []),
     ...sets,
     ...invalid.map(value => ({
@@ -648,7 +704,7 @@ export function parseResult(raw: unknown, file: string): Result {
   const error = new Error(`${file}: not a bva/ep output file`);
   if (
     !isRecord(raw) ||
-    typeof raw.technique !== 'string' ||
+    (raw.technique !== 'ep' && raw.technique !== 'bva') ||
     !isRecord(raw.fields)
   ) {
     throw error;
@@ -656,7 +712,7 @@ export function parseResult(raw: unknown, file: string): Result {
   const fields: Record<string, Item[]> = {};
   for (const [name, items] of Object.entries(raw.fields)) {
     if (!Array.isArray(items) || !items.every(isItem)) throw error;
-    fields[name] = items;
+    fields[fieldName(name)] = items;
   }
   return {technique: raw.technique, fields};
 }

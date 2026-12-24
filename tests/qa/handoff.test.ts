@@ -113,6 +113,40 @@ test('audit preserves supplied cases without asserting execution', () => {
   assert.deepEqual(selected.cases, verify);
 });
 
+test('audit reports unresolved claims even on uncovered rules', () => {
+  const input = JSON.parse(
+    readFileSync(resolve(root, 'examples/handoff.json'), 'utf8'),
+  );
+  input.spec.rules[1].claimIds.push('missing');
+  const verify = [{id: 'T', input: {enabled: true}, expected: 'on'}];
+  const packet = handoff({...input, verify}).full;
+  assert.equal(packet.counts.uncoveredRules, 1);
+  assert.equal(packet.counts.mappedClaims, 1);
+  assert.ok(packet.gaps.includes('Unresolved claim: missing'));
+  assert.ok(packet.gaps.includes('No case for claim: C2'));
+  assert.ok('assertions' in packet.result);
+  assert.equal(packet.result.assertions.correct, 1);
+});
+
+test('handoff rejects outer whitespace in IDs and preserves free text', () => {
+  for (const change of [
+    {claims: [{...claims[0], id: 'C '}]},
+    {sources: [{...sources[0], id: ' S'}]},
+    {claims: [{...claims[0], sourceIds: ['S ']}]},
+    {claims: [{...claims[0], dependsOn: [' C']}]},
+    {verify: [{id: 'T\t', input: a.input}]},
+    {view: 'select', caseIds: [' ' + a.id]},
+  ]) {
+    assert.throws(() => handoff({...request, ...change}), /outer spaces/);
+  }
+  const statement = '  Check price\n';
+  const snapshot = handoff({
+    ...request,
+    claims: [{...claims[0], statement}],
+  }).full.snapshot;
+  assert.equal(snapshot.claims[0].statement, statement);
+});
+
 test('CLI and MCP agree, no implicit storage, opt-in file remains complete', t => {
   const cwd = mkdtempSync(resolve(tmpdir(), 'qa-export-'));
   t.after(() => rmSync(cwd, {force: true, recursive: true}));
