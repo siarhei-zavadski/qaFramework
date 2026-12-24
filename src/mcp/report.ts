@@ -71,17 +71,22 @@ export function boundedResult(result: Result, limit: number): string {
     })),
   };
   let remaining = limit - JSON.stringify(short).length;
-  if (remaining < 0) throw new Error('limit: too small for the report summary');
-  // A prefix can identify a different case. Restore only complete IDs that fit.
+  // Keep as many whole IDs as fit, preserving finding order. A short ID
+  // can take less space than the omission marker.
   const markerSize = JSON.stringify({omittedId: true}).length;
-  short.findings = short.findings.map((item, index) => {
+  const candidates = short.findings.flatMap((item, index) => {
     const {id} = findings[index];
-    if (!id || id.length > limit) return item;
+    if (!id || id.length > limit) return [];
     const cost = JSON.stringify({id}).length - markerSize;
-    if (cost > remaining) return item;
-    remaining -= cost;
-    return {...item, omittedId: undefined, id};
+    return [{index, cost, detail: {...item, omittedId: undefined, id}}];
   });
+  candidates.sort((a, b) => a.cost - b.cost);
+  for (const {index, cost, detail} of candidates) {
+    if (cost > 0 && cost > remaining) break;
+    short.findings[index] = detail;
+    remaining -= cost;
+  }
+  if (remaining < 0) throw new Error('limit: too small for the report summary');
   return JSON.stringify(short);
 }
 

@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {plan as assess} from '../../src/plan.ts';
 import {audit, check} from '../../src/workflow.ts';
 import {sectionNames, workflowGuide} from '../../src/guide.ts';
+import {boundedResult} from '../../src/mcp/report.ts';
 import {inlineRequest, mappedRequest, longAudit} from '../requests.ts';
 import {inventory, reviewed} from '../plan-request.ts';
 import {entry} from '../plugin.ts';
@@ -145,6 +146,23 @@ assert.equal(compact.summary.conflicts, 2);
 assert.equal(compact.findings[0].id, sharedId + '-2');
 assert.equal(compact.findings[1].id, undefined);
 assert.equal(compact.findings[1].omittedId, true);
+
+// A one-character ID frees enough space for the other ID to fit exactly.
+const conflicts = [
+  {id: 'X'.repeat(99179), input: {plan: 'free'}, expected: 'X'.repeat(100021)},
+  {id: 'K', input: {plan: 'pro'}, expected: 'basic'},
+];
+for (const verify of [conflicts, conflicts.toReversed()]) {
+  const report = audit({spec: inlineRequest.spec, verify});
+  const text = boundedResult(report, 100000);
+  assert.equal(text.length, 100000);
+  const {findings} = JSON.parse(text);
+  for (const [index, item] of verify.entries()) {
+    assert.equal(findings[index].id, item.id);
+    assert.equal(findings[index].omittedId, undefined);
+  }
+}
+
 assert.equal(sections.length, sectionNames.length);
 for (const [index, section] of sectionNames.entries()) {
   assert.equal(

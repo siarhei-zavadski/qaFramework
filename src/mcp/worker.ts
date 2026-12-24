@@ -33,10 +33,15 @@ function toArgv(flags: Record<string, unknown>): string[] {
   });
 }
 
-function truncate(text: string, hint = ''): string {
-  return text.length > MAX_RESPONSE_CHARS
-    ? `${text.slice(0, MAX_RESPONSE_CHARS)}\n... truncated${hint}`
-    : text;
+/** Only file tools append the marker outside each stream's payload budget. */
+function truncate(text: string, stream?: 'stdout' | 'stderr'): string {
+  if (text.length <= MAX_RESPONSE_CHARS) return text;
+  const marker = '\n... truncated';
+  const limit = stream
+    ? MAX_RESPONSE_CHARS
+    : MAX_RESPONSE_CHARS - marker.length;
+  const hint = stream === 'stdout' ? '; pass out to write a file' : '';
+  return text.slice(0, limit) + marker + hint;
 }
 
 /** Pass only JSON to the check process. It can read the module directory. */
@@ -88,6 +93,43 @@ function checkInline(
 
 const sessions = new Reviews();
 
+/** Never cut a token, an ID or a gap. Calculations already reserve header space. */
+function boundedReview(reply: Record<string, unknown>) {
+  const full = JSON.stringify(reply);
+  if (full.length <= MAX_RESPONSE_CHARS) return full;
+  const short = {...reply, truncated: true};
+  const field = Array.isArray(reply.remaining) ? 'remaining' : 'result';
+  const rows = reply[field];
+  if (!Array.isArray(rows)) {
+    // The remaining unbounded values are blocked and direct-check reasons.
+    const omit = {reason: undefined, omittedReason: true};
+    if (isRecord(rows))
+      return JSON.stringify({...short, result: {...rows, ...omit}});
+    return JSON.stringify({...short, ...omit});
+  }
+  const count = field === 'remaining' ? 'omittedRemaining' : 'omittedResult';
+  const total = rows.length + Number(reply[count] ?? 0);
+  const kept: string[] = [];
+  const compact: Record<string, unknown> = {
+    ...short,
+    [field]: kept,
+    [count]: total,
+  };
+  if (JSON.stringify(compact).length > MAX_RESPONSE_CHARS) {
+    delete compact.revision;
+    compact.omittedRevision = true;
+  }
+  let room = MAX_RESPONSE_CHARS - JSON.stringify(compact).length;
+  for (const row of rows) {
+    const cost = JSON.stringify(row).length + (kept.length ? 1 : 0);
+    if (cost > room) continue;
+    kept.push(row);
+    room -= cost;
+  }
+  compact[count] = total - kept.length;
+  return JSON.stringify(compact);
+}
+
 /** Isolate review calculations like standalone plan and handoff requests. */
 export function reviewCalculation(request: Record<string, unknown>) {
   // Reserve space for the next instruction and the single-use token.
@@ -109,7 +151,10 @@ export function reviewCalculation(request: Record<string, unknown>) {
 
 export function callTool(params: Record<string, unknown>): ToolResult {
   const tool = TOOLS.find(t => t.name === params.name);
-  if (!tool) return textResult(`error: unknown tool ${params.name}`, true);
+  if (!tool) {
+    const name = typeof params.name === 'string' ? params.name : '';
+    return textResult(truncate(`error: unknown tool ${name}`), true);
+  }
   const args = params.arguments === undefined ? {} : params.arguments;
   if (!isRecord(args)) {
     return textResult('error: arguments must be an object', true);
@@ -118,19 +163,22 @@ export function callTool(params: Record<string, unknown>): ToolResult {
     f => !Object.hasOwn(tool.inputSchema.properties, f),
   );
   if (unknown !== undefined) {
-    return textResult(`error: unknown argument ${unknown}`, true);
+    return textResult(truncate(`error: unknown argument ${unknown}`), true);
   }
   if (tool.name === 'qa_workflow') {
     try {
       if (['step', 'token', 'data'].some(key => Object.hasOwn(args, key)))
         return textResult(
-          JSON.stringify(sessions.submit(args, reviewCalculation)),
+          boundedReview(sessions.submit(args, reviewCalculation)),
           false,
         );
-      return textResult(workflowGuide(args.mode, args.section), false);
+      return textResult(
+        truncate(workflowGuide(args.mode, args.section)),
+        false,
+      );
     } catch (e) {
       return textResult(
-        `error: ${e instanceof Error ? e.message : String(e)}`,
+        truncate(`error: ${e instanceof Error ? e.message : String(e)}`),
         true,
       );
     }
@@ -159,8 +207,8 @@ export function callTool(params: Record<string, unknown>): ToolResult {
   );
   if (child.error) return textResult(`error: ${child.error.message}`, true);
   const text = [
-    truncate(child.stdout, '; pass out to write a file'),
-    truncate(child.stderr),
+    truncate(child.stdout, 'stdout'),
+    truncate(child.stderr, 'stderr'),
   ]
     .filter(Boolean)
     .join('\n');
