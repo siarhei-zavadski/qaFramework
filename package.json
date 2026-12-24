@@ -1,6 +1,6 @@
 {
   "name": "qa-framework",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "qaRuntimeLayout": 2,
   "private": true,
   "repository": "github:siarhei-zavadski/qaFramework",
