@@ -32,6 +32,8 @@ Generated negative cases have no claim IDs. In `handoff`, their observations sta
 
 ### MCP output
 
+The server supports MCP protocol version `2025-06-18`. It returns this version if the client requests an unsupported version.
+
 Use a new relative file such as `generated/run 1/result.json`.
 The optional leading `./` works with MCP. Each path component must start with
 a letter, number, underscore or hyphen. Internal spaces and dots are allowed.
@@ -242,8 +244,13 @@ It never calls the target or discovers missing source clauses by itself. Compare
 
 For `plan`, use strings for integers outside the safe range of JavaScript numbers.
 Apply this rule to `expected`, `assertion` and `actual`.
+Use each key only once in a JSON object. The CLI and MCP reject duplicate keys.
 The CLI and MCP reject JSON numbers that change value when the tool converts them back to decimal.
+
 Repeat the check if the selected tool, its authorization or its `readOnly` setting changes.
+Pass the latest `snapshot` as `previous` on each call.
+The snapshot tracks tool changes even if you restore the original settings.
+The planner cannot detect changes that you omit from the history.
 
 For audits, inspect `assertions` separately from input hits. An unreachable rule fails validation. An empty positive domain triggers a warning.
 
@@ -326,17 +333,29 @@ For example, `--values=a,,b` gives `["a","","b"]`.
 Use `--invalid=` for an empty list. The CLI rejects `--values=` because an enum needs at least one value.
 For a list with only one empty string, use `[""]` in a JSON spec with `--spec`.
 
+Use `--spec` or the single field flags such as `--name` and `--values` separately.
 If you edit EP or BVA samples, supply the current `--spec` with both files.
+Each file must match its flag. Use `--ep` for EP and `--bva` for BVA.
 Each value must belong to its stated partition and have the correct `valid` flag.
+
+Use `--verify` without `--out` or `--adapter`. The report goes to stderr.
 In `--verify`, a declared invalid `"-"` makes the row invalid. Only an undeclared `"-"` acts as a wildcard.
 
 If the requested strength exceeds the field count, the suite shows it in `requestedStrength`.
 The `strength` and `technique` fields show the effective strength.
 
-For local pairwise output, use regular files for the suite and its `.system.json` companion.
+Use a separate output path for each technique. EP and BVA reject paths that refer to the input spec.
+For local pairwise output, use a regular file with the `.json` suffix.
+The CLI reserves `.system.json` for the adapter output. Keep the two files together.
 The CLI rejects directories and symbolic links at either destination.
+
+Choose a new name if the companion exists without the suite.
 Keep both paths separate from all inputs. A failed replacement triggers a rollback.
 If rollback fails, check the error for the backup path. Avoid concurrent writes to the same pair.
+
+The adapter receives `0` for `-0`, as in the saved JSON.
+Check the warning if two positive cases have the same system input and different expected results.
+The CLI supplies the negative base row. If you call `adaptCases` directly, supply that row for negative cases with multiple fields.
 
 ### Spec defaults
 
@@ -362,7 +381,10 @@ Other commands are `update`, `uninstall` and `doctor`.
 The installer accepts `--claude`, `--cursor`, `--scope user|local|project`, `--cursor-mode config|plugin`, `--yes` and `--dry-run`.
 
 Use `doctor --dry-run` to preview the checks. The installer makes no external calls or changes, even with `--smoke`.
+For Claude Code, `doctor` checks each applicable scope unless you specify `--scope`.
+
 Without `--dry-run`, `doctor --smoke` can send one real Claude Code prompt. Charges can apply.
+This check requires an enabled user plugin and a successful worker check. Windows does not support this check.
 
 In the Claude Code plugin, use `qa-framework:qa`. For Cursor links, use `npx github:siarhei-zavadski/qaFramework update --cursor`.
 The installer leaves unrelated skills in place.
@@ -403,6 +425,13 @@ CLI-only uninstall keeps unrelated files. If `qa-framework-cli` remains without
 After a completed uninstall, move the remaining folder to a safe backup location and reinstall with `--cli-only`.
 For an interrupted installation, restore the original receipt and matching files from backup first.
 The installer will not adopt unmanaged files.
+
+### Claude Code plugin management
+
+The Claude Code installer checks that the marketplace has the selected source before an install or update.
+Without a scope, an update applies to the user and the current project.
+An uninstall uses the user scope by default.
+The installer keeps the marketplace if it cannot verify the plugin list or if another plugin still needs it.
 
 ### Claude Code by hand
 
@@ -447,6 +476,9 @@ config of Cursor by default:
 - It adds a `qa-framework` server to `~/.cursor/mcp.json`.
 - It links the skill into `~/.cursor/skills/` and the subagents into
   `~/.cursor/agents/`.
+
+Before a change to the MCP file, the installer checks the server entry again.
+If the entry changed, review the new file before you retry.
 
 If a skill path conflicts during installation or update, the installer stops before migration.
 The installer checks the runtime files, skill and MCP before it removes old links.
