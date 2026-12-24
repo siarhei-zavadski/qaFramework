@@ -1,12 +1,26 @@
 /** @fileoverview CLI flags, coverage reports and file output for t-wise suites. */
 
-import {lstatSync, rmSync} from 'node:fs';
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  lstatSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  type BigIntStats,
+} from 'node:fs';
+import {dirname, join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {
   generatedPath,
   mcpOutput,
   inputOptions,
   loadSpec,
+  parseNumber,
   readJson,
   write,
 } from './io.ts';
@@ -83,8 +97,12 @@ function printReport(
   return complete;
 }
 
-function isCase(x: unknown): x is {valid?: unknown; input: Row} {
-  return isRecord(x) && isRow(x.input);
+function isCase(x: unknown): x is {valid?: boolean; input: Row} {
+  return (
+    isRecord(x) &&
+    isRow(x.input) &&
+    (x.valid === undefined || typeof x.valid === 'boolean')
+  );
 }
 
 /** Positive rows of a suite: a JSON array of rows, or a pairwise output file. */
@@ -208,6 +226,95 @@ function checkPartitionValues(spec: Spec, results: Result[]): void {
   }
 }
 
+function outputFile(path: string, replace: boolean) {
+  const file = lstatSync(path, {throwIfNoEntry: false, bigint: true});
+  if (!file) return;
+  if (!file.isFile())
+    throw new Error(`${path}: expected a regular output file`);
+  if (replace) accessSync(path, constants.W_OK);
+  return file;
+}
+
+interface OutputPair {
+  out: string;
+  systemOut: string;
+  inputs: string[];
+}
+
+function sameFile(file?: BigIntStats, other?: BigIntStats) {
+  return file && other && file.dev === other.dev && file.ino === other.ino;
+}
+
+function checkOutputs(
+  {out, systemOut, inputs}: OutputPair,
+  withAdapter: boolean,
+) {
+  const primary = outputFile(out, true);
+  const system = outputFile(systemOut, withAdapter);
+  if (sameFile(primary, system))
+    throw new Error(`${out} and ${systemOut}: expected distinct output files`);
+  for (const path of inputs) {
+    const source = statSync(path, {bigint: true, throwIfNoEntry: false});
+    if (sameFile(primary, source) || sameFile(system, source))
+      throw new Error(`${path}: output would replace an input file`);
+  }
+  return {primary, system};
+}
+
+/**
+ * Stage both local files on the destination filesystem. The primary rename
+ * comes last, so only the adapter file needs rollback on an ordinary failure.
+ * The pair is not atomic across crashes or concurrent writers.
+ */
+function publish(pair: OutputPair, suite: unknown, adapted?: unknown) {
+  const {out, systemOut} = pair;
+  const {primary, system} = checkOutputs(pair, adapted !== undefined);
+  const dir = mkdtempSync(join(realpathSync(dirname(out)), '.pairwise-'));
+  const staged = join(dir, 'suite');
+  const sibling = join(dir, 'system');
+  const backup = join(dir, 'previous');
+  let saved = false;
+  let installed = false;
+  try {
+    write(staged, suite);
+    if (primary) chmodSync(staged, Number(primary.mode & 0o777n));
+    if (adapted !== undefined) {
+      write(sibling, adapted);
+      if (system) chmodSync(sibling, Number(system.mode & 0o777n));
+    }
+    if (system) {
+      renameSync(systemOut, backup);
+      saved = true;
+    }
+    if (adapted !== undefined) {
+      renameSync(sibling, systemOut);
+      installed = true;
+    }
+    renameSync(staged, out);
+    saved = false;
+  } catch (error) {
+    try {
+      if (saved) {
+        renameSync(backup, systemOut);
+        saved = false;
+      } else if (installed) unlinkSync(systemOut);
+    } catch (rollback) {
+      const location = saved ? ` Backup retained at ${backup}.` : '';
+      throw new Error(`${error}. Rollback failed: ${rollback}.${location}`);
+    }
+    throw error;
+  } finally {
+    // Keep the only backup if restoring it also failed.
+    if (!saved) {
+      try {
+        rmSync(dir, {recursive: true, force: true});
+      } catch (error) {
+        console.error(`warning: could not clean up ${dir}: ${error}`);
+      }
+    }
+  }
+}
+
 /** Generate a suite or verify supplied rows against the requested domains. */
 export async function main() {
   const {values: flags} = parseArgs({
@@ -221,6 +328,9 @@ export async function main() {
       adapter: {type: 'string'},
     },
   });
+  for (const flag of ['spec', 'adapter', 'verify', 'out'] as const) {
+    if (flags[flag]?.trim() === '') throw new Error(`--${flag} needs a file`);
+  }
   const spec = flags.spec || flags.name ? loadSpec(flags) : undefined;
   const files = [flags.ep, flags.bva].filter(f => f !== undefined);
   let params: Params;
@@ -238,12 +348,11 @@ export async function main() {
   const strength =
     flags.strength === undefined
       ? (spec?.strength ?? 2)
-      : Number(flags.strength);
+      : parseNumber(flags.strength);
   if (!Number.isInteger(strength) || strength < 1) {
     throw new Error('--strength must be a positive integer');
   }
   if (flags.verify !== undefined) {
-    if (!flags.verify.trim()) throw new Error('--verify needs a file');
     const domains = validDomains(params);
     if (flags.adapter) throw new Error('--verify does not take --adapter');
     if (spec) validateAuditModel(spec, domains, params, strength);
@@ -285,20 +394,21 @@ export async function main() {
     strength: effective,
     ...(strength !== effective && {requestedStrength: strength}),
   };
-  const systemOut = flags.out
-    ? flags.out.replace(/(\.json)?$/, '.system.json')
+  const pair = flags.out
+    ? {
+        out: flags.out,
+        systemOut: flags.out.replace(/(\.json)?$/, '.system.json'),
+        inputs: [flags.spec, ...files, flags.adapter].filter(
+          f => f !== undefined,
+        ),
+      }
     : undefined;
-  if (flags.out && systemOut && !mcpOutput) {
-    // Validate both destinations before writing or retiring either file.
-    for (const path of [flags.out, systemOut]) {
-      const current = lstatSync(path, {throwIfNoEntry: false});
-      if (current && !current.isFile())
-        throw new Error(`${path}: expected a regular output file`);
-    }
-  }
+  let adapted;
   if (flags.adapter) {
     // ponytail: CLI only, never exposed through mcp.ts: this runs local JS.
-    if (!systemOut) throw new Error('--adapter needs --out');
+    if (!pair) throw new Error('--adapter needs --out');
+    // Reject bad destinations before running local code. Recheck at publication.
+    if (!mcpOutput) checkOutputs(pair, true);
 
     const {systemCases, warnings} = await adaptCases(
       flags.adapter,
@@ -306,15 +416,16 @@ export async function main() {
       negatives ? base : undefined,
     );
     for (const line of warnings) console.error(line);
-    write(systemOut, {...metadata, cases: systemCases});
+    adapted = {...metadata, cases: systemCases};
   } else if (
-    systemOut &&
+    pair &&
     mcpOutput &&
-    lstatSync(generatedPath(systemOut, false), {throwIfNoEntry: false})
+    lstatSync(generatedPath(pair.systemOut, false), {throwIfNoEntry: false})
   ) {
     throw new Error('Adapter output already exists. Choose a new name.');
   }
-  write(flags.out, {...metadata, cases});
-  if (systemOut && !flags.adapter && !mcpOutput)
-    rmSync(systemOut, {force: true});
+  const suite = {...metadata, cases};
+  if (pair && !mcpOutput) return publish(pair, suite, adapted);
+  if (pair && adapted) write(pair.systemOut, adapted);
+  write(flags.out, suite);
 }

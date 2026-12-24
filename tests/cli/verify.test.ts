@@ -135,6 +135,19 @@ test('an empty feasible space cannot prove complete coverage', () => {
   assert.equal(result.status, 1);
 });
 
+test('malformed validity and field names cannot earn coverage', () => {
+  const tagged = verify(model, {cases: [{input: valid, valid: 'false'}]});
+  assert.equal(tagged.status, 1);
+  assert.match(tagged.stderr, /expected an array/);
+  const ep = join(dir, 'reserved.json');
+  const samples = analyzePartitions(parseSpec(model));
+  const fields = {...samples.fields, ['__proto__']: samples.fields.plan};
+  writeFileSync(ep, JSON.stringify({...samples, fields}));
+  const result = cli('pairwise', '--ep', ep);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /reserved field name/);
+});
+
 test('empty BVA needs a companion file with fields', () => {
   const spec = parseSpec(model);
   const bva = join(dir, 'bva.json');

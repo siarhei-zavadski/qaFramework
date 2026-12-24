@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {
   existsSync,
+  linkSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   symlinkSync,
   writeFileSync,
@@ -208,17 +210,144 @@ test('the primary file cannot link to the adapter output', t => {
   assert.equal(readFileSync(system, 'utf8'), 'previous');
 });
 
-test('an empty verify path never switches to generation', () => {
-  const out = join(tempDir('qaf-empty-verify-'), 'out.json');
-  const result = cli(
-    'pairwise',
-    '--spec',
-    exerciseSpec,
-    '--verify=',
-    '--out',
-    out,
-  );
+test('both output names must identify distinct files', () => {
+  const dir = tempDir('qaf-same-output-');
+  const out = join(dir, 'batch.json');
+  const system = join(dir, 'batch.system.json');
+  writeFileSync(out, 'previous');
+  linkSync(out, system);
+  const result = cli('pairwise', '--spec', exerciseSpec, '--out', out);
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /--verify needs a file/);
-  assert.equal(existsSync(out), false);
+  assert.match(result.stderr, /distinct output files/);
+  assert.equal(readFileSync(out, 'utf8'), 'previous');
+  assert.equal(readFileSync(system, 'utf8'), 'previous');
+});
+
+test('neither output can replace an input, even during stale file cleanup', () => {
+  for (const name of ['batch.json', 'batch.system.json']) {
+    const dir = tempDir('qaf-overlap-');
+    const spec = join(dir, name);
+    const original = readFileSync(exerciseSpec, 'utf8');
+    writeFileSync(spec, original);
+    const result = cli(
+      'pairwise',
+      '--spec',
+      spec,
+      '--out',
+      join(dir, 'batch.json'),
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /replace an input file/);
+    assert.deepEqual(readdirSync(dir), [name]);
+    assert.equal(readFileSync(spec, 'utf8'), original);
+  }
+});
+
+test('a failed write or rename preserves the pair with or without an adapter', () => {
+  const dir = tempDir('qaf-rollback-');
+  const out = join(dir, 'batch.json');
+  const system = join(dir, 'batch.system.json');
+  const adapter = join(dir, 'adapter.mjs');
+  const fault = join(dir, 'fault.cjs');
+  writeFileSync(adapter, 'export const toInput = row => ({wrapped: row});');
+  writeFileSync(out, 'old suite');
+  // Inject a short write or a final rename failure only in the child process.
+  writeFileSync(
+    fault,
+    `
+    const fs = require('node:fs');
+    const write = fs.writeFileSync;
+    fs.writeFileSync = (path, data, ...args) => {
+      if (process.env.FAIL_WRITE && String(data).includes('"wrapped"')) {
+        write(path, '{');
+        throw new Error('injected write failure');
+      }
+      return write(path, data, ...args);
+    };
+    const rename = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (process.env.FAIL_RESTORE && from.endsWith('previous'))
+        throw new Error('injected restore failure');
+      if (to === ${JSON.stringify(out)}) {
+        const sibling = ${JSON.stringify(system)};
+        if (process.argv.includes('--adapter')) {
+          require('node:assert').match(fs.readFileSync(sibling, 'utf8'), /"wrapped"/);
+        } else {
+          require('node:assert').ok(!fs.existsSync(sibling));
+        }
+        throw new Error('injected rename failure');
+      }
+      return rename(from, to);
+    };
+    require('node:module').syncBuiltinESMExports();
+  `,
+  );
+  for (const [useAdapter, hadSystem, failWrite, failRestore] of [
+    [true, false, false],
+    [true, true, true],
+    [true, true, false],
+    [false, true, false],
+    [true, true, false, true],
+  ]) {
+    if (hadSystem) writeFileSync(system, 'old adapter');
+    const before = readdirSync(dir).sort();
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--require',
+        fault,
+        'src/pairwise.ts',
+        '--spec',
+        exerciseSpec,
+        '--out',
+        out,
+        ...(useAdapter ? ['--adapter', adapter] : []),
+      ],
+      {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          FAIL_WRITE: failWrite ? '1' : '',
+          FAIL_RESTORE: failRestore ? '1' : '',
+        },
+      },
+    );
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      failWrite ? /injected write failure/ : /injected rename failure/,
+    );
+    assert.equal(readFileSync(out, 'utf8'), 'old suite');
+    if (failRestore) {
+      assert.match(result.stderr, /injected restore failure/);
+      const backup = /Backup retained at (.*previous)/.exec(result.stderr);
+      assert.ok(backup);
+      assert.equal(readFileSync(backup[1], 'utf8'), 'old adapter');
+      continue;
+    }
+    if (hadSystem) assert.equal(readFileSync(system, 'utf8'), 'old adapter');
+    assert.deepEqual(readdirSync(dir).sort(), before);
+  }
+});
+
+test('empty paths or rounded strength never trigger a replacement', () => {
+  const dir = tempDir('qaf-empty-flags-');
+  const out = join(dir, 'out.json');
+  const sibling = join(dir, 'out.system.json');
+  writeFileSync(sibling, 'old adapter');
+  for (const flag of [
+    '--verify=',
+    '--adapter=',
+    '--spec=',
+    '--out=',
+    '--strength=2.0000000000000001',
+  ]) {
+    const args = ['--name', 'f', '--values', 'a,b', flag];
+    if (flag !== '--out=') args.push('--out', out);
+    const result = cli('pairwise', ...args);
+    assert.equal(result.status, 1, flag);
+    if (flag.endsWith('=')) assert.match(result.stderr, /needs a file/);
+    assert.equal(existsSync(out), false);
+    assert.equal(readFileSync(sibling, 'utf8'), 'old adapter');
+  }
 });

@@ -18,31 +18,45 @@ function describe(value: unknown): string {
   return typeof name === 'string' && name ? `a ${name}` : typeof value;
 }
 
-/** The first item of `value` that is not JSON, as `events.0.qty is NaN`. */
-function findNonJson(
+/** Capture each getter once, before the next toInput call can reuse its objects. */
+function snapshotObject(
+  value: Record<string, unknown>,
+  path = '',
+  copies = new Map<object, unknown>([[value, undefined]]),
+) {
+  return Object.fromEntries(
+    Object.keys(value).map(key => [
+      key,
+      snapshotValue(value[key], path ? `${path}.${key}` : key, copies),
+    ]),
+  );
+}
+
+function snapshotValue(
   value: unknown,
   path: string,
-  parents = new Set<unknown>(),
-): string | undefined {
-  if (isValue(value)) return undefined;
+  copies: Map<object, unknown>,
+): unknown {
+  if (isValue(value)) return value;
   if (!Array.isArray(value) && !isPlainObject(value)) {
-    return `${path} is ${describe(value)}`;
-  }
-  if (parents.has(value)) return `${path} is circular`;
-  parents.add(value);
-  const items = Array.isArray(value)
-    ? Array.from(value).entries()
-    : Object.entries(value);
-  for (const [key, item] of items) {
-    const found = findNonJson(
-      item,
-      path ? `${path}.${key}` : `${key}`,
-      parents,
+    throw new Error(
+      `toInput must return a JSON object (${path} is ${describe(value)})`,
     );
-    if (found) return found;
   }
-  parents.delete(value);
-  return undefined;
+  // An unfinished copy marks an ancestor. Completed copies can be shared.
+  if (copies.has(value)) {
+    const result = copies.get(value);
+    if (result !== undefined) return result;
+    throw new Error(`toInput must return a JSON object (${path} is circular)`);
+  }
+  copies.set(value, undefined);
+  const result = Array.isArray(value)
+    ? Array.from({length: value.length}, (_, i) =>
+        snapshotValue(value[i], `${path}.${i}`, copies),
+      )
+    : snapshotObject(value, path, copies);
+  copies.set(value, result);
+  return result;
 }
 
 /**
@@ -117,12 +131,7 @@ export async function adaptCases(adapter: string, cases: Case[], base?: Row) {
           `toInput must return a JSON object (it returned ${got})`,
         );
       }
-      const nonJson = findNonJson(out, '');
-      if (nonJson) {
-        throw new Error(`toInput must return a JSON object (${nonJson})`);
-      }
-      // The next call to toInput may reuse and mutate nested objects.
-      return structuredClone(out);
+      return snapshotObject(out);
     } catch (e) {
       throw new Error(`${id}: ${e instanceof Error ? e.message : String(e)}`);
     }

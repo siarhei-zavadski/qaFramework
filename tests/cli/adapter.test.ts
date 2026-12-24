@@ -131,6 +131,17 @@ assert.deepEqual(
   reused.cases.map((c: {input: {item: {qty: unknown}}}) => c.input.item.qty),
   system.cases.map((c: {input: {qty: unknown}}) => c.input.qty),
 );
+// Write the validated value even if a getter would return NaN on a second read.
+writeFileSync(
+  join(dir, 'getter.mjs'),
+  'export const toInput = row => { let reads = 0; return {qty: row.n, events: [{get qty() { return reads++ ? NaN : row.n; }}]}; };',
+);
+const getter = adapted('getter.mjs');
+assert.equal(getter.status, 0, getter.stderr);
+const captured = JSON.parse(
+  readFileSync(join(dir, 'cases.mode.system.json'), 'utf8'),
+);
+assert.deepEqual(captured.cases, system.cases);
 const nan = adapted('nan.mjs');
 assert.equal(nan.status, 1);
 assert.match(
