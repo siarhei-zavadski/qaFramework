@@ -73,8 +73,9 @@ interface Session {
   priorMismatchAttempts: number;
   plannedAssertions?: Map<string, Value>;
   planConflict?: boolean;
-  priorAuditConflict?: boolean;
-  priorUnresolvedAssertions?: boolean;
+  omittedPlanAssertions?: boolean;
+  priorAuditGaps: Set<string>;
+  observationGaps: Map<string, Set<string>>;
   originalAudit?: Data;
   originalAuditId?: string;
   latestAudit?: Data;
@@ -221,15 +222,19 @@ function buildPlan(s: Session, data: Data) {
 /** Plan inputs are free text. Only check IDs link the supplied assertions. */
 function auditCases(s: Session, value: unknown) {
   const cases = list(value, 'verify');
+  const missing = new Set(s.plannedAssertions?.keys());
   for (const raw of cases) {
     const row = record(raw, 'verify');
-    if (typeof row.id !== 'string' || row.expected === undefined) continue;
+    if (typeof row.id !== 'string') continue;
+    missing.delete(row.id);
+    if (row.expected === undefined) continue;
     const assertion = s.plannedAssertions?.get(row.id);
     if (assertion !== undefined && assertion !== row.expected)
       throw new Error(
         row.id + ': verify.expected differs from the plan assertion',
       );
   }
+  if (missing.size) s.omittedPlanAssertions = true;
   return cases;
 }
 
@@ -268,23 +273,55 @@ function inventory(result: Data) {
   };
 }
 
-function auditGaps(evidence?: Data) {
+function auditGaps(evidence?: Data, earlier = false) {
   if (!evidence) return [];
-  const gaps: string[] = [];
+  const issues: string[] = [];
+  if (evidence.conflicts) issues.push('conflicts');
+  if (evidence.unresolved) issues.push('unresolved assertions');
+  if (evidence.skipped) issues.push('skipped cases');
+  if (evidence.unmappedCases || evidence.mappedClaims !== evidence.totalClaims)
+    issues.push('unmapped cases or claims');
   if (
-    evidence.conflicts ||
-    evidence.skipped ||
-    evidence.unresolved ||
-    evidence.rulesWithoutCorrectAssertionsCount ||
-    evidence.uncovered ||
-    evidence.missedBoundaries ||
-    evidence.skippedEdges ||
-    evidence.mappedClaims !== evidence.totalClaims ||
-    evidence.unmappedCases
+    evidence.uncoveredRules ||
+    (evidence.rulesWithoutCorrectAssertionsCount &&
+      !evidence.conflicts &&
+      !evidence.unresolved)
   )
-    gaps.push('Review gaps in the supplied tests');
+    issues.push('rules without correct assertions');
+  if (evidence.uncovered || evidence.missedBoundaries || evidence.skippedEdges)
+    issues.push('tuple or boundary gaps');
+  const gaps: string[] = [];
+  if (earlier)
+    for (const issue of issues)
+      gaps.push(`Review ${issue} from earlier audits`);
+  else if (issues.length) gaps.push('Review gaps in the supplied tests');
   if (evidence.detailsOmitted) gaps.push('Inspect the omitted audit output');
   return gaps;
+}
+
+/** Only a complete, bound comparison can close gaps for this exact suite. */
+function rememberObservations(s: Session, retry: boolean) {
+  const {execution, snapshotId} = s;
+  if (!snapshotId || !execution?.binding) return;
+  const missing = execution.unobserved || execution.inconclusive;
+  const bound = execution.binding === 'matched';
+  if (bound && !missing) {
+    s.observationGaps.delete(snapshotId);
+    return;
+  }
+  if (!retry) return;
+  const gaps = new Set(s.observationGaps.get(snapshotId));
+  if (!bound)
+    gaps.add(
+      execution.mismatches
+        ? 'Review unbound mismatches from earlier attempts'
+        : 'Review unbound observations from earlier attempts',
+    );
+  if (missing)
+    gaps.add(
+      'Review missing or inconclusive observations from earlier attempts',
+    );
+  s.observationGaps.set(snapshotId, gaps);
 }
 
 /** Audit problems stay separate from the outcome of any generated case. */
@@ -499,16 +536,18 @@ function advance(s: Session, data: Data, calculate: Calculate) {
       for (const {claim, value} of byClaim(s, data.byClaim))
         text(value, claim.id);
       return next('gaps');
-    case 'gaps':
-      if (Object.hasOwn(data, 'retry')) {
-        keys(data, ['retry']);
-        text(data.retry, 'retry');
+    case 'gaps': {
+      const retry = Object.hasOwn(data, 'retry');
+      keys(data, retry ? ['retry'] : ['remaining']);
+      if (retry) text(data.retry, 'retry');
+      const remaining = retry ? [] : strings(data.remaining, 'remaining');
+      rememberObservations(s, retry);
+      if (retry) {
         if (s.execution?.binding === 'matched' && s.execution.mismatches)
           s.priorMismatchAttempts++;
-        if (s.latestAudit && s.latestAudit !== s.originalAudit) {
-          if (s.latestAudit.conflicts) s.priorAuditConflict = true;
-          if (s.latestAudit.unresolved) s.priorUnresolvedAssertions = true;
-        }
+        if (s.latestAudit !== s.originalAudit)
+          for (const gap of auditGaps(s.latestAudit, true))
+            s.priorAuditGaps.add(gap);
         s.latestAudit = undefined;
         s.generation = undefined;
         s.execution = undefined;
@@ -518,23 +557,22 @@ function advance(s: Session, data: Data, calculate: Calculate) {
         s.remaining = [];
         return next('strategy');
       }
-      keys(data, ['remaining']);
       s.remaining = [
         ...new Set([
           ...(s.planConflict
             ? ['Review conflicting assertions in the plan']
             : []),
-          ...(s.priorAuditConflict
-            ? ['Review conflicts from earlier audits']
+          ...(s.omittedPlanAssertions
+            ? ['Review plan assertions omitted from an audit']
             : []),
-          ...(s.priorUnresolvedAssertions
-            ? ['Review unresolved assertions from earlier audits']
-            : []),
+          ...s.priorAuditGaps,
+          ...Array.from(s.observationGaps.values()).flatMap(gaps => [...gaps]),
           ...s.remaining,
-          ...strings(data.remaining, 'remaining'),
+          ...remaining,
         ]),
       ];
       return next('report', s.remaining);
+    }
     case 'report':
       keys(data, ['review']);
       text(data.review, 'review');
@@ -583,6 +621,8 @@ export class Reviews {
         claims: [],
         owners: new Map(),
         priorMismatchAttempts: 0,
+        priorAuditGaps: new Set(),
+        observationGaps: new Map(),
         risks: new Map(),
         techniques: new Map(),
         remaining: [],

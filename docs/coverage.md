@@ -57,7 +57,11 @@ Use the full `gaps` reply before `report`. The last reply repeats up to five rea
 Check `summary.sources`, `originalAudit`, `generation` and `execution` separately.
 
 On retry, a different audit has its own `latestAudit`.
-If an intermediate audit finds unresolved assertions or conflicts, the session keeps a reminder in `remaining` even after a clean audit.
+Check `remaining` for earlier conflicts, unresolved assertions, skipped cases and coverage gaps.
+A subsequent audit can omit a case or rule. Review the earlier findings separately.
+
+A narrower retry cannot clear a reminder for missing or unbound observations.
+To clear that reminder, submit complete bound results for the same snapshot.
 Check `priorMismatchAttempts` for earlier attempts with bound mismatches. Repeated attempts can show the same fault.
 
 A direct inspection carries no automatic execution credit. Check `detailsOmitted` and retrieve missing evidence before a positive conclusion.
