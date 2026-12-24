@@ -8,7 +8,7 @@ import {createInterface} from 'node:readline';
 import {workflowGuide} from './guide.ts';
 import {QA_PROMPT, SERVER_INSTRUCTIONS, TOOLS} from './mcp/tools.ts';
 import {callTool} from './mcp/worker.ts';
-import {isRecord} from './model/values.ts';
+import {isRecord, parseJson} from './model/values.ts';
 import {VERSION} from './version.ts';
 
 function getPrompt(params: Record<string, unknown>): object {
@@ -65,14 +65,28 @@ function send(message: object): void {
 
 function respond(line: string): void {
   let message: unknown;
+  let inputError: string | undefined;
   try {
-    message = JSON.parse(line);
+    message = parseJson(line, (error, source) => {
+      inputError ??= error;
+      // Even an unrepresentable numeric request ID must be echoed unchanged.
+      if ('rawJSON' in JSON && typeof JSON.rawJSON === 'function')
+        return JSON.rawJSON(source);
+      return null;
+    });
   } catch {
     send({id: null, error: {code: -32700, message: 'parse error'}});
     return;
   }
   if (!isRecord(message) || message.id === undefined) return;
   const {id, method} = message;
+  if (inputError) {
+    if (method === 'tools/call') {
+      const content = [{type: 'text', text: `error: ${inputError}`}];
+      send({id, result: {isError: true, content}});
+    } else send({id, error: {code: -32602, message: inputError}});
+    return;
+  }
   try {
     const params = isRecord(message.params) ? message.params : {};
     const result = handle(method, params);

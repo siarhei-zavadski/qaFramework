@@ -8,7 +8,7 @@ import {outputCheck, parseOutput, save} from './cli/summary.ts';
 import {run, write} from './cli/io.ts';
 import {workflowGuide} from './guide.ts';
 import {boundedResult, boundedPlan} from './mcp/report.ts';
-import {isRecord} from './model/values.ts';
+import {isRecord, parseJson} from './model/values.ts';
 import {audit} from './qa/audit.ts';
 import {check} from './qa/compare.ts';
 import {plan} from './plan.ts';
@@ -17,7 +17,7 @@ export {audit, check};
 
 function runRequest(limit?: number) {
   const options = parseOutput(limit === undefined ? process.argv.slice(3) : []);
-  const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
+  const input: unknown = parseJson(readFileSync(0, 'utf8'));
   const result =
     isRecord(input) && Object.hasOwn(input, 'verify')
       ? audit(input, limit)
@@ -37,7 +37,7 @@ if (import.meta.main) {
       let complete = false;
       for await (const line of createInterface({input: process.stdin})) {
         try {
-          const request: unknown = JSON.parse(line);
+          const request: unknown = parseJson(line);
           if (sessions.active && isRecord(request) && request.step === 'start')
             throw new Error('Review already started');
           const reply = sessions.submit(request, reviewCalculation);
@@ -56,7 +56,7 @@ if (import.meta.main) {
     } else if (command === 'handoff' || command === 'mcp-handoff') {
       const mcp = command === 'mcp-handoff';
       const options = parseOutput(mcp ? [] : process.argv.slice(3), 'handoff');
-      const request: unknown = JSON.parse(readFileSync(0, 'utf8'));
+      const request: unknown = parseJson(readFileSync(0, 'utf8'));
       if (!isRecord(request)) throw new Error('Expected a handoff object');
       if (options.summary) {
         if (request.view !== undefined && request.view !== 'summary')
@@ -86,7 +86,7 @@ if (import.meta.main) {
       } else {
         const {manifest, route, selectKnowledge} = await import('./routing.ts');
         if (mode === 'resolve' || mode === 'select') {
-          const input: unknown = JSON.parse(readFileSync(0, 'utf8'));
+          const input: unknown = parseJson(readFileSync(0, 'utf8'));
           if (mode === 'select')
             process.stdout.write(JSON.stringify(selectKnowledge(input)) + '\n');
           else write(undefined, route(input));
@@ -103,9 +103,9 @@ if (import.meta.main) {
       const bodies = names.map(name => workflowGuide('auto', name));
       process.stdout.write(bodies.join('\n') + '\n');
     } else if (command === 'plan' && mode === undefined) {
-      write(undefined, plan(JSON.parse(readFileSync(0, 'utf8'))));
+      write(undefined, plan(parseJson(readFileSync(0, 'utf8'))));
     } else if (command === 'mcp-plan' && Number.isSafeInteger(Number(mode))) {
-      const result = plan(JSON.parse(readFileSync(0, 'utf8')));
+      const result = plan(parseJson(readFileSync(0, 'utf8')));
       process.stdout.write(boundedPlan(result, Number(mode)));
     } else if (
       command === 'guide' &&

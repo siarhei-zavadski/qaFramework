@@ -13,7 +13,7 @@ import {
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {parseSpec, type Spec, type Result} from '../model/spec.ts';
-import type {Value} from '../model/values.ts';
+import {numberError, parseJson, type Value} from '../model/values.ts';
 
 const USAGE =
   'use --spec file.json, or --name with --min/--max[/--step] or --values a,b,c';
@@ -45,6 +45,18 @@ function parseList(list: string): Value[] {
     });
 }
 
+/** Keep decimal flag forms such as +.5 while checking for rounding. */
+export function parseNumber(text: string): number {
+  let source = text.trim().replace(/^\+/, '');
+  const value = Number(text);
+  if (!source) throw new Error('Expected a number');
+  if (Number.isFinite(value) && /^0[xob]/i.test(source))
+    source = BigInt(source).toString();
+  const message = numberError(source, value);
+  if (message) throw new Error(message);
+  return value;
+}
+
 /** Loads a spec file, or builds a one-field spec from CLI flags. */
 export function loadSpec(flags: SpecFlags): Spec {
   if (flags.spec) return parseSpec(readJson(flags.spec));
@@ -55,9 +67,9 @@ export function loadSpec(flags: SpecFlags): Spec {
   const field: Record<string, unknown> = {name: flags.name, type};
   if (flags.values !== undefined) field.values = parseList(flags.values);
   if (flags.invalid !== undefined) field.invalid = parseList(flags.invalid);
-  if (flags.step !== undefined) field.step = Number(flags.step);
-  if (flags.min !== undefined) field[minKey] = Number(flags.min);
-  if (flags.max !== undefined) field[maxKey] = Number(flags.max);
+  if (flags.step !== undefined) field.step = parseNumber(flags.step);
+  if (flags.min !== undefined) field[minKey] = parseNumber(flags.min);
+  if (flags.max !== undefined) field[maxKey] = parseNumber(flags.max);
   return parseSpec({fields: [field]});
 }
 
@@ -65,7 +77,7 @@ export function loadSpec(flags: SpecFlags): Spec {
 export function readJson(file: string): unknown {
   try {
     // On Linux a child process cannot reopen a socket-backed stdin by path.
-    return JSON.parse(readFileSync(file === '/dev/stdin' ? 0 : file, 'utf8'));
+    return parseJson(readFileSync(file === '/dev/stdin' ? 0 : file, 'utf8'));
   } catch (e) {
     throw new Error(`${file}: ${e instanceof Error ? e.message : String(e)}`);
   }
