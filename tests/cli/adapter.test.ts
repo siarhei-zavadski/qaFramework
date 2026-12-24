@@ -61,11 +61,11 @@ writeFileSync(
   join(dir, 'boom.mjs'),
   'export const toInput = row => { if (row.n === 9) throw new Error("bad 9"); return {qty: row.n}; };',
 );
-const adapted = (adapter: string) =>
+const adapted = (adapter: string, spec = adapterSpec) =>
   cli(
     'pairwise',
     '--spec',
-    adapterSpec,
+    spec,
     '--out',
     join(dir, 'cases.mode.json'),
     '--adapter',
@@ -202,3 +202,31 @@ const noAdapter = cli(
 );
 assert.equal(noAdapter.status, 0, noAdapter.stderr);
 assert.throws(() => readFileSync(join(dir, 'cases.mode.system.json')));
+
+// The fault description for "n: g" also starts with "n: ".
+const prefixSpec = join(dir, 'prefix.json');
+writeFileSync(
+  prefixSpec,
+  JSON.stringify({
+    fields: [
+      {name: 'n', type: 'number', min: 1, max: 9},
+      {name: 'n: g', type: 'enum', values: ['ok'], invalid: ['bad', 'other']},
+    ],
+  }),
+);
+writeFileSync(
+  join(dir, 'prefix.mjs'),
+  `export function toInput(row) {
+    if (row["n: g"] === "bad") return {...row, n: 7};
+    if (row["n: g"] === "other") return {...row, "n: g": "changed"};
+    return row;
+  }`,
+);
+const prefix = adapted('prefix.mjs', prefixSpec);
+assert.equal(prefix.status, 0, prefix.stderr);
+assert.match(prefix.stderr, /toInput changes n in 1 of \d+ cases: TC-\d+/);
+assert.doesNotMatch(prefix.stderr, /faulty value n from/);
+assert.match(
+  prefix.stderr,
+  /warning: TC-\d+: toInput changes the faulty value n: g from "other" to "changed"/,
+);
