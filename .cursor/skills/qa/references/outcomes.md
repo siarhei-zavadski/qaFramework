@@ -17,6 +17,8 @@ For different valid outcomes use a decision table. First match wins.
 - Match each rule. Vary one condition across all values and BVA edges at a time. This detects `>` versus `>=` without 3-wise. The tool varies unrelated fields to avoid earlier rules. If impossible, it keeps the case.
 - `expected` accepts literals (`"rejected"`) or per-case `=` formulas. `"=19.99"` gives a number. `"19.99"` stays a string.
   - Formulas can have field names (letters, digits and `_`, not a leading digit), numbers (`1.5`, `1e-5`), `+ - * / ( )`, unary `-` and `+`, `min` and `max`.
+  - Use up to 128 levels of nested parentheses, including function calls.
+    If the spec has a field named `a-b`, use `a - b` for subtraction.
   - `round(x, step)`, `floor(x, step)` and `ceil(x, step)` give step multiples. Ties round toward +infinity, so `round(-2.5, 1)` gives -2.
   - Formulas use exact decimal ratios until the final result. Results retain 12 significant digits. At 10,000,000,000.01 the result loses cents.
 - For unsupported power, comparison or string functions, group representative inputs in one enum.

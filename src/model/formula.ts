@@ -102,17 +102,32 @@ const FUNCTIONS: Record<string, Func> = {
 };
 
 const IDENTIFIER_PATTERN = /^[A-Za-z_]\w*$/;
+const TOKEN_PATTERN =
+  /(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z_]\w*|\S/g;
+const MAX_NESTING = 128;
 
 // The lexer reads a field `order-size` as `order - size`, so such a name is
 // refused instead of misread. Names without a word character, such as `-`,
 // are skipped: they would match the operators of every formula.
-// ponytail: a substring test, so a field `a-b` also refuses `data-b`; lexing
-// field names as whole tokens, longest first, would lift that.
 function findUnlexableName(text: string, names: string[]): string | undefined {
-  return names.find(
+  const candidates = names.filter(
     name =>
       /\w/.test(name) && !IDENTIFIER_PATTERN.test(name) && text.includes(name),
   );
+  if (!candidates.length) return undefined;
+  // Neither edge of the field name may split an identifier or a number.
+  const inside = new Uint8Array(text.length + 1);
+  for (const match of text.matchAll(TOKEN_PATTERN)) {
+    inside.fill(1, match.index + 1, match.index + match[0].length);
+  }
+  for (const name of candidates) {
+    let start = text.indexOf(name);
+    while (start !== -1) {
+      if (!inside[start] && !inside[start + name.length]) return name;
+      start = text.indexOf(name, start + 1);
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -120,7 +135,7 @@ function findUnlexableName(text: string, names: string[]): string | undefined {
  * field names, `+ - * /`, parentheses, unary `+` and `-`,
  * `round|floor|ceil(x, step)`, `min(...)`, `max(...)`.
  * Errors are prefixed with `where`. A field whose name is not an identifier
- * fails as soon as `text` contains it.
+ * fails if it appears as a sequence of whole tokens.
  */
 export function parseFormula(
   text: string,
@@ -141,10 +156,9 @@ export function parseFormula(
       `field ${unlexableName} is not an identifier, so formulas cannot use it. An identifier has letters, digits and _, and does not start with a digit`,
     );
   }
-  const tokens =
-    text.match(/(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?|[A-Za-z_]\w*|\S/g) ??
-    [];
+  const tokens = text.match(TOKEN_PATTERN) ?? [];
   let pos = 0;
+  let depth = 0;
   const take = (token: string) => {
     if (tokens[pos] !== token) fail(`expected ${token}`);
     pos++;
@@ -169,6 +183,17 @@ export function parseFormula(
   function sum(): Node {
     return binary(product, ['+', '-']);
   }
+  function nestedSum(): Node {
+    if (depth >= MAX_NESTING) {
+      throw new Error(
+        `${where}: formula nesting exceeds ${MAX_NESTING} levels`,
+      );
+    }
+    depth++;
+    const node = sum();
+    depth--;
+    return node;
+  }
   function product(): Node {
     return binary(unary, ['*', '/']);
   }
@@ -189,10 +214,10 @@ export function parseFormula(
       return fail(`unknown function ${name}`);
     const func = FUNCTIONS[name];
     take('(');
-    const args = [sum()];
+    const args = [nestedSum()];
     while (tokens[pos] === ',') {
       pos++;
-      args.push(sum());
+      args.push(nestedSum());
     }
     take(')');
     if (func.arity !== undefined && args.length !== func.arity) {
@@ -208,7 +233,7 @@ export function parseFormula(
     const token = tokens[pos++];
     if (token === undefined) return fail('ends too early');
     if (token === '(') {
-      const inner = sum();
+      const inner = nestedSum();
       take(')');
       return inner;
     }
