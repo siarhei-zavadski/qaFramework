@@ -17,8 +17,20 @@ import {
   maskWarnings,
   generateSuite,
 } from '../design/generate.ts';
-import {parseResult, partitionOf, type Spec} from '../model/spec.ts';
-import {isRecord, isRow, type Row, type Domains} from '../model/values.ts';
+import {
+  parseResult,
+  partitionOf,
+  type Partition,
+  type Result,
+  type Spec,
+} from '../model/spec.ts';
+import {
+  isRecord,
+  isRow,
+  type Row,
+  type Domains,
+  type Value,
+} from '../model/values.ts';
 import {
   paramsFromSpec,
   merge,
@@ -88,11 +100,19 @@ function parseSuite(raw: unknown, file: string): Row[] {
 }
 
 /** Credit known tuples in feasible wildcard rows. Only full rows can hit rules. */
-function verifyRows(rows: Row[], domains: Domains, spec?: Spec) {
+function verifyRows(
+  rows: Row[],
+  domains: Domains,
+  params: Params,
+  spec?: Spec,
+) {
   const columns = Object.entries(domains).map(([name, values]) => ({
     name,
     samples: new Set(values),
     field: spec?.fields.find(f => f.name === name),
+    invalidDash: params[name].some(
+      item => !item.valid && item.value === DONT_CARE,
+    ),
   }));
   const excluded = excludedBy(spec, domains);
   const unknown = new Set<string>();
@@ -102,7 +122,7 @@ function verifyRows(rows: Row[], domains: Domains, spec?: Spec) {
   for (const row of rows) {
     const input: Row = {};
     let invalid = false;
-    for (const {name, samples, field} of columns) {
+    for (const {name, samples, field, invalidDash} of columns) {
       if (!Object.hasOwn(row, name)) {
         invalid = true;
         continue;
@@ -113,6 +133,7 @@ function verifyRows(rows: Row[], domains: Domains, spec?: Spec) {
       if (
         value === DONT_CARE &&
         !sampled &&
+        !invalidDash &&
         !partition?.valid &&
         !partition?.values
       )
@@ -140,12 +161,42 @@ function verifyRows(rows: Row[], domains: Domains, spec?: Spec) {
   return {kept, complete, excluded};
 }
 
-/** Throws when the value files have no value for a partition of the spec. */
-function checkPartitionValues(spec: Spec, params: Params): void {
+/** Check each sample before merge can hide a conflicting duplicate. */
+function checkPartitionValues(spec: Spec, results: Result[]): void {
+  const names = new Set(spec.fields.map(field => field.name));
+  for (const {fields} of results) {
+    for (const name of Object.keys(fields)) {
+      if (!names.has(name))
+        throw new Error(`${name}: unknown field in --bva/--ep files`);
+    }
+  }
   for (const field of spec.fields) {
-    const covered = new Set<string>(
-      (params[field.name] ?? []).map(item => item.partition),
-    );
+    // Index sets once to check large enums in linear time.
+    const sets = new Map<Value, Partition>();
+    for (const partition of field.partitions) {
+      for (const value of partition.values ?? []) sets.set(value, partition);
+    }
+    const ranges = {
+      ...field,
+      partitions: field.partitions.filter(p => !p.values),
+    };
+    const covered = new Set<string>();
+    for (const {fields} of results) {
+      for (const item of fields[field.name] ?? []) {
+        const actual = sets.get(item.value) ?? partitionOf(ranges, item.value);
+        if (actual?.label !== item.partition || actual.valid !== item.valid) {
+          const expected = actual
+            ? `${actual.label} (valid=${actual.valid})`
+            : 'no partition';
+          throw new Error(
+            `${field.name}: ${JSON.stringify(item.value)} has partition ` +
+              `${item.partition} (valid=${item.valid}) in --bva/--ep files, ` +
+              `but --spec gives ${expected}`,
+          );
+        }
+        covered.add(item.partition);
+      }
+    }
     const missing = field.partitions.find(
       partition => !covered.has(partition.label),
     );
@@ -174,8 +225,11 @@ export async function main() {
   const files = [flags.ep, flags.bva].filter(f => f !== undefined);
   let params: Params;
   if (files.length) {
-    params = merge(files.map(f => parseResult(readJson(f), f)));
-    if (spec) checkPartitionValues(spec, params);
+    const results = files.map(f => parseResult(readJson(f), f));
+    if (spec) checkPartitionValues(spec, results);
+    params = merge(results);
+    if (!Object.keys(params).length)
+      throw new Error('no fields in --bva/--ep files');
   } else if (spec) {
     params = paramsFromSpec(spec);
   } else {
@@ -188,12 +242,13 @@ export async function main() {
   if (!Number.isInteger(strength) || strength < 1) {
     throw new Error('--strength must be a positive integer');
   }
-  if (flags.verify) {
+  if (flags.verify !== undefined) {
+    if (!flags.verify.trim()) throw new Error('--verify needs a file');
     const domains = validDomains(params);
     if (flags.adapter) throw new Error('--verify does not take --adapter');
     if (spec) validateAuditModel(spec, domains, params, strength);
     const rows = parseSuite(readJson(flags.verify), flags.verify);
-    const {kept, complete, excluded} = verifyRows(rows, domains, spec);
+    const {kept, complete, excluded} = verifyRows(rows, domains, params, spec);
     const coverage = report(domains, kept, strength, excluded);
     if (!coverage.totalTuples)
       console.error(
@@ -224,10 +279,23 @@ export async function main() {
       }
     }
   }
-  const technique = `${strength}-wise`;
+  const effective = Math.min(strength, Object.keys(domains).length);
+  const metadata = {
+    technique: `${effective}-wise`,
+    strength: effective,
+    ...(strength !== effective && {requestedStrength: strength}),
+  };
   const systemOut = flags.out
     ? flags.out.replace(/(\.json)?$/, '.system.json')
     : undefined;
+  if (flags.out && systemOut && !mcpOutput) {
+    // Validate both destinations before writing or retiring either file.
+    for (const path of [flags.out, systemOut]) {
+      const current = lstatSync(path, {throwIfNoEntry: false});
+      if (current && !current.isFile())
+        throw new Error(`${path}: expected a regular output file`);
+    }
+  }
   if (flags.adapter) {
     // ponytail: CLI only, never exposed through mcp.ts: this runs local JS.
     if (!systemOut) throw new Error('--adapter needs --out');
@@ -238,17 +306,15 @@ export async function main() {
       negatives ? base : undefined,
     );
     for (const line of warnings) console.error(line);
-    write(systemOut, {
-      technique,
-      strength,
-      cases: systemCases,
-    });
-  } else if (systemOut) {
-    if (!mcpOutput) rmSync(systemOut, {force: true});
-    else if (
-      lstatSync(generatedPath(systemOut, false), {throwIfNoEntry: false})
-    )
-      throw new Error('Adapter output already exists. Choose a new name.');
+    write(systemOut, {...metadata, cases: systemCases});
+  } else if (
+    systemOut &&
+    mcpOutput &&
+    lstatSync(generatedPath(systemOut, false), {throwIfNoEntry: false})
+  ) {
+    throw new Error('Adapter output already exists. Choose a new name.');
   }
-  write(flags.out, {technique, strength, cases});
+  write(flags.out, {...metadata, cases});
+  if (systemOut && !flags.adapter && !mcpOutput)
+    rmSync(systemOut, {force: true});
 }

@@ -98,6 +98,39 @@ assert.match(
   clamp.stderr,
   /onto a valid row \(TC-00\d\), which hides its fault/,
 );
+// Reordering object keys cannot distinguish the invalid 0 from the valid 9.
+const quantity =
+  'row.n === 0 ? {qty: 9, unit: "kg"} : {unit: "kg", qty: row.n}';
+for (const [file, input] of [
+  ['keys.mjs', quantity],
+  ['nested.mjs', `({events: [${quantity}]})`],
+]) {
+  writeFileSync(join(dir, file), `export const toInput = row => ${input};`);
+  const reordered = adapted(file);
+  assert.equal(reordered.status, 1);
+  assert.match(reordered.stderr, /onto a valid row \(TC-00\d\)/);
+}
+// The order of events does distinguish [9, 1] from [1, 9].
+writeFileSync(
+  join(dir, 'events.mjs'),
+  'export const toInput = row => ({events: row.n === 0 ? [9, 1] : [1, row.n]});',
+);
+const events = adapted('events.mjs');
+assert.equal(events.status, 0, events.stderr);
+// Capture each conversion even when the adapter reuses a nested object.
+writeFileSync(
+  join(dir, 'reuse.mjs'),
+  'const item = {}; export const toInput = row => { item.qty = row.n; return {item}; };',
+);
+const reuse = adapted('reuse.mjs');
+assert.equal(reuse.status, 0, reuse.stderr);
+const reused = JSON.parse(
+  readFileSync(join(dir, 'cases.mode.system.json'), 'utf8'),
+);
+assert.deepEqual(
+  reused.cases.map((c: {input: {item: {qty: unknown}}}) => c.input.item.qty),
+  system.cases.map((c: {input: {qty: unknown}}) => c.input.qty),
+);
 const nan = adapted('nan.mjs');
 assert.equal(nan.status, 1);
 assert.match(

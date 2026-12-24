@@ -88,6 +88,18 @@ function changedValues(
   ];
 }
 
+/** Compare JSON objects by their fields, keeping array elements in order. */
+function inputKey(input: Record<string, unknown>): string {
+  return JSON.stringify(input, (_key, value: unknown) => {
+    if (!isRecord(value)) return value;
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map(key => [key, value[key]]),
+    );
+  });
+}
+
 /** Only the trusted CLI can load local JavaScript. */
 export async function adaptCases(adapter: string, cases: Case[], base?: Row) {
   const mod: unknown = await import(pathToFileURL(resolve(adapter)).href);
@@ -109,7 +121,8 @@ export async function adaptCases(adapter: string, cases: Case[], base?: Row) {
       if (nonJson) {
         throw new Error(`toInput must return a JSON object (${nonJson})`);
       }
-      return out;
+      // The next call to toInput may reuse and mutate nested objects.
+      return structuredClone(out);
     } catch (e) {
       throw new Error(`${id}: ${e instanceof Error ? e.message : String(e)}`);
     }
@@ -118,18 +131,16 @@ export async function adaptCases(adapter: string, cases: Case[], base?: Row) {
     ...c,
     input: adapt(c.input, c.fault ? `${c.id} (${c.fault})` : c.id),
   }));
-  const validInputs = new Map<string, string>([
-    ...systemCases
-      .filter(c => c.valid)
-      .map((c): [string, string] => [JSON.stringify(c.input), c.id]),
-  ]);
+  const validInputs = new Map<string, string>();
+  for (const c of systemCases) {
+    if (c.valid) validInputs.set(inputKey(c.input), c.id);
+  }
   if (base) {
-    validInputs.set(JSON.stringify(adapt(base, 'base row')), 'base row');
+    validInputs.set(inputKey(adapt(base, 'base row')), 'base row');
   }
   for (const c of systemCases) {
-    const match = !c.valid
-      ? validInputs.get(JSON.stringify(c.input))
-      : undefined;
+    if (c.valid) continue;
+    const match = validInputs.get(inputKey(c.input));
     if (match) {
       throw new Error(
         `${c.id}: toInput maps the negative case (${c.fault}) onto a valid row (${match}), which hides its fault`,
