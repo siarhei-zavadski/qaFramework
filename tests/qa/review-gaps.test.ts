@@ -370,3 +370,48 @@ test('preserve the chosen technique and case-sensitive observation reference', (
   });
   assert.deepEqual(calls, ['plan', 'handoff']);
 });
+
+test('a retry cannot supply a missing claim for the original cases', () => {
+  for (const missing of [true, false]) {
+    const send = session();
+    const ids = ['C', 'D'];
+    send('sources', {...sources, existing: true});
+    send('requirements', {items: [requirement]});
+    send('claims', {
+      items: ids.map(id => ({
+        ...claim,
+        id,
+        statement: id === 'C' ? 'Read access' : 'Write access',
+      })),
+    });
+    for (const retry of [false, true]) {
+      if (retry) send('gaps', {retry: 'Check the revised mapping'});
+      strategy(send, ids);
+      const claimIds = missing && !retry ? ['C'] : ids;
+      send('audit', {
+        spec: {...spec, rules: [{expected: 'basic', claimIds}]},
+        verify: verify.map(row => ({...row, expected: 'basic'})),
+      });
+      const generated = send('generate', {});
+      assert.ok('result' in generated && isRecord(generated.result));
+      const {suiteId, snapshotId} = generated.result;
+      send('handoff', {
+        suiteId,
+        snapshotId,
+        actual: {'TC-001': 'basic', 'TC-002': 'basic'},
+        observationSource: 'Both cases',
+      });
+      send('analysis', {
+        byClaim: {C: 'Read checked', D: 'Write checked'},
+        review: 'Reviewed mappings',
+      });
+    }
+    const {remaining, summary} = finish(send);
+    assert.deepEqual(
+      remaining,
+      missing ? ['Review gaps in the supplied tests'] : [],
+    );
+    assert.equal(summary.originalAudit?.mappedClaims, missing ? 1 : 2);
+    if (missing) assert.equal(summary.latestAudit?.mappedClaims, 2);
+  }
+});

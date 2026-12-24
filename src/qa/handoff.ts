@@ -321,7 +321,9 @@ export function boundedHandoff(value: unknown, limit: number) {
   let remaining = limit;
   try {
     if (output.view === 'full' && output.truncated) throw overflow;
-    const json = JSON.stringify(output, (_key, item: unknown) => {
+    const json = JSON.stringify(output, function (key, item: unknown) {
+      // Object keys repeat on every input. Array indices are never serialized.
+      if (!Array.isArray(this)) remaining -= key.length;
       remaining -= typeof item === 'string' ? item.length : 1;
       if (remaining < 0) throw overflow;
       return item;

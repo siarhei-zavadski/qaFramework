@@ -102,6 +102,7 @@ export function boundedPlan(
     verdict: result.verdict,
     truncated: true,
     omittedEntries: result.entries.length,
+    omittedRemoved: result.removed.length,
     note: 'Use CLI plan with the same request for the complete ledger.',
   });
 }
