@@ -5,16 +5,17 @@
  */
 
 import {partitionOf, type Spec} from '../model/spec.ts';
-import type {Confidence, Domains, Row, Value} from '../model/values.ts';
+import type {Confidence, Domains, Row} from '../model/values.ts';
 import {validDomains, type Params} from './inputs.ts';
 import {
   indexPartitions,
   isExcluded,
+  isExcludedWithLookup,
   matchRuleWithLookup,
   outcomeOf,
-  partitionSamples,
-  rowsForRules,
+  rowsForRulesWithLookup,
   ruleOutcome,
+  samplesWithLookup,
   validateRules,
 } from './rules.ts';
 import {coveringRows, type Excluded} from './tuples.ts';
@@ -49,20 +50,23 @@ export function excludedBy(
   domains: Domains,
 ): Excluded | undefined {
   if (!spec?.exclude.length) return undefined;
+  return excludedByWithLookup(spec, domains, indexPartitions(spec));
+}
+
+function excludedByWithLookup(
+  spec: Spec,
+  domains: Domains,
+  resolve: typeof partitionOf,
+): Excluded {
   const named = [
     ...new Set(spec.exclude.flatMap(when => Object.keys(when))),
   ].filter(name => name in domains);
   const columns = named.map(name => {
     const field = spec.fields.find(f => f.name === name);
-    const labels = new Map<Value, string | undefined>();
-    for (const value of domains[name]) {
-      labels.set(value, field && partitionOf(field, value)?.label);
-    }
     return {
       name,
       field,
-      labels,
-      samples: partitionSamples(spec, domains, name),
+      samples: samplesWithLookup(field, domains[name], resolve),
     };
   });
   // ponytail: backtracking over one sample per partition of the named fields,
@@ -71,23 +75,19 @@ export function excludedBy(
   const known = new Map<string, boolean>();
   const blocked = (row: Partial<Row>): boolean => {
     const key = JSON.stringify(
-      columns.map(({name, field, labels}) => {
+      columns.map(({name, field}) => {
         const value = row[name];
         if (value === undefined) return null;
         // A valid input outside the EP/BVA samples still fixes a partition.
         // false denotes an unrecognized value, distinct from an open column.
-        return (
-          labels.get(value) ??
-          (field && partitionOf(field, value)?.label) ??
-          false
-        );
+        return (field && resolve(field, value)?.label) ?? false;
       }),
     );
     const cached = known.get(key);
     if (cached !== undefined) return cached;
     const open = columns.find(({name}) => row[name] === undefined);
     const result =
-      isExcluded(spec, row) ||
+      isExcludedWithLookup(spec, row, resolve) ||
       (open !== undefined &&
         open.samples.every(value => blocked({...row, [open.name]: value})));
     known.set(key, result);
@@ -166,7 +166,7 @@ export function validateAuditModel(
 ): void {
   if (spec.rules.some(rule => rule.formula)) {
     const resolve = indexPartitions(spec);
-    for (const input of positiveRows(domains, strength, spec))
+    for (const input of positiveRows(domains, strength, spec, resolve))
       ruleOutcome(matchRuleWithLookup(spec, input, resolve), input);
   } else {
     validateRules(spec, domains);
@@ -186,9 +186,18 @@ function validateNegativeBase(spec: Spec, base: Row): void {
   outcomeOf(spec, base);
 }
 
-function positiveRows(domains: Domains, strength: number, spec?: Spec): Row[] {
-  const rows = coveringRows(domains, strength, excludedBy(spec, domains));
-  if (spec) rows.push(...rowsForRules(spec, domains, rows));
+function positiveRows(
+  domains: Domains,
+  strength: number,
+  spec: Spec | undefined,
+  resolve: typeof partitionOf,
+): Row[] {
+  const excluded = spec?.exclude.length
+    ? excludedByWithLookup(spec, domains, resolve)
+    : undefined;
+  const rows = coveringRows(domains, strength, excluded);
+  if (spec?.rules.length)
+    rows.push(...rowsForRulesWithLookup(spec, domains, rows, resolve));
   return rows;
 }
 
@@ -211,8 +220,11 @@ export function generateSuite(
   strength = spec?.strength ?? 2,
 ) {
   const domains = validDomains(params);
-  const rows = positiveRows(domains, strength, spec);
-  const resolve = spec?.rules.length ? indexPartitions(spec) : partitionOf;
+  const resolve =
+    spec && (spec.rules.length || spec.exclude.length)
+      ? indexPartitions(spec)
+      : partitionOf;
+  const rows = positiveRows(domains, strength, spec, resolve);
   const positive = rows.map(input => ({
     valid: true,
     ...ruleOutcome(spec && matchRuleWithLookup(spec, input, resolve), input),

@@ -48,7 +48,7 @@ function ruleMatch(
   spec: Spec,
   rule: Pick<Rule, 'when'>,
   row: Partial<Row>,
-  resolve = partitionOf,
+  resolve: typeof partitionOf,
 ): boolean | undefined {
   let decided = true;
   for (const [name, labels] of Object.entries(rule.when)) {
@@ -62,17 +62,20 @@ function ruleMatch(
   return decided || undefined;
 }
 
-function matches(
-  spec: Spec,
-  rule: Pick<Rule, 'when'>,
-  row: Partial<Row>,
-): boolean {
-  return ruleMatch(spec, rule, row) === true;
-}
-
 /** Whether the row, or a tuple with the named fields, is an excluded combination. */
 export function isExcluded(spec: Spec, row: Partial<Row>): boolean {
-  return spec.exclude.some(when => matches(spec, {when}, row));
+  return isExcludedWithLookup(spec, row, partitionOf);
+}
+
+/** Reuse the same partition index for every tuple, probe or supplied row. */
+export function isExcludedWithLookup(
+  spec: Spec,
+  row: Partial<Row>,
+  resolve: typeof partitionOf,
+): boolean {
+  return spec.exclude.some(
+    when => ruleMatch(spec, {when}, row, resolve) === true,
+  );
 }
 
 /**
@@ -154,10 +157,21 @@ export function partitionSamples(
   labels?: string[],
 ): Value[] {
   const field = spec.fields.find(f => f.name === name);
+  return samplesWithLookup(field, domains[name], indexPartitions(spec), labels);
+}
+
+/** Preserve domain order, including for fields outside the spec. */
+export function samplesWithLookup(
+  field: Field | undefined,
+  values: Value[],
+  resolve: typeof partitionOf,
+  labels?: string[],
+): Value[] {
   const byLabel = new Map<string | undefined, Value>();
-  for (const value of domains[name]) {
-    const label = field && partitionOf(field, value)?.label;
-    if (labels && (label === undefined || !labels.includes(label))) continue;
+  const allowed = labels && new Set(labels);
+  for (const value of values) {
+    const label = field && resolve(field, value)?.label;
+    if (allowed && (label === undefined || !allowed.has(label))) continue;
     if (!byLabel.has(label)) byLabel.set(label, value);
   }
   return [...byLabel.values()];
@@ -190,37 +204,54 @@ function escapeEarlierRules(
   resolve: typeof partitionOf,
   allowCapture = false,
 ): Row | undefined {
-  // ponytail: exhaustive search over one sample per partition of the fields
-  // earlier rules mention, run per rule and per captured moved row;
-  // exponential in that field count, fine for real decision tables (a handful
-  // of conditions), use a SAT solver if tables get huge.
   const earlier = spec.rules.slice(0, spec.rules.indexOf(rule));
-  let fallback: Row | undefined;
-  const escapes = (target: Row) => {
-    if (isExcluded(spec, target)) return false;
-    if (!earlier.some(prior => ruleMatch(spec, prior, target, resolve)))
-      return true;
-    // Keep the first legal probe in case every assignment is captured.
-    // The search reuses its candidate, so save a copy before backtracking.
-    if (allowCapture) fallback ??= {...target};
-    return false;
-  };
-  if (escapes(row)) return row;
-  if (!free.length) return fallback;
-  const samples = free.map(name =>
-    partitionSamples(spec, domains, name, rule.when[name]),
-  );
   const candidate = {...row};
-  const search = (depth: number): boolean => {
-    if (depth === free.length) return escapes(candidate);
+  const matches = (condition: Pick<Rule, 'when'>) =>
+    ruleMatch(spec, condition, candidate, resolve);
+  let fallback: Row | undefined;
+  if (!isExcludedWithLookup(spec, row, resolve)) {
+    if (!earlier.some(matches)) return row;
+    if (allowCapture) fallback = row;
+  }
+  if (!free.length) return fallback;
+
+  // Test each predicate when its last free column becomes fixed. Depth zero
+  // covers predicates decided by the original conditions or the moved value.
+  const checks = Array.from({length: free.length + 1}, () => ({
+    rules: new Array<Rule>(),
+    excludes: new Array<Pick<Rule, 'when'>>(),
+  }));
+  const depthOf = (when: Rule['when']) =>
+    free.findLastIndex(name => Object.hasOwn(when, name)) + 1;
+  for (const prior of earlier) checks[depthOf(prior.when)].rules.push(prior);
+  for (const when of spec.exclude) checks[depthOf(when)].excludes.push({when});
+  const samples = free.map(name => {
+    const field = spec.fields.find(f => f.name === name);
+    return samplesWithLookup(field, domains[name], resolve, rule.when[name]);
+  });
+
+  // ponytail: one sample per partition can still be exponential for predicates
+  // that depend on every column. Use a SAT solver for large tables.
+  const search = (depth: number, captured: boolean): boolean => {
+    const {rules, excludes} = checks[depth];
+    if (excludes.some(matches)) return false;
+    const taken = captured || rules.some(matches);
+    if (taken && (!allowCapture || fallback)) return false;
+    if (depth === free.length) {
+      if (!taken) return true;
+      // Backtracking reuses the candidate. Keep the first legal probe.
+      fallback = {...candidate};
+      return false;
+    }
     const name = free[depth];
     for (const value of samples[depth]) {
       candidate[name] = value;
-      if (search(depth + 1)) return true;
+      if (search(depth + 1, taken)) return true;
+      if (taken && fallback) break;
     }
     return false;
   };
-  return search(0) ? candidate : fallback;
+  return search(0, false) ? candidate : fallback;
 }
 
 /**
@@ -293,14 +324,23 @@ export function validateRules(spec: Spec, domains: Domains): void {
  */
 export function rowsForRules(spec: Spec, domains: Domains, rows: Row[]): Row[] {
   if (!spec.rules.length) return [];
-  const resolve = indexPartitions(spec);
+  return rowsForRulesWithLookup(spec, domains, rows, indexPartitions(spec));
+}
+
+/** Generation shares the index used to filter tuples and evaluate outcomes. */
+export function rowsForRulesWithLookup(
+  spec: Spec,
+  domains: Domains,
+  rows: Row[],
+  resolve: typeof partitionOf,
+): Row[] {
   const seen = new Set<string>();
   for (const row of rows) seen.add(JSON.stringify(row));
   const varied = new Set<string>();
   const extra: Row[] = [];
   const add = (row: Row) => {
     const key = JSON.stringify(row);
-    if (seen.has(key) || isExcluded(spec, row)) return;
+    if (seen.has(key) || isExcludedWithLookup(spec, row, resolve)) return;
     seen.add(key);
     extra.push(row);
   };

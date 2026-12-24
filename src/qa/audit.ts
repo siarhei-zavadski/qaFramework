@@ -6,7 +6,7 @@ import {paramsFromSpec, validDomains} from '../design/inputs.ts';
 import {validateAuditModel} from '../design/generate.ts';
 import {
   indexPartitions,
-  isExcluded,
+  isExcludedWithLookup,
   matchRuleWithLookup,
   ruleOutcome,
 } from '../design/rules.ts';
@@ -69,7 +69,7 @@ export function audit(
         !Object.hasOwn(input, field.name) ||
         !resolve(field, input[field.name])?.valid,
     );
-    if (invalid || isExcluded(spec, input)) {
+    if (invalid || isExcludedWithLookup(spec, input, resolve)) {
       const reason = invalid
         ? `missing or invalid ${invalid.name}`
         : 'excluded combination';
