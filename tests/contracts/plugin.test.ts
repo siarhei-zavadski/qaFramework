@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {existsSync, readFileSync} from 'node:fs';
 import {readJson} from '../../src/spec.ts';
+import {VERSION} from '../../src/version.ts';
 import {handshake} from '../../installer/setup.mjs';
 import {record, pkg, entry, agentFiles} from '../plugin.ts';
 
@@ -50,6 +51,10 @@ assert.deepEqual(record(cursorMcp['qa-framework']).args, [
 // the step planner against fake machines.
 assert.ok(!existsSync('bin'), 'a top-level bin/ goes on the Bash PATH');
 assert.equal(pkg.version, claudePlugin.version);
+assert.equal(pkg.version, VERSION);
+const lock = record(readJson('package-lock.json'));
+assert.equal(lock.version, pkg.version);
+assert.equal(record(record(lock.packages)['']).version, pkg.version);
 const scripts = record(pkg.scripts);
 for (const hook of [
   'build',

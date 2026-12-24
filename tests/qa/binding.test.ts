@@ -1,4 +1,4 @@
-/** @fileoverview Replay 0.7.2 reports from before the decimal formula fix. */
+/** @fileoverview Replay 0.7.2 reports after formula and decision table fixes. */
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {check} from '../../src/qa/compare.ts';
@@ -51,4 +51,47 @@ test('reject an earlier audit snapshot when formula evaluation changes', () => {
     handoff({...audit, snapshotId: full.snapshotId}).full.snapshotId,
     full.snapshotId,
   );
+});
+
+test('reject observations from before the decision table fallback fix', () => {
+  const spec = {
+    fields: [...'ABCD'].map(name => ({
+      name,
+      type: 'enum',
+      values: ['x', 'y', 'z'],
+      invalid: [],
+    })),
+    exclude: [{A: 'x', D: 'x'}],
+    rules: [
+      {when: {A: 'x'}, expected: 'first'},
+      {when: {A: 'y', B: 'x', C: 'z'}, expected: 'second'},
+      {expected: 'rest'},
+    ],
+  };
+  const table = {spec, revision: 'r1'};
+  // f009de8 (0.7.2, generator revision 2) omitted xxzy and used TC-015 for zxzx.
+  const suiteId =
+    'c2acfaf5b6f7b400aee05752627d09972c04e95028ab5927f721e02fe388de72';
+  const snapshotId =
+    '97ac57c6491648c301ec9819ac204ce9514fcc1f8e05ba4bb8a4acb15f95803b';
+  const actual = {'TC-015': 'rest'};
+  assert.throws(() => check({...table, actual, suiteId}), /suiteId/);
+  assert.throws(
+    () => handoff({...table, actual, snapshotId}),
+    /Snapshot mismatch/,
+  );
+
+  const fresh = check(table);
+  const moved = fresh.cases.find(
+    ({input}) => input.A === 'x' && input.B === 'x' && input.C === 'z',
+  );
+  assert.ok(moved);
+  const replay = handoff({
+    ...table,
+    actual: {[moved.id]: 'first'},
+    suiteId: fresh.suiteId,
+    snapshotId: handoff(table).full.snapshotId,
+  });
+  assert.equal(replay.full.binding, 'matched');
+  assert.equal(replay.full.counts.errors, 0);
 });

@@ -23,6 +23,72 @@ assert.deepEqual(
     ['pro', 'twenty', undefined],
   ],
 );
+// With only one field, each move is already covered. Bound rule checks
+// instead of measuring wall time on a busy test runner.
+const labels = Array.from({length: 24}, (_, index) => String(index));
+const manyRules = parseSpec({
+  fields: [{name: 'id', type: 'enum', values: labels}],
+  rules: labels.map(id => ({when: {id}, expected: id})),
+});
+let partitionReads = 0;
+for (const partition of manyRules.fields[0].partitions) {
+  const {values} = partition;
+  Object.defineProperty(partition, 'values', {
+    get() {
+      partitionReads++;
+      return values;
+    },
+  });
+}
+let ruleChecks = 0;
+for (const rule of manyRules.rules) {
+  const {when} = rule;
+  Object.defineProperty(rule, 'when', {
+    get() {
+      ruleChecks++;
+      return when;
+    },
+  });
+}
+assert.deepEqual(
+  rowsForRules(
+    manyRules,
+    {id: labels},
+    labels.map(id => ({id})),
+  ),
+  [],
+);
+assert.ok(
+  partitionReads <= 4 * labels.length,
+  `${partitionReads} partition reads`,
+);
+assert.ok(ruleChecks < 2 * labels.length ** 2, `${ruleChecks} rule checks`);
+// When other conditions are fixed, probes from different bases can still
+// cover different rows, even if the same column is varied.
+const fixed = parseSpec({
+  fields: ['a', 'b'].map(name => ({
+    name,
+    type: 'enum',
+    values: ['x', 'y', 'z'],
+  })),
+  rules: [
+    {when: {a: 'x', b: 'x'}, expected: 'first'},
+    {when: {a: 'y', b: 'y'}, expected: 'second'},
+    {expected: 'rest'},
+  ],
+});
+const fixedRows = rowsForRules(fixed, validDomains(valuesOf(fixed)), [
+  {a: 'x', b: 'x'},
+  {a: 'y', b: 'y'},
+]);
+assert.deepEqual(fixedRows.map(row => `${row.a}${row.b}`).sort(), [
+  'xy',
+  'xz',
+  'yx',
+  'yz',
+  'zx',
+  'zy',
+]);
 const priceCalc = load('fixtures/price-calculation.spec.json');
 // Rules: every rule is covered, and the cases kill boundary mutants of the
 // test-design.org price calculation, including those inside the 3-field R5
@@ -143,16 +209,65 @@ const claim = parseSpec({
     {when: {}, expected: 'R3'},
   ],
 });
-assert.ok(
-  rowsForRules(claim, validDomains(valuesOf(claim)), []).some(
-    row => row.price === 100 && row.tier === 'std' && row.card === 'yes',
-  ),
-  'rule 2 has no probe at price=100 outside rule 1',
-);
+for (const rows of [[], [{price: 100, tier: 'vip', card: 'yes'}]]) {
+  assert.ok(
+    rowsForRules(claim, validDomains(valuesOf(claim)), rows).some(
+      row => row.price === 100 && row.tier === 'std' && row.card === 'yes',
+    ),
+    'rule 2 has no probe at price=100 outside rule 1',
+  );
+}
 assert.throws(
   () => rowsForRules(claim, {tier: ['vip', 'std'], card: ['yes', 'no']}, []),
   /rule 1: price has no generated values/,
 );
+// Rule 1 always captures rule 2's move to A=x. The direct move is excluded,
+// so the probe needs a different D while B and C stay fixed.
+const captured = {
+  fields: [...'ABCD'].map(name => ({
+    name,
+    type: 'enum',
+    values: ['x', 'y', 'z'],
+    invalid: [],
+  })),
+  rules: [
+    {when: {A: 'x'}, expected: 'first'},
+    {when: {A: 'y', B: 'x', C: 'z'}, expected: 'second'},
+    {expected: 'rest'},
+  ],
+};
+const feasible = parseSpec({...captured, exclude: [{A: 'x', D: 'x'}]});
+const probes = generateCases(valuesOf(feasible), feasible).filter(
+  ({input}) => input.A === 'x' && input.B === 'x' && input.C === 'z',
+);
+assert.ok(probes.length);
+for (const {input, expected} of probes) {
+  assert.ok(input.D === 'y' || input.D === 'z');
+  assert.equal(expected, 'first');
+}
+// Only the middle assignment is legal. Backtracking must not overwrite it.
+const onlyY = parseSpec({...captured, exclude: [{A: 'x', D: ['x', 'z']}]});
+assert.ok(
+  rowsForRules(onlyY, validDomains(valuesOf(onlyY)), []).some(
+    row => row.A === 'x' && row.B === 'x' && row.C === 'z' && row.D === 'y',
+  ),
+);
+const infeasible = parseSpec({
+  ...captured,
+  exclude: [
+    {A: 'x', D: 'x'},
+    {A: 'x', C: 'z', D: ['y', 'z']},
+  ],
+});
+const legalRows = rowsForRules(
+  infeasible,
+  validDomains(valuesOf(infeasible)),
+  [],
+);
+assert.ok(
+  legalRows.some(row => row.A === 'y' && row.B === 'x' && row.C === 'z'),
+);
+assert.ok(legalRows.every(row => row.A !== 'x' || row.C !== 'z'));
 // `when` takes a label list: it matches either label, escapes an earlier rule
 // through its other label, and still reports shadowing and gaps.
 const plans = (rules: object[]) =>

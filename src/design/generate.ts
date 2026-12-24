@@ -8,11 +8,13 @@ import {partitionOf, type Spec} from '../model/spec.ts';
 import type {Confidence, Domains, Row, Value} from '../model/values.ts';
 import {validDomains, type Params} from './inputs.ts';
 import {
+  indexPartitions,
   isExcluded,
   matchRule,
   outcomeOf,
   partitionSamples,
   rowsForRules,
+  ruleOutcome,
   validateRules,
 } from './rules.ts';
 import {coveringRows, type Excluded} from './tuples.ts';
@@ -123,26 +125,29 @@ export function maskWarnings(spec: Spec, rows: Row[], base?: Row): string[] {
     return [];
   }
   const warnings: string[] = [];
-  const baseRule = base && matchRule(spec, base);
+  const resolve = indexPartitions(spec);
+  const baseRule = base && matchRule(spec, base, resolve);
   if (baseRule && baseRule !== last) {
     const rule = spec.rules.indexOf(baseRule) + 1;
     warnings.push(
       `warning: negative base row matches rule ${rule} (${baseRule.expected}), not the catch-all`,
     );
   }
-  const reaching = rows.filter(row => matchRule(spec, row) === last);
+  const reaching = rows.filter(row => matchRule(spec, row, resolve) === last);
   if (!reaching.length) return warnings;
   for (const field of spec.fields) {
-    for (const p of field.partitions.filter(p => p.valid)) {
-      const named = spec.rules.some(
-        rule => rule !== last && rule.when[field.name]?.includes(p.label),
-      );
-      const reaches = reaching.some(
-        row => partitionOf(field, row[field.name])?.label === p.label,
-      );
-      if (!named && !reaches) {
+    // Either an explicit condition or a row reaching the catch-all suffices.
+    const covered = new Set(
+      spec.rules.flatMap(rule => rule.when[field.name] ?? []),
+    );
+    for (const row of reaching) {
+      const partition = resolve(field, row[field.name]);
+      if (partition?.valid) covered.add(partition.label);
+    }
+    for (const {valid, label} of field.partitions) {
+      if (valid && !covered.has(label)) {
         warnings.push(
-          `warning: ${field.name}=${p.label} never reaches the catch-all (${last.expected})`,
+          `warning: ${field.name}=${label} never reaches the catch-all (${last.expected})`,
         );
       }
     }
@@ -158,8 +163,9 @@ export function validateAuditModel(
   strength = spec.strength,
 ): void {
   if (spec.rules.some(rule => rule.formula)) {
+    const resolve = indexPartitions(spec);
     for (const input of positiveRows(domains, strength, spec))
-      outcomeOf(spec, input);
+      ruleOutcome(matchRule(spec, input, resolve), input);
   } else {
     validateRules(spec, domains);
   }
@@ -204,9 +210,10 @@ export function generateSuite(
 ) {
   const domains = validDomains(params);
   const rows = positiveRows(domains, strength, spec);
+  const resolve = spec?.rules.length ? indexPartitions(spec) : partitionOf;
   const positive = rows.map(input => ({
     valid: true,
-    ...outcomeOf(spec, input),
+    ...ruleOutcome(spec && matchRule(spec, input, resolve), input),
     input,
   }));
   const base = baseRow(domains, spec);
