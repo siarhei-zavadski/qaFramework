@@ -342,6 +342,30 @@ function summarize(
   };
 }
 
+/** Prioritize urgent checks without running them before their prerequisites. */
+function focusOrder(
+  sequence: Claim[],
+  entries: ReturnType<typeof assessClaim>['entry'][],
+) {
+  // Give prerequisites the priority of their most urgent consumer. Sequence
+  // is already topological, so a stable sort keeps prerequisites first on ties.
+  const pending = entries.filter(e => e.changed || e.status !== 'verified');
+  const rank = new Map(pending.map((entry, index) => [entry.id, index]));
+  for (const claim of sequence.toReversed()) {
+    const priority = rank.get(claim.id);
+    if (priority === undefined) continue;
+    for (const id of claim.dependsOn) {
+      const current = rank.get(id);
+      if (current !== undefined && current > priority) rank.set(id, priority);
+    }
+  }
+  const focus = sequence.flatMap(({id}) => {
+    const priority = rank.get(id);
+    return priority === undefined ? [] : [{id, priority}];
+  });
+  return focus.sort((a, b) => a.priority - b.priority).map(entry => entry.id);
+}
+
 /** Reconcile a complete current claim inventory. A prior hash never proves a pass. */
 export function plan(input: unknown) {
   const request = parseRequest(input);
@@ -377,9 +401,7 @@ export function plan(input: unknown) {
     revision,
     ...summarize(entries, removed),
     removed,
-    focus: entries
-      .filter(e => e.changed || e.status !== 'verified')
-      .map(e => e.id),
+    focus: focusOrder(sequence, entries),
     snapshot,
     entries,
   };

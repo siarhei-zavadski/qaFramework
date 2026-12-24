@@ -3,6 +3,7 @@
  * partition, valid and invalid.
  */
 
+import {constants} from 'node:buffer';
 import {
   boundIndex,
   gridPoint,
@@ -38,7 +39,10 @@ export function representative(field: Field, partition: Partition): Value {
       index + (min === undefined ? -OPEN_RANGE_OFFSET : OPEN_RANGE_OFFSET);
   }
   // The chosen point can overflow or lose precision. The edge is validated.
-  return pointToValue(field, gridPoint(sample, step) ?? edge);
+  const point = gridPoint(sample, step) ?? edge;
+  if (field.type === 'string' && point > constants.MAX_STRING_LENGTH)
+    return pointToValue(field, edge);
+  return pointToValue(field, point);
 }
 
 /** Equivalence classes of one field, one item each. */

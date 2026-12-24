@@ -70,6 +70,19 @@ assert.throws(
   () => check({spec: inlineSpec, actual: {'TC-001': []}}),
   /JSON scalar/,
 );
+// Sparse observations still follow suite order, and all IDs must resolve.
+const reversed = check({
+  spec: inlineSpec,
+  actual: {'TC-002': null, 'TC-001': false},
+});
+assert.deepEqual(
+  reversed.findings.filter(f => f.severity === 'error').map(f => f.id),
+  ['TC-001', 'TC-002'],
+);
+assert.throws(
+  () => check({spec: inlineSpec, actual: {'TC-001': null, unknown: true}}),
+  /unknown case unknown/,
+);
 const inlineCli = spawnSync(process.execPath, [entry, 'check'], {
   input: JSON.stringify(inlineRequest),
   encoding: 'utf8',

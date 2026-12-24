@@ -1,5 +1,6 @@
 /** @fileoverview Boundaries, partitions, spec validation and formulas. */
 
+import {constants} from 'node:buffer';
 import assert from 'node:assert/strict';
 import {boundaryValues} from '../../src/bva.ts';
 import {partitionValues} from '../../src/ep.ts';
@@ -369,4 +370,35 @@ assert.throws(
       },
     ]),
   /valid in one/,
+);
+
+const wrongTypes = [null, 'null', true, 'true', 'invalid:null'];
+const negatives = partitionValues(
+  field({type: 'number', min: 0, invalid: wrongTypes}),
+).slice(-wrongTypes.length);
+assert.ok(negatives.every(item => !item.valid));
+assert.deepEqual(
+  negatives.map(item => item.value),
+  wrongTypes,
+);
+assert.equal(
+  new Set(negatives.map(item => item.partition)).size,
+  wrongTypes.length,
+);
+assert.throws(
+  () => field({type: 'number', min: 0, invalid: [null, null]}),
+  /duplicate|more than one/,
+);
+
+const maxLength = constants.MAX_STRING_LENGTH;
+assert.throws(
+  () => field({type: 'string', minLength: maxLength + 1}),
+  /exceeds maximum length/,
+);
+assert.throws(
+  () => field({type: 'string', maxLength}),
+  /cannot represent an invalid boundary/,
+);
+assert.doesNotThrow(() =>
+  field({type: 'string', maxLength, autoInvalid: false}),
 );

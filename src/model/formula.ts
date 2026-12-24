@@ -151,14 +151,20 @@ export function parseFormula(
   };
 
   function binary(next: () => Node, ops: string[]): Node {
-    let left = next();
+    const first = next();
+    if (!ops.includes(tokens[pos] ?? '')) return first;
+    // Fold flat chains left to right without nesting a call per operator.
+    const steps: Array<{apply: (typeof OPERATORS)[string]; right: Node}> = [];
     while (ops.includes(tokens[pos] ?? '')) {
       const apply = OPERATORS[tokens[pos++]];
-      const a = left;
-      const b = next();
-      left = row => apply(a(row), b(row), fail);
+      steps.push({apply, right: next()});
     }
-    return left;
+    return row => {
+      let value = first(row);
+      for (const {apply, right} of steps)
+        value = apply(value, right(row), fail);
+      return value;
+    };
   }
   function sum(): Node {
     return binary(product, ['+', '-']);
@@ -167,11 +173,12 @@ export function parseFormula(
     return binary(unary, ['*', '/']);
   }
   function unary(): Node {
-    const sign = tokens[pos];
-    if (sign !== '-' && sign !== '+') return primary();
-    pos++;
-    const inner = unary();
-    if (sign === '+') return inner;
+    let negative = false;
+    while (tokens[pos] === '-' || tokens[pos] === '+') {
+      if (tokens[pos++] === '-') negative = !negative;
+    }
+    const inner = primary();
+    if (!negative) return inner;
     return row => {
       const {n, d} = inner(row);
       return {n: -n, d};

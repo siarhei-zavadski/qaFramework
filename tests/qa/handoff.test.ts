@@ -457,3 +457,12 @@ test('reject null field options while allowing null as an invalid sample', () =>
   );
   assert.equal(run({invalid: [null]}).counts.cases, 2);
 });
+
+test('long repeated field names count toward the handoff limit', () => {
+  const name = 'k'.repeat(5000);
+  const values = Array.from({length: 50}, (_, i) => i);
+  const input = {spec: {fields: [{name, type: 'enum', values, invalid: []}]}};
+  const compact = JSON.parse(boundedHandoff(input, 12000));
+  assert.equal(compact.reason, 'response-limit');
+  assert.equal(compact.counts.cases, values.length);
+});

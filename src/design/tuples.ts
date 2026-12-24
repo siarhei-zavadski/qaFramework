@@ -113,6 +113,9 @@ function toRow(fields: Field[], digits: number[]): Row {
 
 /** One byte per tuple, set only while the tuple still needs coverage. */
 function tupleIndex(domains: Domains, strength: number, excluded?: Excluded) {
+  for (const [name, values] of Object.entries(domains)) {
+    if (!values.length) throw new Error(`${name}: no valid values to combine`);
+  }
   const count = tupleCount(domains, strength);
   if (count > MAX_TUPLES) {
     throw new Error(
@@ -348,6 +351,7 @@ export function report(
     tupleIndex(domains, size, excluded);
   let missing = totalTuples;
   const newTuplesPerCase = rows.map(row => {
+    if (!missing) return 0;
     const digits = fields.map(({name, positions}) => {
       const value = row[name];
       return value === undefined ? -1 : (positions.get(value) ?? -1);

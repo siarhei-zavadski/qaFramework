@@ -118,3 +118,11 @@ for (const c of negative) {
   );
   assert.equal(faults.length, 1, `${c.id} has ${faults.length} invalid values`);
 }
+
+const emptyField = {a: [1], b: []};
+assert.throws(() => coveringRows(emptyField, 1), /b: no valid values/);
+assert.throws(() => report(emptyField, [], 2), /b: no valid values/);
+assert.deepEqual(
+  report({a: [1]}, [{a: 1}, {a: 1}, {}], 1).newTuplesPerCase,
+  [1, 0, 0],
+);

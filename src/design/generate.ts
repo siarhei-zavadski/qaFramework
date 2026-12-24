@@ -73,7 +73,12 @@ export function excludedBy(
         const value = row[name];
         if (value === undefined) return null;
         // A valid input outside the EP/BVA samples still fixes a partition.
-        return labels.get(value) ?? (field && partitionOf(field, value)?.label);
+        // false denotes an unrecognized value, distinct from an open column.
+        return (
+          labels.get(value) ??
+          (field && partitionOf(field, value)?.label) ??
+          false
+        );
       }),
     );
     const cached = known.get(key);

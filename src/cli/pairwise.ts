@@ -51,7 +51,7 @@ import {
   validDomains,
   type Params,
 } from '../design/inputs.ts';
-import {outcomeOf, uncoveredRules} from '../design/rules.ts';
+import {outcomeOf, matchedRules} from '../design/rules.ts';
 import {cell, report, type Report} from '../design/tuples.ts';
 
 /** Marks a cell as "any value" in a hand-written suite passed to --verify. */
@@ -84,8 +84,9 @@ function printReport(
   if (partial) lines.splice(-2, 0, `partial cases: ${partial}`);
   let complete = totalTuples > 0 && !uncovered.length;
   if (spec?.rules.length) {
-    const missed = uncoveredRules(spec, rows).map(
-      rule => `rule ${spec.rules.indexOf(rule) + 1} (${rule.expected})`,
+    const hit = matchedRules(spec, rows);
+    const missed = spec.rules.flatMap((rule, index) =>
+      hit.has(rule) ? [] : [`rule ${index + 1} (${rule.expected})`],
     );
     lines.push(
       `rules covered: ${spec.rules.length - missed.length}/${spec.rules.length}`,
@@ -361,6 +362,10 @@ export async function main() {
     if (spec) validateAuditModel(spec, domains, params, strength);
     const rows = parseSuite(readJson(flags.verify), flags.verify);
     const {kept, complete, excluded} = verifyRows(rows, domains, params, spec);
+    // Complete supplied rows can reach formula errors between model samples.
+    if (spec?.rules.some(rule => rule.formula)) {
+      for (const row of complete) outcomeOf(spec, row);
+    }
     const coverage = report(domains, kept, strength, excluded);
     if (!coverage.totalTuples)
       console.error(

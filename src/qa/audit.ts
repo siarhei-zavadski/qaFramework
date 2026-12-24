@@ -4,7 +4,7 @@ import {parseSpec, partitionOf, type Rule} from '../model/spec.ts';
 import {isRecord, isValue, isRow, type Row} from '../model/values.ts';
 import {paramsFromSpec, validDomains} from '../design/inputs.ts';
 import {validateAuditModel} from '../design/generate.ts';
-import {isExcluded, matchRule, outcomeOf} from '../design/rules.ts';
+import {isExcluded, matchRule, ruleOutcome} from '../design/rules.ts';
 import {applyEvidence, measure, type Finding} from './coverage.ts';
 
 /** Audit only mapped tracker cases. Never generate replacements or infer a run. */
@@ -25,6 +25,7 @@ export function audit(
   const params = paramsFromSpec(spec);
   const domains = validDomains(params);
   validateAuditModel(spec, domains, params);
+  const hit = new Set<Rule>();
   const asserted = new Set<Rule>();
   const samples = new Map(
     Object.entries(domains).map(([name, values]) => [name, new Set(values)]),
@@ -85,9 +86,10 @@ export function audit(
       });
     }
     const rule = matchRule(spec, input);
+    if (rule) hit.add(rule);
     if (rule?.claimIds) trace.push({id, claimIds: rule.claimIds});
     // A non-sample input can expose a formula error even without an assertion.
-    const {expected} = outcomeOf(spec, input);
+    const {expected} = ruleOutcome(rule, input);
     if (declared === undefined || !rule) {
       findings.push({
         severity: 'gap',
@@ -125,7 +127,7 @@ export function audit(
       });
     }
   }
-  const coverage = measure(spec, domains, rows, limit);
+  const coverage = measure(spec, domains, rows, limit, hit);
   if (!coverage.totalTuples) {
     findings.push({
       severity: 'warning',

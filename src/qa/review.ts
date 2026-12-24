@@ -252,6 +252,7 @@ function inventory(result: Data) {
   const counts = record(result.counts, 'counts');
   return {
     cases: counts.cases,
+    totalClaims: counts.totalClaims,
     mappedClaims: counts.mappedClaims,
     unmappedCases: counts.unmappedCases,
     totalTuples: counts.totalTuples,
@@ -277,6 +278,7 @@ function auditGaps(evidence?: Data) {
     evidence.uncovered ||
     evidence.missedBoundaries ||
     evidence.skippedEdges ||
+    evidence.mappedClaims !== evidence.totalClaims ||
     evidence.unmappedCases
   )
     gaps.push('Review gaps in the supplied tests');

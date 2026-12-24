@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {plan as assess} from '../../src/plan.ts';
+import {boundedPlan} from '../../src/mcp/report.ts';
 import {workflowGuide} from '../../src/guide.ts';
 import {
   openPlan,
@@ -161,6 +162,7 @@ assert.notEqual(
 );
 const removedPlan = assess({...reviewed, previous: prior.snapshot});
 assert.equal(removedPlan.verdict, 'unverified');
+assert.equal(JSON.parse(boundedPlan(removedPlan, 512)).omittedRemoved, 2);
 assert.deepEqual(removedPlan.removed.sort(), ['C2', 'C3']);
 assert.equal(
   assess({...reviewed, previous: removedPlan.snapshot}).verdict,
@@ -198,3 +200,32 @@ const planCli = spawnSync(process.execPath, [entry, 'plan'], {
 });
 assert.equal(planCli.status, 0, planCli.stderr);
 assert.deepEqual(JSON.parse(planCli.stdout), assess(reviewed));
+
+const prerequisite = {...countClaim, risk: 'low'};
+for (const claims of [
+  [downstream, prerequisite],
+  [prerequisite, downstream],
+]) {
+  assert.deepEqual(assess({...inventory, claims}).focus, ['C1', 'C2']);
+}
+assert.deepEqual(
+  assess({...inventory, claims: [prerequisite, {...downstream, dependsOn: []}]})
+    .focus,
+  ['C2', 'C1'],
+);
+
+// Propagate urgency across two edges, keeping an independent low risk last.
+const middle = {
+  ...countClaim,
+  id: 'M',
+  risk: 'low',
+  dependsOn: ['C1'],
+  checks: [],
+};
+assert.deepEqual(
+  assess({
+    ...inventory,
+    claims: [unmapped, prerequisite, middle, {...downstream, dependsOn: ['M']}],
+  }).focus,
+  ['C1', 'M', 'C2', 'C3'],
+);
