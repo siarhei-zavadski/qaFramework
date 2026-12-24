@@ -57,8 +57,25 @@ const zeros = {value: [0, -0]};
 const skipPositiveZero = (row: {value?: unknown}) => Object.is(row.value, 0);
 const signedRows = coveringRows(zeros, 1, skipPositiveZero);
 assert.deepEqual(signedRows, [{value: -0}]);
-assert.equal(report(zeros, signedRows, 1, skipPositiveZero).totalTuples, 1);
+const signedReport = report(zeros, signedRows, 1, skipPositiveZero);
+assert.equal(signedReport.totalTuples, 1);
+assert.equal(signedReport.excludedTuples, 0);
 assert.deepEqual(report(repeated, repeatedRows, 2).uncovered, []);
+
+// Duplicate occurrences count once, including when all copies are excluded.
+const duplicates = {x: [1, 1], y: [0, 1]};
+assert.equal(report(duplicates, [], 2).excludedTuples, 0);
+assert.equal(report(duplicates, [], 2, row => row.y === 0).excludedTuples, 1);
+assert.equal(report(duplicates, [], 2, () => true).excludedTuples, 2);
+
+// Keep a prefix of whole lines and count all missing tuples across groups.
+const firstLine = 'a="1" & z=false';
+for (const budget of [0, firstLine.length, firstLine.length + 1]) {
+  const limited = report(mixedDomains, partialRows, 2, undefined, budget);
+  assert.equal(limited.uncoveredCount, 3);
+  const expected = budget > firstLine.length ? [firstLine] : [];
+  assert.deepEqual(limited.uncovered, expected);
+}
 
 // 3-wise: every triple of a 3x2x2x2 domain.
 const triple = {a: [1, 2, 3], b: [1, 2], c: [1, 2], d: [1, 2]};
