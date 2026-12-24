@@ -22,4 +22,15 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm run format:check
-      - run: npm test
+      - name: Run tests
+        shell: bash
+        run: npm test | tee "$RUNNER_TEMP/test-results.txt"
+      - name: Report Cursor migration outcomes and link capability skips
+        if: always() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo '### Cursor migration results' >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^(not )?ok [0-9]+ - Cursor ' "$RUNNER_TEMP/test-results.txt" | while IFS= read -r result; do
+            echo "- $result" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Cursor test::$result"
+          done
