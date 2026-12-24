@@ -321,7 +321,9 @@ function assessClaim(
     assessCheck(check, basis, supported, request, byId.get(check.id)),
   );
   const mapped = checks.map(c => c.mapped);
-  const selections = checks.map(c => c.selection);
+  // Temporarily omitting a check must not erase a revoked tool's generation.
+  for (const {selection} of checks) byId.set(selection.id, selection);
+  const selections = [...byId.values()];
   const reviewKey = digest([basis, claim.risk, mapped]);
   const review = challenges.get(claim.id);
   const fresh = review?.key === reviewKey ? review : undefined;

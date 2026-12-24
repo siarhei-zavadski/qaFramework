@@ -130,6 +130,16 @@ for (const capabilities of [
   assert.equal(updated.entries[0].review, null);
   assert.equal(updated.verdict, 'unverified');
   assert.deepEqual(updated.focus, ['C1']);
+  const omitted = assess({
+    ...inventory,
+    capabilities,
+    claims: [{...countClaim, checks: []}],
+    previous: updated.snapshot,
+  });
+  const reintroduced = assess({...reviewed, previous: omitted.snapshot});
+  assert.equal(reintroduced.entries[0].checks[0].execution, 'stale');
+  assert.equal(reintroduced.entries[0].review, null);
+  assert.equal(reintroduced.verdict, 'unverified');
   const restored = assess({...reviewed, previous: updated.snapshot});
   const restoredCheck = restored.entries[0].checks[0];
   assert.equal(restoredCheck.execution, 'stale');
