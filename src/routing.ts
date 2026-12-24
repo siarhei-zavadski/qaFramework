@@ -5,6 +5,7 @@ import {inventory, workflowGuide} from './guide.ts';
 import {isRecord} from './model/values.ts';
 
 const deps: Record<string, string[]> = {
+  requirements: ['sources'],
   strategy: ['requirements'],
   plan: ['strategy'],
   change: ['plan'],
@@ -98,7 +99,6 @@ export function expand(
 }
 
 const conditions = [
-  {when: 'external or unknown evidence', name: 'sources'},
   {when: 'high risk or multiple claims', name: 'plan'},
   {when: 'repo inventory', name: 'repo'},
   {when: 'stateful design', name: 'relations'},
@@ -183,8 +183,7 @@ export function route(input: unknown) {
   }
   const unknown = task === 'unknown';
   if (qualityOnly)
-    add('sources', 'seek the independent contract before the audit');
-  else if (evidence !== 'local' || unknown) add('sources', conditions[0].when);
+    reasons.sources = 'seek the independent contract before the audit';
   add('requirements', 'find the governing sources and map claims');
   if (task !== 'analysis' && !qualityOnly) {
     add(
@@ -193,9 +192,9 @@ export function route(input: unknown) {
         ? 'identify the task from evidence and resolve again'
         : 'choose checks',
     );
-    if (input.highRisk || input.multiple) add('plan', conditions[1].when);
+    if (input.highRisk || input.multiple) add('plan', conditions[0].when);
     if (task === 'change') add('change', 'inspect revisions and derive cases');
-    if (task === 'repo' || input.inventory) add('repo', conditions[2].when);
+    if (task === 'repo' || input.inventory) add('repo', conditions[1].when);
     const modeling =
       !audit &&
       (phase === 'design' || task === 'design' || input.specChanged === true);
@@ -207,7 +206,7 @@ export function route(input: unknown) {
           : 'input design and validation',
       );
       if (modeling) optional.push('example');
-      if (input.stateful) add('relations', conditions[3].when);
+      if (input.stateful) add('relations', conditions[2].when);
       else if (input.stateful === undefined) {
         optional.push('relations');
         reasons.relations = 'load for state or dependent fields';

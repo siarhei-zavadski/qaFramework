@@ -100,7 +100,12 @@ test('audit requires a contract before checking product behavior', () => {
 test('budget does not suppress repository or stateful audit dependencies', () => {
   const base = {phase: 'inspection', evidence: 'local', budget: 1};
   const repo = {...base, task: 'repo'};
-  assert.deepEqual(route(repo).required, ['requirements', 'strategy', 'repo']);
+  assert.deepEqual(route(repo).required, [
+    'sources',
+    'requirements',
+    'strategy',
+    'repo',
+  ]);
   assert.ok(route({...repo, phase: 'design'}).required.includes('design'));
   const audit = {...base, task: 'audit', stateful: true};
   assert.ok(
