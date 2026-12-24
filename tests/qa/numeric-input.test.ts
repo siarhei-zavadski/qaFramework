@@ -31,7 +31,9 @@ test('JSON key uniqueness uses decoded names within each object', () => {
 
 test('CLI and MCP handoff reject conflicting observations in either order', () => {
   const request = record(readJson('examples/handoff.json'));
-  const {suiteId, snapshotId} = handoff(request).full;
+  const {full} = handoff(request);
+  assert.ok('suiteId' in full);
+  const {suiteId, snapshotId} = full;
   const valid = JSON.stringify({
     ...request,
     suiteId,
