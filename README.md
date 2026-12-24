@@ -222,6 +222,8 @@ The [audit example](.cursor/skills/qa/references/checks.md) shows a wrong assert
 Review `summary.conflicts`, skipped cases, missing assertions and uncovered rules separately.
 
 For formulas, the tool checks model samples and supplied inputs. It never credits samples as original cases or treats an audit as execution.
+Use finite numbers at each step of a formula. Use a positive step for `round`, `floor` and `ceil`.
+For exact amounts, supply integer units such as cents within the 12 significant digits of the result.
 
 ### Follow each requirement through review
 
@@ -233,6 +235,8 @@ npx --yes github:siarhei-zavadski/qaFramework plan < plan.json
 
 The host interprets the source and lists authorized capabilities. The planner ranks claims and tracks checks, assertions, results and independent challenges.
 It never calls the target or discovers missing source clauses by itself. Compare the inventory with the original after each revision.
+For `plan`, use strings for integers outside the safe range of JavaScript numbers.
+Apply this rule to `expected`, `assertion` and `actual`.
 
 For audits, inspect `assertions` separately from input hits. An unreachable rule fails validation. An empty positive domain triggers a warning.
 
@@ -310,10 +314,21 @@ node src/bva.ts --name price --min 0.01 --max 999.99 --step 0.01
 
 See the [spec format](.cursor/skills/qa/references/design.md) and the [QA workflow](.cursor/skills/qa/SKILL.md).
 
+If you edit EP or BVA samples, supply the current `--spec` with both files.
+Each value must belong to its stated partition and have the correct `valid` flag.
+In `--verify`, a declared invalid `"-"` makes the row invalid. Only an undeclared `"-"` acts as a wildcard.
+
+If the requested strength exceeds the field count, the suite shows it in `requestedStrength`.
+The `strength` and `technique` fields show the effective strength.
+
+For local pairwise output, use regular files for the suite and its `.system.json` companion.
+The CLI rejects directories and symbolic links at either destination.
+
 ### Spec defaults
 
 Omit `invalid`, `autoInvalid`, `strength` and rule `when` to use their defaults.
 Do not set these options to `null`. Use `"invalid": [null]` to test a null input.
+If the next invalid boundary cannot fit the numeric scale, use `autoInvalid: false` and supply explicit invalid samples.
 
 ## Install in other projects
 
