@@ -225,10 +225,10 @@ function assessCheck(
   confirmed: boolean,
   {tools, results}: Request,
 ) {
-  const key = digest([basis, check]);
+  const tool = tools.find(t => t.provides.includes(check.need));
+  const key = digest([basis, check, tool?.id, tool?.readOnly]);
   const result = results.get(check.id);
   const current = result?.key === key ? result : undefined;
-  const tool = tools.find(t => t.provides.includes(check.need));
   const assertion = assertionStatus(confirmed, check.expected, check.assertion);
   let execution = 'not-run';
   if (result && !current) execution = 'stale';

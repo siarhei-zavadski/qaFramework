@@ -96,6 +96,24 @@ const viewer = {
   readOnly: true,
 };
 const denied = {...viewer, id: 'no', authorized: false};
+const inspect = {...viewer, id: 'inspect'};
+const replay = {...reviewed, previous: assess(reviewed).snapshot};
+assert.deepEqual(
+  assess({...replay, capabilities: [inspect, viewer]}).focus,
+  [],
+);
+for (const capabilities of [
+  [{...inspect, readOnly: false}],
+  [{...inspect, authorized: false}],
+  [viewer],
+]) {
+  const updated = assess({...replay, capabilities});
+  assert.equal(updated.entries[0].checks[0].execution, 'stale');
+  assert.equal(updated.summary.withCurrentResults, 0);
+  assert.equal(updated.entries[0].review, null);
+  assert.equal(updated.verdict, 'unverified');
+  assert.deepEqual(updated.focus, ['C1']);
+}
 assert.equal(
   assess({
     ...inventory,
