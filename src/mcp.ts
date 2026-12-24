@@ -8,7 +8,7 @@ import {createInterface} from 'node:readline';
 import {workflowGuide} from './guide.ts';
 import {QA_PROMPT, SERVER_INSTRUCTIONS, TOOLS} from './mcp/tools.ts';
 import {callTool} from './mcp/worker.ts';
-import {isRecord, parseJson} from './model/values.ts';
+import {decimalParts, isRecord, parseJson} from './model/values.ts';
 import {VERSION} from './version.ts';
 
 function getPrompt(params: Record<string, unknown>): object {
@@ -33,7 +33,7 @@ function getPrompt(params: Record<string, unknown>): object {
 }
 
 /** The result for a request, or undefined for an unknown method. */
-function handle(method: unknown, params: Record<string, unknown>): unknown {
+function handle(method: string, params: Record<string, unknown>): unknown {
   switch (method) {
     case 'initialize':
       // ponytail: echoes the client's version; only basic tools and prompts are
@@ -63,6 +63,46 @@ function send(message: object): void {
   process.stdout.write(JSON.stringify({jsonrpc: '2.0', ...message}) + '\n');
 }
 
+/** Only the number error handler can create a raw JSON value. */
+function isRawNumber(value: unknown): value is {rawJSON: string} {
+  return (
+    'isRawJSON' in JSON &&
+    typeof JSON.isRawJSON === 'function' &&
+    JSON.isRawJSON(value)
+  );
+}
+
+function validId(id: unknown): boolean {
+  if (typeof id === 'string' || Number.isInteger(id)) return true;
+  return isRawNumber(id) && decimalParts(id.rawJSON).power >= 0;
+}
+
+function validParams(
+  method: string,
+  params: unknown,
+): params is Record<string, unknown> {
+  if (!isRecord(params) || isRawNumber(params)) return false;
+  if (params._meta !== undefined && !isRecord(params._meta)) return false;
+  switch (method) {
+    case 'initialize':
+      return (
+        params.protocolVersion === undefined ||
+        typeof params.protocolVersion === 'string'
+      );
+    case 'tools/list':
+    case 'prompts/list':
+      return params.cursor === undefined || typeof params.cursor === 'string';
+    case 'tools/call':
+    case 'prompts/get':
+      return (
+        typeof params.name === 'string' &&
+        (params.arguments === undefined || isRecord(params.arguments))
+      );
+    default:
+      return true;
+  }
+}
+
 function respond(line: string): void {
   let message: unknown;
   let inputError: string | undefined;
@@ -78,8 +118,25 @@ function respond(line: string): void {
     send({id: null, error: {code: -32700, message: 'parse error'}});
     return;
   }
-  if (!isRecord(message) || message.id === undefined) return;
-  const {id, method} = message;
+  if (
+    !isRecord(message) ||
+    message.jsonrpc !== '2.0' ||
+    typeof message.method !== 'string' ||
+    !message.method.trim() ||
+    'result' in message ||
+    'error' in message ||
+    (message.id !== undefined && !validId(message.id))
+  ) {
+    send({id: null, error: {code: -32600, message: 'invalid request'}});
+    return;
+  }
+  const {id, method, params = {}} = message;
+  // Notifications have no reply and must never invoke a request handler.
+  if (id === undefined) return;
+  if (!validParams(method, params)) {
+    send({id, error: {code: -32602, message: 'invalid params'}});
+    return;
+  }
   if (inputError) {
     if (method === 'tools/call') {
       const content = [{type: 'text', text: `error: ${inputError}`}];
@@ -88,7 +145,6 @@ function respond(line: string): void {
     return;
   }
   try {
-    const params = isRecord(message.params) ? message.params : {};
     const result = handle(method, params);
     if (result === undefined) {
       send({id, error: {code: -32601, message: `unknown method ${method}`}});

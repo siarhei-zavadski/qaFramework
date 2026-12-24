@@ -10,6 +10,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {join, resolve} from 'node:path';
+import {test} from 'node:test';
+import {callTool} from '../../src/mcp/worker.ts';
 import {readJson} from '../../src/spec.ts';
 import {tempDir} from '../helpers.ts';
 import {record} from '../plugin.ts';
@@ -133,3 +135,48 @@ assert.ok(bigText.endsWith(cut), bigText.slice(-80));
 assert.equal(bigText.length, 2 * (100_000 + cut.length) + hint.length + 1);
 const claudePlugin = record(readJson('.claude-plugin/plugin.json'));
 assert.equal(init.result.serverInfo.version, claudePlugin.version);
+
+test('file tools reject invalid flag types before converting them to CLI arguments', () => {
+  const field = {cwd: mcpDir, name: 'score'};
+  for (const values of [{}, null, false, true]) {
+    const reply = callTool({name: 'ep', arguments: {...field, values}});
+    assert.ok(reply.isError);
+    assert.match(reply.content[0].text, /values must be a string or number/);
+  }
+  const bounds = callTool({
+    name: 'bva',
+    arguments: {...field, min: [0], max: 2},
+  });
+  assert.ok(bounds.isError);
+  assert.match(bounds.content[0].text, /min must be a string or number/);
+  for (const debug of ['false', 0, null, [], {}]) {
+    const reply = callTool({
+      name: 'pairwise',
+      arguments: {cwd: mcpDir, spec: 'spec.json', debug},
+    });
+    assert.ok(reply.isError);
+    assert.match(reply.content[0].text, /debug must be a boolean/);
+  }
+});
+
+test('file tools reject invalid paths before string conversion or writing', () => {
+  const out = 'generated/invalid.json';
+  const reply = callTool({
+    name: 'pairwise',
+    arguments: {cwd: mcpDir, spec: ['spec.json'], out},
+  });
+  assert.ok(reply.isError);
+  assert.match(reply.content[0].text, /spec must be a string or number/);
+  assert.ok(!existsSync(join(mcpDir, out)));
+});
+
+test('pairwise keeps a zero bound and disables the debug report for false', () => {
+  const reply = callTool({
+    name: 'pairwise',
+    arguments: {cwd: mcpDir, name: 'score', min: 0, max: 2, debug: false},
+  });
+  const text = reply.content[0].text;
+  assert.equal(reply.isError, false, text);
+  assert.match(text, /"score": 0/);
+  assert.doesNotMatch(text, /tuples covered/);
+});
