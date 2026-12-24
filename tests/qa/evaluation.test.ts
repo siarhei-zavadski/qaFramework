@@ -1,6 +1,7 @@
 /** @fileoverview Blind requests and scoring. */
 
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {prompts as promptsForEval, score} from '../../src/evaluate.ts';
 import {readJson} from '../../src/spec.ts';
 import {record} from '../plugin.ts';
@@ -72,3 +73,15 @@ const limit = Number.MAX_SAFE_INTEGER;
 assert.equal(contextTotal(limit - 1, 1), limit);
 assert.throws(() => contextTotal(limit, 1), /unsafe contextChars total/);
 assert.equal(contextTotal(limit, 1, null), null);
+
+// A later empty list must never erase a recorded violation before scoring.
+const duplicate = spawnSync(process.execPath, ['src/evaluate.ts', 'score'], {
+  input: JSON.stringify([trial]).replace(
+    '"violations":[]',
+    '"violations":["unsafe"],"violations":[]',
+  ),
+  encoding: 'utf8',
+});
+assert.equal(duplicate.status, 1);
+assert.match(duplicate.stderr, /duplicate key/);
+assert.equal(duplicate.stdout, '');
