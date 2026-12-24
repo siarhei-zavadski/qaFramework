@@ -1,6 +1,6 @@
 /** @fileoverview Distinguish complete, partial and invalid suite rows. */
 import assert from 'node:assert/strict';
-import {writeFileSync} from 'node:fs';
+import {existsSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {analyzeBoundaries} from '../../src/bva.ts';
@@ -62,6 +62,85 @@ const model = {
   })),
   rules: [{when: {plan: 'free'}, expected: 'basic'}],
 };
+
+test('verification ignores structured extras and validates declared cells', () => {
+  const row = {...valid, claimIds: ['C1'], expected: {code: 200}};
+  for (const suite of [[row], {cases: [{input: row, valid: true}]}]) {
+    const result = verify(model, suite);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /tuples covered: 3\/3/);
+    assert.match(result.stderr, /rules covered: 1\/1/);
+  }
+  const bad = verify(model, [valid, {...row, plan: ['free']}]);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /expected an array of rows/);
+});
+
+test('verification rejects --out even for a complete suite', () => {
+  const suite = join(dir, 'complete.json');
+  const out = join(dir, 'report.json');
+  writeFileSync(suite, '[{"x":"a"}]');
+  const result = cli(
+    'pairwise',
+    '--name',
+    'x',
+    '--values',
+    'a',
+    '--verify',
+    suite,
+    '--out',
+    out,
+  );
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /--verify does not take --out/);
+  assert.equal(existsSync(out), false);
+});
+
+test('each technique flag requires its own samples before merging', () => {
+  const path = join(dir, 'qty.json');
+  const ep = join(dir, 'partitions.json');
+  const bva = join(dir, 'edges.json');
+  const suite = join(dir, 'middle.json');
+  const spec = {
+    fields: [{name: 'x', type: 'number', min: 0, max: 10, invalid: []}],
+  };
+  writeFileSync(path, JSON.stringify(spec));
+  const parsed = parseSpec(spec);
+  const samples = analyzePartitions(parsed);
+  const middle = samples.fields.x.find(item => item.valid);
+  assert.ok(middle);
+  middle.value = 4;
+  writeFileSync(ep, JSON.stringify(samples));
+  writeFileSync(bva, JSON.stringify(analyzeBoundaries(parsed)));
+  writeFileSync(suite, '[{"x":4}]');
+  const args = ['--spec', path, '--verify', suite];
+  for (const flags of [
+    ['--ep', ep, '--bva', ep],
+    ['--ep', bva, '--bva', bva],
+    ['--ep', bva, '--bva', ep],
+    ['--bva', ep],
+    ['--ep', bva],
+  ]) {
+    const bad = cli('pairwise', ...args, ...flags);
+    assert.equal(bad.status, 1, bad.stderr);
+    assert.match(bad.stderr, /has technique .*expected/);
+    assert.doesNotMatch(bad.stderr, /tuples covered/);
+  }
+  const both = cli('pairwise', ...args, '--ep', ep, '--bva', bva);
+  assert.equal(both.status, 1);
+  assert.match(both.stderr, /tuples covered: 1\/3/);
+  const only = cli('pairwise', ...args, '--ep', ep);
+  assert.equal(only.status, 0, only.stderr);
+  assert.match(only.stderr, /tuples covered: 1\/1/);
+  writeFileSync(suite, '[{"x":0},{"x":10}]');
+  const edges = cli('pairwise', ...args, '--bva', bva);
+  assert.equal(edges.status, 0, edges.stderr);
+  assert.match(edges.stderr, /tuples covered: 2\/2/);
+  writeFileSync(ep, JSON.stringify({fields: samples.fields}));
+  const missing = cli('pairwise', '--ep', ep, '--bva', bva);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /not a bva\/ep output file/);
+});
 
 test('only the fully valid row covers the three pairs and the rule', () => {
   const invalid = Object.keys(valid).map(name => ({...valid, [name]: '?'}));
@@ -276,6 +355,38 @@ test('verify evaluates formulas on complete non-sample inputs', () => {
   ]);
   assert.equal(invalid.status, 0, invalid.stderr);
   const bad = verify(spec, [...rows, {x: 2}]);
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.match(bad.stderr, /not a finite number/);
+});
+
+test('only feasible complete rows evaluate the first matching formula', () => {
+  const spec = {
+    fields: [
+      {
+        name: 'x',
+        type: 'number',
+        partitions: [{label: 'range', min: 1, max: 5}],
+      },
+      {name: 'kind', type: 'enum', values: ['skip', 'calculate', 'blocked']},
+    ],
+    exclude: [{x: 'range', kind: 'blocked'}],
+    rules: [
+      {when: {kind: 'skip'}, expected: 'skipped'},
+      {when: {x: 'range'}, expected: '=1/(x-2)'},
+    ],
+  };
+  const rows = [
+    {x: 2, kind: 'blocked'},
+    {x: 2, kind: '-'},
+    {x: 2, kind: 'skip'},
+    {x: 4, kind: 'calculate'},
+  ];
+  const result = verify(spec, rows);
+  assert.match(result.stderr, /is excluded/);
+  assert.match(result.stderr, /positive cases: 2/);
+  assert.match(result.stderr, /partial cases: 1/);
+  assert.match(result.stderr, /rules covered: 2\/2/);
+  const bad = verify(spec, [...rows, {x: 2, kind: 'calculate'}]);
   assert.equal(bad.status, 1, bad.stderr);
   assert.match(bad.stderr, /not a finite number/);
 });

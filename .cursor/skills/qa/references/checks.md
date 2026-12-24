@@ -40,7 +40,8 @@ For missing limits split partitions or check directly. Keep original targets fix
    Each source needs `id`, `available` and a version for verification. Each claim needs `id`, `statement`, `sourceIds` and `confidence`.
    Add `dependsOn` for prerequisites. Only audits use `verify` and must omit observations.
 2. For specs alone use `check` or `qa_check` with `spec` and `revision`.
-   Inspect the generated cases, findings and inconclusive results. Check `coverage.uncoveredCount` and `coverage.uncoveredRulesCount`.
+   Inspect the cases, findings, inconclusive results and `coverage.uncoveredCount`.
+   Use `coverage.uncoveredRules` for the full list. For a summary or truncated MCP result, check `coverage.uncoveredRulesCount`.
    Resolve missing tuples, unreachable rules and unsupported assumptions or report them as gaps.
 3. Inspect `negativeBase`. Each negative changes one value of the first valid EP row.
    For prior rejections that mask validators, put the active partition first or split modes.
@@ -61,7 +62,7 @@ node src/ep.ts --spec generated/<feature>/spec.json --out generated/<feature>/ep
 node src/pairwise.ts --spec generated/<feature>/spec.json --debug --out generated/<feature>/cases.json
 ```
 
-- Pairwise samples the spec. For edits supply `--bva` and `--ep` with `--spec`.
+- For edited samples, give each file its correct flag. Supply `--bva` and `--ep` with `--spec`.
   Include all partitions. BVA alone omits set and invalid values. EP alone omits edges.
   Override strength with `--strength N`. Check stderr for uncovered tuples, rules and masking warnings.
 - Inspect BVA and EP `fields` and pairwise `cases`.
@@ -70,7 +71,7 @@ node src/pairwise.ts --spec generated/<feature>/spec.json --debug --out generate
 - With CLI `--adapter` and `--out`, inspect the second `.system.json` file.
   Check conversion warnings, invalid JSON and negative cases that become valid. MCP never runs adapters.
 - For input coverage only use `pairwise --spec spec.json --verify existing-cases.json`.
-  Reject rows with missing fields or invalid values. Ignore extra columns and assertions.
+  Omit `--out` and `--adapter`. Reject rows with missing fields or invalid values. Ignore extra columns and assertions.
   Use `"-"` as a wildcard unless the field declares it.
   Known tuples require feasible partial rows. Rules require complete valid rows.
   No feasible tuples, uncovered tuples or uncovered rules give exit 1. MCP returns `uncovered (exit 1)`.

@@ -1,7 +1,7 @@
 """Replay the three aggregate budgets using frozen measurements and review labels.
 
 Run python3 bench/replay_sweep.py in a full clone to check the draft at ad63ed2.
-Use --working-tree to check local files against the same measurements.
+Use --working-tree to verify local file bytes, including line endings.
 Use --inputs to emit JSONL for select.py and --tokenizer /path/to/js-tiktoken
 to count tokens again. Scores use recorded assessments, not live model calls.
 The earlier per-file experiment remains at commit 28c7b91.
@@ -31,13 +31,13 @@ def select(request):
     return json.loads(result.stdout)
 
 
-def read_instruction(path, working_tree):
+def read_instruction(path, working_tree) -> bytes:
     if working_tree:
-        return (ROOT / path).read_text(encoding="utf-8")
+        return (ROOT / path).read_bytes()
     try:
         return subprocess.check_output(
             ["git", "show", f"{APPLIED_COMMIT}:{path}"], cwd=ROOT
-        ).decode("utf-8")
+        )
     except subprocess.CalledProcessError:
         raise SystemExit(f"Cannot read {path} at {APPLIED_COMMIT}. Use a full clone.") from None
 
@@ -45,10 +45,10 @@ def read_instruction(path, working_tree):
 def verify_files(files, tokenizer, probes, working_tree):
     texts = {}
     for path, row in files.items():
-        text = read_instruction(path, working_tree)
-        digest = hashlib.sha256(text.encode()).hexdigest()
+        content = read_instruction(path, working_tree)
+        digest = hashlib.sha256(content).hexdigest()
         require(digest == row["sha256"], f"Changed instructions in {path}")
-        texts[path] = text
+        texts[path] = content.decode("utf-8")
     for probe, (path, *terms) in probes.items():
         require(all(term in texts[path] for term in terms), probe)
     if tokenizer:

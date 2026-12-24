@@ -27,7 +27,8 @@ const MAX_TUPLES = 1_000_000;
 
 /** The CLI spelling of a value in a warning or missing tuple. */
 export function cell(name: string, value: Value): string {
-  return `${name}=${JSON.stringify(value)}`;
+  const field = /[=&"\\\r\n]/.test(name) ? JSON.stringify(name) : name;
+  return `${field}=${JSON.stringify(value)}`;
 }
 
 /** Deterministic PRNG (mulberry32) so the same spec yields the same cases. */
@@ -338,7 +339,7 @@ export function coveringRows(
   return rows;
 }
 
-/** How well `rows` cover the t-tuples of `domains`. */
+/** Count gains in input order. Excluded rows keep their position with zero gain. */
 export function report(
   domains: Domains,
   rows: Partial<Row>[],
@@ -351,7 +352,7 @@ export function report(
     tupleIndex(domains, size, excluded);
   let missing = totalTuples;
   const newTuplesPerCase = rows.map(row => {
-    if (!missing) return 0;
+    if (!missing || excluded?.(row)) return 0;
     const digits = fields.map(({name, positions}) => {
       const value = row[name];
       return value === undefined ? -1 : (positions.get(value) ?? -1);

@@ -294,15 +294,19 @@ for (const confidence of ['confirmed', 'conflicting']) {
   );
 }
 
-function reviewWithMiddleAudit(middle: object[]) {
+function reviewWithMiddleAudit(
+  middle: object[],
+  middleSpec: object = spec,
+  middleCheck: object = {},
+) {
   const send = prepare(true);
   const clean = [verify[0], {...verify[1], expected: 'basic'}];
   for (const [index, cases] of [clean, middle, clean].entries()) {
     if (index) {
       send('gaps', {retry: 'Recheck the supplied assertion'});
-      strategy(send);
+      strategy(send, ['C'], index === 1 ? middleCheck : {});
     }
-    send('audit', {spec, verify: cases});
+    send('audit', {spec: index === 1 ? middleSpec : spec, verify: cases});
     const generated = send('generate', {});
     assert.ok('result' in generated && isRecord(generated.result));
     const {suiteId, snapshotId} = generated.result;
@@ -339,6 +343,94 @@ test('a clean retry preserves unresolved assertions from the middle audit', () =
     'Review conflicts from earlier audits',
     unresolved,
   ]);
+});
+
+test('a later audit cannot hide skipped cases, missing mappings or rules', () => {
+  const clean = [verify[0], {...verify[1], expected: 'basic'}];
+  const skipped = {id: 'testC', input: {plan: 'C'}, expected: 'basic'};
+  const unmapped = 'Review unmapped cases or claims from earlier audits';
+  assert.deepEqual(reviewWithMiddleAudit([...clean, skipped]), [
+    'Review skipped cases from earlier audits',
+    unmapped,
+  ]);
+  const first = {...spec.rules[0], when: {plan: 'A'}};
+  const incomplete = {...spec, rules: [first, {expected: 'basic'}]};
+  assert.deepEqual(reviewWithMiddleAudit(clean, incomplete), [
+    'Review unresolved assertions from earlier audits',
+    unmapped,
+    'Review missing or inconclusive observations from earlier attempts',
+  ]);
+  const split = {...spec, rules: [first, ...spec.rules]};
+  assert.ok(
+    reviewWithMiddleAudit([clean[0]], split).includes(
+      'Review rules without correct assertions from earlier audits',
+    ),
+  );
+});
+
+test('a declared assertion omitted from the middle audit stays visible', () => {
+  const clean = [verify[0], {...verify[1], expected: 'basic'}];
+  const check = {id: 'testC', assertion: null};
+  assert.deepEqual(reviewWithMiddleAudit(clean, spec, check), [
+    'Review plan assertions omitted from an audit',
+  ]);
+  assert.deepEqual(reviewWithMiddleAudit(clean, spec, {id: 'testC'}), []);
+});
+
+function retryObservations(
+  actual: Record<string, string>,
+  bound: boolean,
+  finalPlans: string[],
+) {
+  const send = prepare();
+  for (const [index, values] of [['A'], ['A', 'B'], finalPlans].entries()) {
+    if (index) {
+      send('gaps', {retry: 'Inspect the other access path'});
+      strategy(send);
+    }
+    const fields = [{...spec.fields[0], values}];
+    const generated = send('generate', {spec: {...spec, fields}});
+    assert.ok('result' in generated && isRecord(generated.result));
+    const {suiteId, snapshotId} = generated.result;
+    const complete = Object.fromEntries(
+      values.map((_, i) => ['TC-00' + (i + 1), 'basic']),
+    );
+    send('handoff', {
+      ...(index !== 1 || bound ? {suiteId, snapshotId} : {}),
+      actual: index === 1 ? actual : complete,
+      observationSource: 'Access checks',
+    });
+    send('analysis', {byClaim: {C: 'Compared results'}, review: 'Check B'});
+  }
+  return finish(send);
+}
+
+test('a narrower retry cannot resolve an unbound mismatch or unobserved case', () => {
+  const partial = {'TC-001': 'basic'};
+  const mismatch = {...partial, 'TC-002': 'premium'};
+  const unbound = retryObservations(mismatch, false, ['A']);
+  assert.equal(unbound.summary.priorMismatchAttempts, 0);
+  assert.equal(unbound.summary.execution?.decisive, 1);
+  assert.deepEqual(unbound.remaining, [
+    'Review unbound mismatches from earlier attempts',
+  ]);
+  const bound = retryObservations(mismatch, true, ['A']);
+  assert.equal(bound.summary.priorMismatchAttempts, 1);
+  assert.deepEqual(bound.remaining, [
+    'Review mismatches from earlier attempts',
+  ]);
+  for (const plans of [['A'], ['A', 'C']]) {
+    const missing = retryObservations(partial, true, plans);
+    assert.equal(missing.summary.execution?.unobserved, 0);
+    assert.deepEqual(missing.remaining, [
+      'Review missing or inconclusive observations from earlier attempts',
+    ]);
+  }
+  assert.deepEqual(retryObservations(partial, true, ['A', 'B']).remaining, []);
+  assert.deepEqual(
+    retryObservations(mismatch, false, ['A', 'B']).remaining,
+    [],
+  );
 });
 
 test('two audits with equal totals and different inputs stay distinct', () => {
@@ -435,5 +527,29 @@ test('a retry cannot supply a missing claim for the original cases', () => {
     );
     assert.equal(summary.originalAudit?.mappedClaims, missing ? 1 : 2);
     if (missing) assert.equal(summary.latestAudit?.mappedClaims, 2);
+  }
+});
+
+test('review reports separate excluded counts in original and generated coverage', () => {
+  const send = prepare(true);
+  const fields = ['plan', 'market'].map(name => ({
+    name,
+    type: 'enum',
+    values: ['A', 'B'],
+  }));
+  send('audit', {
+    spec: {...spec, fields, exclude: [{plan: 'A', market: 'B'}]},
+    verify: [{id: 'one', input: {plan: 'A', market: 'A'}, expected: 'basic'}],
+  });
+  send('generate', {});
+  send('handoff', {notRun: 'Coverage comparison'});
+  send('analysis', {
+    byClaim: {C: 'Compared access coverage'},
+    review: 'One excluded pair',
+  });
+  const {summary} = finish(send);
+  for (const counts of [summary.originalAudit, summary.generation]) {
+    assert.equal(counts?.totalTuples, 3);
+    assert.equal(counts?.excludedTuples, 1);
   }
 });

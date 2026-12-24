@@ -68,3 +68,98 @@ test('a decimal neighbour that changes across JSON is unavailable', () => {
   });
   assert.equal(partitionValues(field)[0].value, 8192);
 });
+
+test('range lookup skips gaps and preserves explicit off-grid values', () => {
+  const field = numeric({
+    step: 0.5,
+    autoInvalid: false,
+    partitions: [
+      {label: 'hi', min: 2},
+      {label: 'lo', max: -1},
+      {label: 'zero', min: 0, max: 0},
+      {label: 'explicit', values: [0.25, 2.25, '2', null]},
+    ],
+  });
+  const samples = [-3, -1, -0.5, 0, 0.25, 1, 2, 2.25, '2', null, false];
+  assert.deepEqual(
+    samples.map(v => partitionOf(field, v)?.label),
+    [
+      'lo',
+      'lo',
+      undefined,
+      'zero',
+      'explicit',
+      undefined,
+      'hi',
+      'explicit',
+      'explicit',
+      'explicit',
+      undefined,
+    ],
+  );
+  assert.throws(
+    () =>
+      numeric({
+        partitions: [
+          {label: 'band', min: 1, max: 5},
+          {label: 'extra', values: [5]},
+        ],
+      }),
+    /more than one partition/,
+  );
+});
+
+test('derived range labels do not shadow declared labels or other gaps', () => {
+  const labels = ['a:b', 'c', 'a', 'b:c', 'below', 'above', 'gap:a:b:c#2'];
+  const field = numeric({
+    partitions: labels.map((label, i) => ({label, min: 2 * i, max: 2 * i})),
+  });
+  const names = field.partitions.map(p => p.label);
+  assert.equal(new Set(names).size, names.length);
+  assert.deepEqual(
+    labels.map((_, i) => partitionOf(field, 2 * i)?.label),
+    labels,
+  );
+  assert.equal(partitionOf(field, 1)?.label, 'gap:a:b:c');
+  assert.equal(partitionOf(field, 5)?.label, 'gap:a:b:c#3');
+  assert.throws(
+    () =>
+      numeric({
+        partitions: [
+          {label: 'repeat', min: 1},
+          {label: 'repeat', max: 0},
+        ],
+      }),
+    /duplicate partition label/,
+  );
+});
+
+test('distinct range lookups use at most logarithmic comparisons per value', () => {
+  const size = 512;
+  const ranges = Array.from({length: size}, (_, min) => ({
+    label: String(min),
+    min,
+    max: min,
+  }));
+  const field = numeric({
+    partitions: [...ranges, {label: 'extra', values: [null, 'last']}],
+    autoInvalid: false,
+  });
+  let visits = 0;
+  for (const range of field.partitions.slice(0, size)) {
+    const {max} = range;
+    Object.defineProperty(range, 'max', {
+      get() {
+        visits++;
+        return max;
+      },
+    });
+  }
+  for (const {min, label} of ranges) {
+    assert.equal(partitionOf(field, min)?.label, label);
+  }
+  assert.ok(
+    visits <= size * (2 * Math.log2(size) + 2),
+    `${visits} bound reads`,
+  );
+});

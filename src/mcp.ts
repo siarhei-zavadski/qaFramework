@@ -36,10 +36,9 @@ function getPrompt(params: Record<string, unknown>): object {
 function handle(method: string, params: Record<string, unknown>): unknown {
   switch (method) {
     case 'initialize':
-      // ponytail: echoes the client's version; only basic tools and prompts are
-      // used, unchanged across versions. Negotiate if a client rejects it.
+      // Our only supported version is also the fallback for other clients.
       return {
-        protocolVersion: params.protocolVersion ?? '2025-06-18',
+        protocolVersion: '2025-06-18',
         capabilities: {tools: {}, prompts: {}},
         instructions: SERVER_INSTRUCTIONS,
         serverInfo: {name: 'qa-framework', version: VERSION},
@@ -77,18 +76,44 @@ function validId(id: unknown): boolean {
   return isRawNumber(id) && decimalParts(id.rawJSON).power >= 0;
 }
 
+function validMetadata(meta: unknown): boolean {
+  if (!isRecord(meta) || isRawNumber(meta)) return false;
+  const {progressToken} = meta;
+  return (
+    progressToken === undefined ||
+    typeof progressToken === 'string' ||
+    Number.isInteger(progressToken)
+  );
+}
+
+function validClientInfo(info: unknown): boolean {
+  return (
+    isRecord(info) &&
+    typeof info.name === 'string' &&
+    typeof info.version === 'string' &&
+    (info.title === undefined || typeof info.title === 'string')
+  );
+}
+
+function validInitialize(params: Record<string, unknown>): boolean {
+  // The installer probes with protocolVersion alone.
+  const {protocolVersion, capabilities, clientInfo} = params;
+  return (
+    (protocolVersion === undefined || typeof protocolVersion === 'string') &&
+    (capabilities === undefined || isRecord(capabilities)) &&
+    (clientInfo === undefined || validClientInfo(clientInfo))
+  );
+}
+
 function validParams(
   method: string,
   params: unknown,
 ): params is Record<string, unknown> {
   if (!isRecord(params) || isRawNumber(params)) return false;
-  if (params._meta !== undefined && !isRecord(params._meta)) return false;
+  if (params._meta !== undefined && !validMetadata(params._meta)) return false;
   switch (method) {
     case 'initialize':
-      return (
-        params.protocolVersion === undefined ||
-        typeof params.protocolVersion === 'string'
-      );
+      return validInitialize(params);
     case 'tools/list':
     case 'prompts/list':
       return params.cursor === undefined || typeof params.cursor === 'string';

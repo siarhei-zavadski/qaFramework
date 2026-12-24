@@ -168,6 +168,37 @@ function assertionStatus(
   return assertion === expected ? 'correct' : 'conflict';
 }
 
+function parseSelection(raw: unknown) {
+  const value = object(
+    raw,
+    ['id', 'need', 'identity', 'generation'],
+    'selection',
+  );
+  const {generation} = value;
+  if (
+    typeof generation !== 'number' ||
+    !Number.isSafeInteger(generation) ||
+    generation < 0
+  )
+    throw new Error(
+      'selection.generation: expected a nonnegative safe integer',
+    );
+  return {
+    id: text(value.id, 'selection.id'),
+    need: text(value.need, 'selection.need'),
+    identity: text(value.identity, 'selection.identity'),
+    generation,
+  };
+}
+
+interface Selection extends ReturnType<typeof parseSelection> {}
+
+interface Snapshot {
+  id: string;
+  fingerprint: string;
+  selections: Selection[];
+}
+
 function parseRequest(input: unknown) {
   const req = object(
     input,
@@ -182,14 +213,20 @@ function parseRequest(input: unknown) {
     [...claims.values()].flatMap(c => c.checks),
     'checks',
   );
-  const tools = [
-    ...unique(
-      list(req.capabilities, 'capabilities').map(parseCapability),
-      'capabilities',
-    ).values(),
-  ]
-    .filter(t => t.authorized)
-    .sort((a, b) => Number(b.readOnly) - Number(a.readOnly));
+  const capabilities = unique(
+    list(req.capabilities, 'capabilities').map(parseCapability),
+    'capabilities',
+  );
+  // Prefer the first authorized read-only provider, then the first writer.
+  const tools = new Map<string, ReturnType<typeof parseCapability>>();
+  for (const tool of capabilities.values()) {
+    if (!tool.authorized) continue;
+    for (const need of tool.provides) {
+      const current = tools.get(need);
+      if (!current || (tool.readOnly && !current.readOnly))
+        tools.set(need, tool);
+    }
+  }
   const results = unique(
     list(req.results, 'results').map(parseResult),
     'results',
@@ -204,10 +241,19 @@ function parseRequest(input: unknown) {
     if (!claims.has(id)) throw new Error(`challenges: unknown claim ${id}`);
   const previous = unique(
     list(req.previous, 'previous').map(item => {
-      const value = object(item, ['id', 'fingerprint'], 'previous');
+      const value = object(
+        item,
+        ['id', 'fingerprint', 'selections'],
+        'previous',
+      );
+      const selections = list(value.selections, 'previous.selections').map(
+        parseSelection,
+      );
+      unique(selections, 'previous.selections');
       return {
         id: text(value.id, 'previous.id'),
         fingerprint: text(value.fingerprint, 'previous.fingerprint'),
+        selections,
       };
     }),
     'previous',
@@ -218,15 +264,35 @@ function parseRequest(input: unknown) {
 
 interface Request extends ReturnType<typeof parseRequest> {}
 
+function selectionFor(
+  {id, need}: Pick<Selection, 'id' | 'need'>,
+  tools: Request['tools'],
+  previous: Selection | undefined,
+): Selection {
+  const tool = tools.get(need);
+  // A -> B -> A requires another run. Keep the generation stable while the
+  // same authorized tool remains selected, including during result submission.
+  const identity = digest([tool?.id, tool?.readOnly]);
+  let generation = previous?.generation ?? 0;
+  if (previous && previous.identity !== identity) generation++;
+  if (!Number.isSafeInteger(generation))
+    throw new Error('selection.generation: overflow');
+  return {id, need, identity, generation};
+}
+
 /** A matching assertion is independent of evidence that the check ran. */
 function assessCheck(
   check: ReturnType<typeof parseCheck>,
   basis: string,
   confirmed: boolean,
   {tools, results}: Request,
+  previous: Selection | undefined,
 ) {
-  const tool = tools.find(t => t.provides.includes(check.need));
-  const key = digest([basis, check, tool?.id, tool?.readOnly]);
+  const tool = tools.get(check.need);
+  const selection = selectionFor(check, tools, previous);
+  const {generation} = selection;
+  const inputs = [basis, check, tool?.id, tool?.readOnly];
+  const key = digest(generation ? [...inputs, generation] : inputs);
   const result = results.get(check.id);
   const current = result?.key === key ? result : undefined;
   const assertion = assertionStatus(confirmed, check.expected, check.assertion);
@@ -239,13 +305,16 @@ function assessCheck(
       execution = 'mismatch';
   }
   return {
-    ...check,
-    key,
-    tool: tool?.id ?? null,
-    ...(check.assertion !== undefined && {declared: check.assertion}),
-    assertion,
-    execution,
-    ...(current && {actual: current.actual, evidence: current.evidence}),
+    selection,
+    mapped: {
+      ...check,
+      key,
+      tool: tool?.id ?? null,
+      ...(check.assertion !== undefined && {declared: check.assertion}),
+      assertion,
+      execution,
+      ...(current && {actual: current.actual, evidence: current.evidence}),
+    },
   };
 }
 
@@ -267,9 +336,17 @@ function assessClaim(
     dependencies,
   ]);
 
-  const mapped = claim.checks.map(check =>
-    assessCheck(check, basis, supported, request),
+  const prior = previous.get(claim.id)?.selections ?? [];
+  const byId = new Map(prior.map(s => [s.id, s]));
+  const checks = claim.checks.map(check =>
+    assessCheck(check, basis, supported, request, byId.get(check.id)),
   );
+  const mapped = checks.map(c => c.mapped);
+  // The host can revoke a tool while its check is absent from the inventory.
+  const selections = checks.map(c => c.selection);
+  for (const {id} of selections) byId.delete(id);
+  for (const old of byId.values())
+    selections.push(selectionFor(old, request.tools, old));
   const reviewKey = digest([basis, claim.risk, mapped]);
   const review = challenges.get(claim.id);
   const fresh = review?.key === reviewKey ? review : undefined;
@@ -312,7 +389,7 @@ function assessClaim(
     gaps,
   };
 
-  return {entry, state: {id: claim.id, fingerprint, status}};
+  return {entry, state: {id: claim.id, fingerprint, status}, selections};
 }
 
 function summarize(
@@ -378,14 +455,16 @@ export function plan(input: unknown) {
   const states = new Map<string, State>();
   const sequence = ordered(claims);
   const supported = readiness(sequence);
+  const snapshot: Snapshot[] = [];
   const entries = sequence.map(claim => {
-    const {entry, state} = assessClaim(
+    const {entry, state, selections} = assessClaim(
       claim,
       supported.has(claim.id),
       states,
       request,
     );
     states.set(state.id, state);
+    snapshot.push({id: state.id, fingerprint: state.fingerprint, selections});
     return entry;
   });
   const removed = [...previous.keys()].filter(id => !claims.has(id));
@@ -395,12 +474,14 @@ export function plan(input: unknown) {
       RISKS.indexOf(a.risk) - RISKS.indexOf(b.risk) ||
       Number(b.changed) - Number(a.changed),
   );
-  const snapshot = [...states.values()].map(({id, fingerprint}) => ({
-    id,
-    fingerprint,
-  }));
   // Keep missing IDs visible across replans until the host reviews the baseline.
-  for (const [id, value] of previous) if (!claims.has(id)) snapshot.push(value);
+  for (const [id, value] of previous) {
+    if (claims.has(id)) continue;
+    const selections = value.selections.map(old =>
+      selectionFor(old, request.tools, old),
+    );
+    snapshot.push({...value, selections});
+  }
 
   return {
     revision,

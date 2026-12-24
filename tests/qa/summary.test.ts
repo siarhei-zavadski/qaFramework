@@ -57,6 +57,11 @@ test('summary preserves all findings and the full report on disk', t => {
   assert.deepEqual(brief.assertions, report.assertions);
   assert.deepEqual(brief.findings, report.findings);
   assert.equal(brief.omittedUncovered, report.coverage.uncoveredCount);
+  assert.ok(report.coverage.uncoveredRules.length > 0);
+  assert.equal(
+    brief.coverage.uncoveredRulesCount,
+    report.coverage.uncoveredRules.length,
+  );
   assert.equal(brief.omittedTrace, 0);
 });
 

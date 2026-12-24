@@ -6,6 +6,7 @@ import {planSteps} from './plan.mjs';
 import {detect} from './detect.mjs';
 import {runSteps, describe} from './execute.mjs';
 import {doctor, previewDoctor} from './doctor.mjs';
+import {nativeSetup, validateNativeOptions} from './native.mjs';
 
 /** @typedef {import('./types.mjs').Command} Command */
 /** @typedef {import('./types.mjs').Scope} Scope */
@@ -69,7 +70,9 @@ Options:
                          User scope only. Select --claude or --cursor or both.
   --claude               Claude Code
   --cursor               Cursor (desktop and the agent CLI)
-  --scope <scope>        Claude Code scope: user (default), local or project
+  --scope <scope>        Claude Code scope: user, local or project. The default
+                         is user for install and uninstall. Doctor and update
+                         check all applicable scopes unless you select one.
   --cursor-mode <mode>   config: ~/.cursor/mcp.json and links to the skill
                          and agents. plugin: a local plugin. If you do not
                          set it, the installer uses plugin when your Cursor
@@ -77,8 +80,9 @@ Options:
   --source <source>      A local checkout path or owner/repo
   --yes, -y              Do not ask for approval to uninstall
   --dry-run              Print the steps and do not run them
-  --smoke                With doctor: one real Claude Code prompt that calls bva
-                         unless --dry-run is set
+  --smoke                With doctor: send at most one real bva prompt for an
+                         enabled Claude Code user plugin. Skipped on Windows
+                         and with --dry-run.
 
 For installation, omit --claude and --cursor to choose the tools interactively.`;
 
@@ -139,6 +143,8 @@ export function parseArgs(argv) {
       throw new Error(`unknown argument ${arg}`);
     }
   }
+  if (options.cliOnly && options.command !== 'help')
+    validateNativeOptions(options);
   return options;
 }
 
@@ -287,8 +293,6 @@ export async function main(argv) {
       console.log(USAGE);
       return;
     }
-    if (options.cliOnly && !options.claude && !options.cursor)
-      throw new Error('--cli-only requires --claude or --cursor or both');
     if (options.command === 'doctor' && options.dryRun) {
       previewDoctor(options);
       return;
@@ -298,7 +302,6 @@ export async function main(argv) {
     console.log(
       `qaFramework ${options.command} (${env.mode} mode, source ${env.source})`,
     );
-    const {nativeSetup} = await import('./native.mjs');
     if (await nativeSetup(options, env, () => trustSource(options, env, true)))
       return;
     if (options.command === 'doctor') {

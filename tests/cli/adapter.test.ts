@@ -3,6 +3,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {test} from 'node:test';
+import {adaptCases} from '../../src/cli/adapter.ts';
 import {cli, tempDir} from '../helpers.ts';
 
 // --adapter writes <out>.system.json through toInput, nested values included,
@@ -230,3 +232,115 @@ assert.match(
   prefix.stderr,
   /warning: TC-\d+: toInput changes the faulty value n: g from "other" to "changed"/,
 );
+
+test('direct adapter calls identify a single fault without parsing its label', async () => {
+  const file = join(dir, 'change.mjs');
+  writeFileSync(file, 'export const toInput = () => ({n: "changed"});');
+  const negative = {
+    id: 'N',
+    valid: false,
+    input: {n: 'bad'},
+    expected: 'invalid',
+    fault: 'n: ep invalid:bad',
+  };
+  const {warnings} = await adaptCases(file, [negative]);
+  assert.deepEqual(warnings, [
+    'warning: N: toInput changes the faulty value n from "bad" to "changed"',
+  ]);
+  const ambiguous = {
+    ...negative,
+    input: {n: 5, 'n: g': 'bad'},
+    fault: 'n: g: ep invalid:bad',
+  };
+  await assert.rejects(
+    adaptCases(join(dir, 'prefix.mjs'), [ambiguous]),
+    /N: .*negative case needs its base row/,
+  );
+});
+
+test('identical nested requests warn only for conflicting positive outcomes', () => {
+  const roles = join(dir, 'roles.json');
+  writeFileSync(
+    roles,
+    JSON.stringify({
+      fields: [
+        {
+          name: 'role',
+          type: 'enum',
+          values: ['ADMIN', 'Admin', 'admin'],
+          invalid: [],
+        },
+      ],
+      rules: [
+        {when: {role: ['ADMIN', 'Admin']}, expected: 'authorized'},
+        {when: {role: 'admin'}, expected: 'denied'},
+      ],
+    }),
+  );
+  writeFileSync(
+    join(dir, 'lower.mjs'),
+    `export function toInput({role}) {
+      const name = role.toLowerCase();
+      return {requests: [role === "admin" ? {name, id: 1} : {id: 1, name}]};
+    }`,
+  );
+  const result = adapted('lower.mjs', roles);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /warning: toInput maps positive cases TC-001 and TC-003 .*conflicting expected outcomes "authorized" and "denied"/,
+  );
+  assert.equal(
+    result.stderr.match(/conflicting expected outcomes/g)?.length,
+    1,
+  );
+  writeFileSync(
+    join(dir, 'ordered.mjs'),
+    'export const toInput = ({role}) => ({events: role === "admin" ? [1, 2] : [2, 1]});',
+  );
+  const ordered = adapted('ordered.mjs', roles);
+  assert.equal(ordered.status, 0, ordered.stderr);
+  assert.doesNotMatch(ordered.stderr, /conflicting expected outcomes/);
+});
+
+test('toInput sees the sign of zero written to the suite', () => {
+  const signed = join(dir, 'signed.json');
+  writeFileSync(
+    signed,
+    '{"fields":[{"name":"n","type":"enum","values":[-0],"invalid":[]}]}',
+  );
+  writeFileSync(
+    join(dir, 'signed.mjs'),
+    'export const toInput = ({n}) => ({negative: Object.is(n, -0)});',
+  );
+  const result = adapted('signed.mjs', signed);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /warning: TC-001: .*toInput gets 0 instead of -0/,
+  );
+  const saved = JSON.parse(readFileSync(join(dir, 'cases.mode.json'), 'utf8'));
+  const converted = JSON.parse(
+    readFileSync(join(dir, 'cases.mode.system.json'), 'utf8'),
+  );
+  assert.equal(saved.cases[0].input.n, 0);
+  assert.deepEqual(converted.cases[0].input, {negative: false});
+});
+
+test('the adapter snapshot keeps nested zeros as written in JSON', async () => {
+  const file = join(dir, 'nested-zero.mjs');
+  writeFileSync(
+    file,
+    'export const toInput = ({n}) => ({items: [{n: n ? -0 : 0}]});',
+  );
+  const {systemCases, warnings} = await adaptCases(file, [
+    {id: 'A', valid: true, input: {n: true}, expected: 1},
+    {id: 'B', valid: true, input: {n: false}, expected: '1'},
+  ]);
+  assert.deepEqual(systemCases[0].input, {items: [{n: 0}]});
+  assert.match(
+    warnings[0],
+    /A: JSON writes -0 from toInput at items\.0\.n as 0/,
+  );
+  assert.match(warnings.join('\n'), /conflicting expected outcomes 1 and "1"/);
+});

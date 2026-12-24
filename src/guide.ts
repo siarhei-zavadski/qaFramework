@@ -47,17 +47,24 @@ export function knowledgePaths(): string[] {
 /** Section names for the MCP schema. Only bundled paths can be read. */
 export const sectionNames = [...SECTIONS.keys()];
 
-function readBundled(path: string): string {
-  return readFileSync(join(import.meta.dirname, '..', path), 'utf8')
-    .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '')
-    .trim();
+function readBundled(
+  path: string,
+  sources?: ReadonlyMap<string, string>,
+): string {
+  const raw =
+    sources?.get(path) ??
+    readFileSync(join(import.meta.dirname, '..', path), 'utf8');
+  return raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim();
 }
 
-function reference(section: unknown): string {
+function reference(
+  section: unknown,
+  sources?: ReadonlyMap<string, string>,
+): string {
   const path = typeof section === 'string' && SECTIONS.get(section);
   if (!path)
     throw new Error(`section: expected one of ${sectionNames.join(', ')}`);
-  const body = readBundled(path);
+  const body = readBundled(path, sources);
   const text = section === 'example' ? `\`\`\`json\n${body}\n\`\`\`` : body;
   return `## ${path}\n\n${text}`;
 }
@@ -69,15 +76,16 @@ function reference(section: unknown): string {
 export function workflowGuide(
   mode: unknown = 'auto',
   section?: unknown,
+  sources?: ReadonlyMap<string, string>,
 ): string {
   if (section !== undefined) {
     if (mode !== 'auto')
       throw new Error('section: omit mode for a single section');
-    return reference(section);
+    return reference(section, sources);
   }
   if (typeof mode !== 'string' || !guideModes.includes(mode))
     throw new Error('mode: expected one of ' + guideModes.join(', '));
-  const entry = readBundled(`${SKILL}/SKILL.md`);
+  const entry = readBundled(`${SKILL}/SKILL.md`, sources);
   if (mode === 'auto') return entry;
   const sections = ['sources', 'requirements', 'strategy', 'plan'];
   if (mode === 'change') sections.push('change');
@@ -96,6 +104,6 @@ export function workflowGuide(
     `# qaFramework workflow (${mode})`,
     'Use the sections below as references. Apply each reviewer checklist only at its review step.',
     entry,
-    ...sections.map(reference),
+    ...sections.map(name => reference(name, sources)),
   ].join('\n\n');
 }

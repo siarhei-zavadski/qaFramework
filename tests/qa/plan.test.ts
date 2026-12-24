@@ -99,6 +99,22 @@ const viewer = {
 const denied = {...viewer, id: 'no', authorized: false};
 const inspect = {...viewer, id: 'inspect'};
 const replay = {...reviewed, previous: assess(reviewed).snapshot};
+const [{id: priorId, fingerprint, selections}] = replay.previous;
+assert.equal(
+  assess({...reviewed, previous: [{id: priorId, fingerprint}]}).verdict,
+  'pass',
+);
+for (const invalid of [
+  [...selections, ...selections],
+  [{...selections[0], generation: -1}],
+  [{...selections[0], generation: 1.5}],
+]) {
+  const previous = [{id: priorId, fingerprint, selections: invalid}];
+  assert.throws(
+    () => assess({...reviewed, previous}),
+    /duplicate ID|generation/,
+  );
+}
 assert.deepEqual(
   assess({...replay, capabilities: [inspect, viewer]}).focus,
   [],
@@ -114,6 +130,41 @@ for (const capabilities of [
   assert.equal(updated.entries[0].review, null);
   assert.equal(updated.verdict, 'unverified');
   assert.deepEqual(updated.focus, ['C1']);
+  // The tool can change while its check or its entire claim is omitted.
+  for (const id of ['C1', 'other']) {
+    for (const previous of [replay.previous, updated.snapshot]) {
+      const omitted = assess({
+        ...inventory,
+        capabilities,
+        claims: [{...countClaim, id, checks: []}],
+        previous,
+      });
+      const reintroduced = assess({...reviewed, previous: omitted.snapshot});
+      assert.equal(reintroduced.entries[0].checks[0].execution, 'stale');
+      assert.equal(reintroduced.entries[0].review, null);
+      assert.equal(reintroduced.verdict, 'unverified');
+    }
+  }
+  const restored = assess({...reviewed, previous: updated.snapshot});
+  const restoredCheck = restored.entries[0].checks[0];
+  assert.equal(restoredCheck.execution, 'stale');
+  assert.equal(restored.verdict, 'unverified');
+  assert.equal(restored.entries[0].review, null);
+  const repeated = {
+    ...inventory,
+    previous: restored.snapshot,
+    results: [{...results[0], key: restoredCheck.key, evidence: 'new run'}],
+  };
+  const observed = assess(repeated);
+  assert.equal(observed.entries[0].checks[0].execution, 'matched');
+  assert.equal(
+    assess({
+      ...repeated,
+      previous: observed.snapshot,
+      challenges: [{...challenge, key: observed.entries[0].reviewKey}],
+    }).verdict,
+    'pass',
+  );
 }
 assert.equal(
   assess({

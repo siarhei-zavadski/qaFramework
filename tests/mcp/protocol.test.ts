@@ -80,6 +80,74 @@ test('echo an overflowing integer ID exactly in the error response', () => {
   assert.equal(JSON.parse(line).error.code, -32602);
 });
 
+test('reject malformed client information and capabilities independently', () => {
+  const invalid = [
+    {clientInfo: null},
+    {clientInfo: []},
+    {clientInfo: {name: 'client'}},
+    {clientInfo: {name: 1, version: '1'}},
+    {clientInfo: {name: 'client', version: true}},
+    {clientInfo: {name: 'client', version: '1', title: null}},
+    {capabilities: null},
+    {capabilities: []},
+  ];
+  const replies = exchange(
+    invalid.map((params, id) =>
+      rpc(id, 'initialize', {protocolVersion: '2025-06-18', ...params}),
+    ),
+  );
+  assert.equal(replies.length, invalid.length);
+  for (const [id, line] of replies.entries()) {
+    const reply = JSON.parse(line);
+    assert.equal(reply.id, id);
+    assert.equal(reply.error.code, -32602);
+  }
+});
+
+test('negotiate a supported version for full and minimal clients', () => {
+  const client = {
+    clientInfo: {name: 'client', version: '1'},
+    capabilities: {roots: {listChanged: true}},
+  };
+  const replies = exchange([
+    rpc(1, 'initialize', {...client, protocolVersion: '2099-12-31'}),
+    rpc(2, 'initialize', {...client, protocolVersion: '2025-06-18'}),
+    rpc(3, 'initialize', {protocolVersion: '2025-06-18'}),
+    rpc(4, 'initialize', {}),
+  ]);
+  assert.equal(replies.length, 4);
+  for (const line of replies) {
+    assert.equal(JSON.parse(line).result.protocolVersion, '2025-06-18');
+  }
+});
+
+test('validate progress tokens before file tools can write', () => {
+  const cwd = tempDir('qaf-progress-');
+  const out = 'generated/cases.json';
+  const invalid = [[], {}, null, true, 1.5];
+  const replies = exchange([
+    ...invalid.map((progressToken, id) =>
+      rpc(id, 'tools/call', {
+        name: 'ep',
+        arguments: {cwd, name: 'color', values: 'blue', out},
+        _meta: {progressToken},
+      }),
+    ),
+    rpc(5, 'ping', {_meta: {progressToken: 0}}),
+    rpc(6, 'ping', {_meta: {progressToken: 'token', extra: {}}}),
+  ]).map(line => JSON.parse(line));
+  assert.equal(existsSync(join(cwd, out)), false);
+  assert.equal(replies.length, invalid.length + 2);
+  for (const [id, reply] of replies.slice(0, invalid.length).entries()) {
+    assert.equal(reply.id, id);
+    assert.equal(reply.error.code, -32602);
+  }
+  assert.deepEqual(replies.slice(-2), [
+    {jsonrpc: '2.0', id: 5, result: {}},
+    {jsonrpc: '2.0', id: 6, result: {}},
+  ]);
+});
+
 test('notifications and malformed requests cannot run file tools', () => {
   const cwd = tempDir('qaf-notify-');
   const spec = resolve('fixtures/price-calculation.spec.json');
@@ -90,7 +158,7 @@ test('notifications and malformed requests cannot run file tools', () => {
     JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'}),
     JSON.stringify(call),
     JSON.stringify({...call, jsonrpc: '1.0', id: 1}),
-    rpc(2, 'tools/call', params),
+    rpc(2, 'tools/call', {...params, _meta: {progressToken: 'write'}}),
   ]).map(line => JSON.parse(line));
   assert.equal(replies.length, 2);
   assert.equal(replies[0].error.code, -32600);

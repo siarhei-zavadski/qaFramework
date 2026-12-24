@@ -35,11 +35,43 @@ export function numberError(source: string, value: number) {
     return 'number loses precision in input';
 }
 
-/** Reject rounded numbers before comparing observations or forwarding JSON. */
+/** A reviver sees only the last occurrence. Scan once before parsing values. */
+function checkJsonKeys(text: string) {
+  const objects: Set<unknown>[] = [];
+  let index = 0;
+  while (index < text.length) {
+    const start = index;
+    const token = text[index++];
+    if (token === '{') objects.push(new Set());
+    if (token === '}') objects.pop();
+    if (token !== '"') continue;
+
+    // Skip escaped quotes and structural characters inside strings.
+    while (index < text.length) {
+      const character = text[index++];
+      if (character === '"') break;
+      if (character === '\\') index++;
+    }
+    const end = index;
+    while (index < text.length && /\s/.test(text[index])) index++;
+    const keys = objects.at(-1);
+    if (!keys || text[index] !== ':') continue;
+    const quoted = text.slice(start, end);
+    const key: unknown = quoted.includes('\\')
+      ? JSON.parse(quoted)
+      : quoted.slice(1, -1);
+    if (keys.has(key))
+      throw new Error(`JSON: duplicate key at position ${start}`);
+    keys.add(key);
+  }
+}
+
+/** Reject duplicate keys and rounded numbers before forwarding JSON. */
 export function parseJson(
   text: string,
   onNumberError?: (message: string, source: string) => unknown,
 ): unknown {
+  checkJsonKeys(text);
   return JSON.parse(
     text,
     (_key: string, value: unknown, context?: {source?: string}) => {

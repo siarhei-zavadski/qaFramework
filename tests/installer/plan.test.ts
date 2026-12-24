@@ -1,9 +1,15 @@
 /** @fileoverview Choose setup steps from detected state. */
 
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import childProcess, {execFileSync} from 'node:child_process';
+import {syncBuiltinESMExports} from 'node:module';
+import {test} from 'node:test';
 import {readFileSync, writeFileSync} from 'node:fs';
-import {detectClone, readMcpFile} from '../../installer/detect.mjs';
+import {
+  detectClaude,
+  detectClone,
+  readMcpFile,
+} from '../../installer/detect.mjs';
 import {verifyResult} from '../../installer/verify.mjs';
 import {tempDir} from '../helpers.ts';
 import {join} from 'node:path';
@@ -199,6 +205,12 @@ const foreign = withClaude(
   [{name: 'siarhei-zavadski', source: 'github', repo: 'x/y'}],
 );
 assert.deepEqual(kinds(plan(['--claude'], foreign)), ['stop']);
+const wrongSource = withClaude([userPlugin], foreign.claude.marketplaces);
+assert.deepEqual(kinds(plan(['update', '--claude'], wrongSource)), ['stop']);
+assert.deepEqual(
+  kinds(plan(['update', '--claude'], withClaude([userPlugin], []))),
+  ['stop'],
+);
 assert.equal(
   stops(
     plan(
@@ -225,19 +237,129 @@ assert.deepEqual(runs(plan(['uninstall', '--claude'], withClaude([]))), [
   'claude plugin marketplace remove siarhei-zavadski --json',
 ]);
 // Someone else's marketplace of that name is never removed.
-assert.deepEqual(
-  runs(
-    plan(
-      ['uninstall', '--claude'],
-      withClaude(
-        [userPlugin],
-        [{name: 'siarhei-zavadski', source: 'github', repo: 'x/y'}],
-      ),
-    ),
-  ),
-  ['claude plugin uninstall qa-framework@siarhei-zavadski --scope user --json'],
-);
+const uninstallUser =
+  'claude plugin uninstall qa-framework@siarhei-zavadski --scope user --json';
+assert.deepEqual(runs(plan(['uninstall', '--claude'], wrongSource)), [
+  uninstallUser,
+]);
 assert.deepEqual(kinds(plan(['uninstall', '--claude'], fakeEnv())), ['skip']);
+
+// Use the detector as well as the planner, without launching a host.
+function inventory(
+  plugins: string,
+  ok = true,
+  markets = JSON.stringify([ourMarket]),
+) {
+  const claude = detectClaude((cmd, args) => {
+    assert.equal(cmd, 'claude');
+    const success = args[1] !== 'list' || ok;
+    let stdout = plugins;
+    if (args[0] === '--version') stdout = '2.1.317';
+    if (args[1] === 'marketplace') stdout = markets;
+    return {ok: success, status: success ? 0 : 1, stdout, stderr: ''};
+  });
+  return fakeEnv({claude});
+}
+const cleanup = (env: Env) => plan(['uninstall', '--claude'], env);
+for (const unavailable of [
+  inventory('[]', false),
+  inventory(''),
+  inventory('{'),
+  inventory('{}'),
+  inventory('[null]'),
+  inventory('[{}]'),
+  inventory(JSON.stringify([{...userPlugin, id: 'missing-marketplace'}])),
+  inventory(JSON.stringify([{...userPlugin, enabled: 'false'}])),
+  inventory(JSON.stringify([{...userPlugin, projectPath: 3}])),
+]) {
+  const steps = cleanup(unavailable);
+  assert.deepEqual(runs(steps), []);
+  assert.match(texts(steps), /marketplace kept/i);
+  assert.deepEqual(kinds(plan(['update', '--claude'], unavailable)), ['stop']);
+}
+const userList = JSON.stringify([userPlugin]);
+for (const unknownMarket of [
+  inventory(userList, true, 'not json'),
+  withClaude([userPlugin], [ourMarket, ...foreign.claude.marketplaces]),
+  withClaude(
+    [userPlugin],
+    [{...foreign.claude.marketplaces[0], installLocation: repo}],
+  ),
+]) {
+  assert.deepEqual(runs(cleanup(unknownMarket)), [uninstallUser]);
+  for (const command of ['install', 'update']) {
+    assert.deepEqual(kinds(plan([command, '--claude'], unknownMarket)), [
+      'stop',
+    ]);
+  }
+}
+assert.deepEqual(runs(cleanup(inventory(JSON.stringify([userPlugin, null])))), [
+  uninstallUser,
+]);
+const another = {...userPlugin, enabled: false, id: 'other@siarhei-zavadski'};
+assert.deepEqual(runs(cleanup(inventory(JSON.stringify([another])))), []);
+assert.deepEqual(
+  runs(cleanup(inventory(JSON.stringify([userPlugin, another])))),
+  [uninstallUser],
+);
+for (const remaining of [
+  [],
+  [{...another, id: 'other@siarhei-zavadski-extra'}],
+]) {
+  assert.deepEqual(runs(cleanup(inventory(JSON.stringify(remaining)))), [
+    'claude plugin marketplace remove siarhei-zavadski --json',
+  ]);
+}
+test('marketplace cleanup checks the live source and dependents after confirmation', t => {
+  const env = inventory('[]');
+  const steps = cleanup(env);
+  const options = parseArgs(['uninstall', '--claude']);
+  let calls = 0;
+  let removals = 0;
+  let plugins = '[]';
+  let markets = JSON.stringify([ourMarket]);
+  t.mock.method(childProcess, 'spawnSync', (cmd: string, args: string[]) => {
+    calls++;
+    assert.equal(cmd, 'claude');
+    const ok = (stdout: string) => ({status: 0, stdout, stderr: ''});
+    if (args[0] === '--version') return ok('2.1.317');
+    if (args[1] === 'list') return ok(plugins);
+    if (args[2] === 'list') return ok(markets);
+    assert.deepEqual(args, [
+      'plugin',
+      'marketplace',
+      'remove',
+      'siarhei-zavadski',
+      '--json',
+    ]);
+    removals++;
+    return ok(
+      JSON.stringify({command: 'remove', outcome: 'ok', message: 'removed'}),
+    );
+  });
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  syncBuiltinESMExports();
+  assert.ok(runSteps(steps, {...options, dryRun: true}, env));
+  assert.equal(calls, 0);
+  for (plugins of [
+    JSON.stringify([another]),
+    JSON.stringify([userPlugin]),
+    '{',
+  ]) {
+    assert.equal(runSteps(steps, options, env), false);
+  }
+  plugins = '[]';
+  markets = JSON.stringify(foreign.claude.marketplaces);
+  assert.equal(runSteps(steps, options, env), false);
+  assert.equal(removals, 0);
+  markets = JSON.stringify([ourMarket]);
+  assert.ok(runSteps(steps, options, env));
+  assert.equal(removals, 1);
+});
+
 // Another project's local install: update and uninstall leave it alone.
 const elsewhere = {
   ...userPlugin,
@@ -245,6 +367,16 @@ const elsewhere = {
   installPath: '/cache/qa-framework',
   projectPath: '/work/other',
 };
+const localPlugin = {...elsewhere, projectPath: '/work/app'};
+for (const other of [elsewhere, userPlugin, {...another, scope: 'project'}]) {
+  const scoped = withClaude([localPlugin, other]);
+  assert.deepEqual(
+    runs(plan(['uninstall', '--claude', '--scope', 'local'], scoped)),
+    [
+      'claude plugin uninstall qa-framework@siarhei-zavadski --scope local --json',
+    ],
+  );
+}
 const copiedUser = {...userPlugin};
 assert.deepEqual(
   runs(plan(['update', '--claude'], withClaude([elsewhere, copiedUser]))),

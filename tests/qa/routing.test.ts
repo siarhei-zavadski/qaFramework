@@ -5,7 +5,8 @@ import {workflowGuide} from '../../src/guide.ts';
 import {expand, manifest, route} from '../../src/routing.ts';
 
 test('manifest distinguishes native assets and rejects invalid graphs', () => {
-  const files = manifest(true).files;
+  const {files, deps} = manifest(true);
+  assert.deepEqual(deps?.requirements, ['sources']);
   assert.equal(files.length, 16);
   assert.deepEqual(
     files.filter(f => !f.section).map(f => f.name),
@@ -15,6 +16,22 @@ test('manifest distinguishes native assets and rejects invalid graphs', () => {
   assert.throws(() => expand(['a'], {a: ['b'], b: ['a']}, known), /Cycle/);
   assert.throws(() => expand(['a'], {a: ['x']}, known), /Unknown/);
   assert.throws(() => expand(['a'], {a: ['b', 'b']}, known), /Duplicate/);
+});
+
+test('local analysis counts both mandatory guides at the budget boundary', () => {
+  const input = {task: 'analysis', phase: 'analysis', evidence: 'local'};
+  const text = [
+    workflowGuide(),
+    workflowGuide('auto', 'sources'),
+    workflowGuide('auto', 'requirements'),
+  ].join('\n');
+  const expected = Math.ceil([...text].length / 4);
+  for (const budget of [expected - 1, expected, expected + 1]) {
+    const result = route({...input, budget});
+    assert.deepEqual(result.required, ['sources', 'requirements']);
+    assert.equal(result.estimatedTokens, expected);
+    assert.equal(result.budgetConflict, budget < expected);
+  }
 });
 
 test('analysis stops before checks, even for external evidence', () => {

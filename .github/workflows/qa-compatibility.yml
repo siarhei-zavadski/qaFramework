@@ -14,12 +14,29 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         node: ['22.18.0', '24.x']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run typecheck
       - run: npm run format:check
-      - run: npm test
+      - name: Check benchmark replay line endings
+        if: runner.os == 'Linux' && matrix.node == '24.x'
+        run: python3 -B bench/test_replay_sweep.py
+      - name: Run tests
+        shell: bash
+        run: npm test | tee "$RUNNER_TEMP/test-results.txt"
+      - name: Report Cursor migration outcomes and link capability skips
+        if: always() && runner.os == 'Windows'
+        shell: bash
+        run: |
+          # GitHub limits the number of annotations per step. Group all cases.
+          results=$(tr -d '\r' < "$RUNNER_TEMP/test-results.txt" | grep -E '^(not )?ok [0-9]+ - Cursor |^# (tests|pass|fail|skipped) |# SKIP')
+          {
+            echo '### Cursor migration results and suite totals'
+            printf '%s\n' "$results" | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+          results=${results//'%'/'%25'}
+          echo "::notice title=Cursor test results::${results//$'\n'/'%0A'}"

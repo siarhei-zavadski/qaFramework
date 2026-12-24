@@ -195,11 +195,35 @@ export function inRange(
  */
 export function partitionOf(field: Field, value: Value): Partition | undefined {
   const point = FIELD_TYPES[field.type].scale?.toPoint(value);
-  return field.partitions.find(p =>
-    p.values
-      ? p.values.some(v => sameValue(v, value))
-      : point !== undefined && inRange(p, point, field.step),
-  );
+  const {partitions} = field;
+  if (partitions[0]?.values) {
+    // All partitions are sets. Keep the first declared sample cheap to find.
+    return partitions.find(p => p.values?.some(v => sameValue(v, value)));
+  }
+  if (point !== undefined) {
+    // Normalized ranges are sorted, disjoint and precede the explicit sets.
+    let low = 0;
+    let high = partitions.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      const range = partitions[mid];
+      if (range.values || (range.min !== undefined && point < range.min)) {
+        high = mid;
+      } else if (range.max !== undefined && point > range.max) {
+        low = mid + 1;
+      } else {
+        if (inRange(range, point, field.step)) return range;
+        break; // An off-grid point can still belong to an explicit set.
+      }
+    }
+  }
+  // The sets are disjoint. Walk the suffix without revisiting the ranges.
+  for (let i = partitions.length - 1; i >= 0; i--) {
+    const values = partitions[i].values;
+    if (!values) break;
+    if (values.some(v => sameValue(v, value))) return partitions[i];
+  }
+  return undefined;
 }
 
 function isFieldType(x: unknown): x is FieldType {
@@ -303,6 +327,7 @@ function shorthandPartitions(
  */
 function completeRanges(
   ranges: Partition[],
+  labels: Set<string>,
   field: Field,
   scale: Scale,
   autoInvalid: boolean,
@@ -342,7 +367,7 @@ function completeRanges(
   if (autoInvalid && first?.min !== undefined && first.min > scale.floor) {
     const min = scale.floor > -Infinity ? scale.floor : undefined;
     complete.push({
-      label: 'below',
+      label: uniqueLabel(labels, 'below'),
       valid: false,
       min,
       max: neighbour(first.min, -1n),
@@ -362,7 +387,7 @@ function completeRanges(
       boundIndex(field, next.min) - boundIndex(field, p.max) > 1n
     ) {
       complete.push({
-        label: `gap:${p.label}:${next.label}`,
+        label: uniqueLabel(labels, `gap:${p.label}:${next.label}`),
         valid: false,
         min: neighbour(p.max, 1n),
         max: neighbour(next.min, -1n),
@@ -372,7 +397,7 @@ function completeRanges(
   const last = sorted.at(-1);
   if (autoInvalid && last?.max !== undefined) {
     complete.push({
-      label: 'above',
+      label: uniqueLabel(labels, 'above'),
       valid: false,
       min: neighbour(last.max, 1n),
     });
@@ -401,6 +426,14 @@ function fieldName(name: unknown): string {
     throw new Error(`${name}: reserved field name`);
   }
   return name;
+}
+
+/** Keep declared names stable when two derived labels would be identical. */
+function uniqueLabel(labels: Set<string>, base: string): string {
+  let label = base;
+  for (let suffix = 2; labels.has(label); suffix++) label = `${base}#${suffix}`;
+  labels.add(label);
+  return label;
 }
 
 function parseField(raw: unknown): Field {
@@ -456,27 +489,23 @@ function parseField(raw: unknown): Field {
   if (typeof autoInvalid !== 'boolean') {
     throw new Error(`${name}.autoInvalid must be a boolean`);
   }
-  field.partitions = [
-    ...(info.scale && ranges.length
-      ? completeRanges(ranges, field, info.scale, autoInvalid)
-      : []),
-    ...sets,
-  ];
   const labels = new Set<string>();
-  for (const {label} of field.partitions) {
+  for (const {label} of declared) {
     if (labels.has(label))
       throw new Error(`${name}: duplicate partition label ${label}`);
     labels.add(label);
   }
+  field.partitions = [
+    ...(info.scale && ranges.length
+      ? completeRanges(ranges, labels, field, info.scale, autoInvalid)
+      : []),
+    ...sets,
+  ];
   // Distinct JSON scalars such as null and "null" can share a display label.
   if (field.explicitInvalid && field.explicitInvalid.size !== invalid.length)
     throw new Error(`${name}: duplicate invalid value`);
   for (const value of invalid) {
-    const base = `invalid:${String(value)}`;
-    let label = base;
-    for (let suffix = 2; labels.has(label); suffix++)
-      label = `${base}#${suffix}`;
-    labels.add(label);
+    const label = uniqueLabel(labels, `invalid:${String(value)}`);
     field.partitions.push({label, valid: false, values: [value]});
   }
 

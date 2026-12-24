@@ -113,6 +113,35 @@ test('audit preserves supplied cases without asserting execution', () => {
   assert.deepEqual(selected.cases, verify);
 });
 
+test('all handoff views keep feasible and excluded tuple counts for the suite', () => {
+  const field = {type: 'enum', values: ['yes', 'no'], invalid: []};
+  const spec = {
+    fields: [
+      {...field, name: 'enabled'},
+      {...field, name: 'active'},
+    ],
+    exclude: [{enabled: 'no', active: 'no'}],
+  };
+  const verify = [{id: 'TC-001', input: {enabled: 'yes', active: 'yes'}}];
+  for (const input of [{spec}, {spec, verify}]) {
+    const packet = handoff(input).full;
+    assert.equal(packet.result.coverage.totalTuples, 3);
+    assert.equal(packet.result.coverage.excludedTuples, 1);
+    assert.equal(packet.counts.totalTuples, 3);
+    assert.equal(packet.counts.excludedTuples, 1);
+    const summary = handoff({...input, view: 'summary'}).output;
+    const selected = handoff({
+      ...input,
+      view: 'select',
+      caseIds: ['TC-001'],
+    }).output;
+    const compact = JSON.parse(boundedHandoff(input, 1500));
+    assert.equal(compact.reason, 'response-limit');
+    for (const view of [summary, selected, compact])
+      assert.deepEqual(view.counts, packet.counts);
+  }
+});
+
 test('audit reports unresolved claims even on uncovered rules', () => {
   const input = JSON.parse(
     readFileSync(resolve(root, 'examples/handoff.json'), 'utf8'),

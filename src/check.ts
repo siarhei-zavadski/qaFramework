@@ -27,6 +27,10 @@ const result = spawnSync(
   [
     '--test',
     '--test-concurrency=2',
+    // Provide stable case names and skip reasons for the Windows CI summary.
+    ...(process.env.GITHUB_ACTIONS && process.platform === 'win32'
+      ? ['--test-reporter=tap']
+      : []),
     ...selected.map(file => join('tests', file)),
   ],
   {cwd: root, stdio: 'inherit'},

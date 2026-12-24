@@ -50,10 +50,20 @@ for (const rule of manyRules.rules) {
     },
   });
 }
+let probeValues = 0;
+const idDomain = [...labels];
+Object.defineProperty(idDomain, Symbol.iterator, {
+  *value() {
+    for (const id of labels) {
+      probeValues++;
+      yield id;
+    }
+  },
+});
 assert.deepEqual(
   rowsForRules(
     manyRules,
-    {id: labels},
+    {id: idDomain},
     labels.map(id => ({id})),
   ),
   [],
@@ -63,6 +73,7 @@ assert.ok(
   `${partitionReads} partition reads`,
 );
 assert.ok(ruleChecks < 2 * labels.length ** 2, `${ruleChecks} rule checks`);
+assert.ok(probeValues <= 2 * labels.length, `${probeValues} probe values`);
 // When other conditions are fixed, probes from different bases can still
 // cover different rows, even if the same column is varied.
 const fixed = parseSpec({
@@ -268,6 +279,72 @@ assert.ok(
   legalRows.some(row => row.A === 'y' && row.B === 'x' && row.C === 'z'),
 );
 assert.ok(legalRows.every(row => row.A !== 'x' || row.C !== 'z'));
+// Exhaust every exclusion subset for a move with two free fields. Only yy
+// escapes both earlier rules. If blocked, take the first legal combination.
+const moves = ['xx', 'xy', 'yx', 'yy'].map(([C, D]) => ({
+  A: 'y',
+  B: 'y',
+  C,
+  D,
+}));
+for (let mask = 0; mask < 2 ** moves.length; mask++) {
+  const exclude = moves.filter((_, index) => mask & (1 << index));
+  const table = parseSpec({
+    fields: captured.fields.map(field => ({...field, values: ['x', 'y']})),
+    rules: [
+      {when: {A: 'y', C: 'x'}, expected: 'first'},
+      {when: {A: 'y', C: 'y', D: 'x'}, expected: 'second'},
+      {when: {A: 'x', B: 'y'}, expected: 'selected'},
+      {expected: 'rest'},
+    ],
+    ...(exclude.length && {exclude}),
+  });
+  const legal = moves.filter(move => !exclude.includes(move));
+  const best = legal.find(move => move.C === 'y' && move.D === 'y') ?? legal[0];
+  const rows = rowsForRules(table, validDomains(valuesOf(table)), []);
+  assert.deepEqual(
+    rows.filter(row => row.A === 'y' && row.B === 'y'),
+    best ? [best] : [],
+    JSON.stringify(exclude),
+  );
+}
+// Moving A always triggers the first rule. The other flags cannot help,
+// even when the direct move is excluded and we need the first legal fallback.
+const flags = Array.from({length: 12}, (_, index) => `flag${index}`);
+const names = ['A', 'B', ...flags];
+for (const excluded of [false, true]) {
+  const table = parseSpec({
+    fields: names.map(name => ({
+      name,
+      type: 'enum',
+      values: ['off', 'on'],
+      invalid: [],
+    })),
+    rules: [
+      ...['A', ...flags].map(name => ({when: {[name]: 'on'}, expected: name})),
+      {when: {A: 'off', B: 'on'}, expected: 'selected'},
+      {expected: 'rest'},
+    ],
+    ...(excluded && {exclude: [{A: 'on', B: 'on', flag0: 'off'}]}),
+  });
+  let visits = 0;
+  const first = table.rules[0];
+  const {when} = first;
+  Object.defineProperty(first, 'when', {
+    get() {
+      visits++;
+      return when;
+    },
+  });
+  const domains = Object.fromEntries(names.map(name => [name, ['off', 'on']]));
+  const rows = rowsForRules(table, domains, []);
+  const off = Object.fromEntries(flags.map(name => [name, 'off']));
+  assert.deepEqual(
+    rows.filter(row => row.A === 'on' && row.B === 'on'),
+    [{A: 'on', B: 'on', ...off, flag0: excluded ? 'on' : 'off'}],
+  );
+  assert.ok(visits <= 10 * names.length, `${visits} first rule visits`);
+}
 // `when` takes a label list: it matches either label, escapes an earlier rule
 // through its other label, and still reports shadowing and gaps.
 const plans = (rules: object[]) =>
