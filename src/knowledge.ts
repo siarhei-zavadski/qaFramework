@@ -19,8 +19,11 @@ function measure(text: string) {
   };
 }
 
-function compare(args: {mode?: string; section?: string}) {
-  const body = workflowGuide(args.mode, args.section);
+function compare(
+  args: {mode?: string; section?: string},
+  sources: ReadonlyMap<string, string>,
+) {
+  const body = workflowGuide(args.mode, args.section, sources);
   const target = args.section ? `section ${args.section}` : args.mode;
   const command = `qa-framework guide ${target}`;
   const call = {name: 'qa_workflow', arguments: args};
@@ -41,10 +44,12 @@ function compare(args: {mode?: string; section?: string}) {
 
 /** Report raw inventory separately from per-request text and discovery. */
 export function knowledgeStats() {
-  const files = knowledgePaths().map(path => ({
-    path,
-    text: readFileSync(join(import.meta.dirname, '..', path), 'utf8'),
-  }));
+  const sources = new Map(
+    knowledgePaths().map(path => [
+      path,
+      readFileSync(join(import.meta.dirname, '..', path), 'utf8'),
+    ]),
+  );
   return {
     scope: 'Bundled QA skill, references, agents and guide example',
     units:
@@ -56,9 +61,9 @@ export function knowledgeStats() {
       'Excludes host tools, shell wrappers, project data, history and billing.',
     ],
     inventory: {
-      count: files.length,
-      total: measure(files.map(file => file.text).join('')),
-      files: files.map(({path, text}) => ({path, ...measure(text)})),
+      count: sources.size,
+      total: measure([...sources.values()].join('')),
+      files: [...sources].map(([path, text]) => ({path, ...measure(text)})),
     },
     discovery: {
       instructions: measure(SERVER_INSTRUCTIONS),
@@ -70,7 +75,7 @@ export function knowledgeStats() {
       })),
     },
     defaults: {cli: 'auto', mcp: 'auto'},
-    modes: guideModes.map(mode => compare({mode})),
-    sections: sectionNames.map(section => compare({section})),
+    modes: guideModes.map(mode => compare({mode}, sources)),
+    sections: sectionNames.map(section => compare({section}, sources)),
   };
 }

@@ -2,7 +2,8 @@
 
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {cpSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import fs, {cpSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {syncBuiltinESMExports} from 'node:module';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {test} from 'node:test';
@@ -34,6 +35,37 @@ test('batch keeps ambiguous and uncovered paths visible', () => {
     {file: 'unknown', topics: []},
   ]);
   assert.throws(() => batch({files: ['lib/../cart.ts'], index, documents: []}));
+});
+
+test('batch checks exact test paths and names before source hints', () => {
+  const index = [
+    {root: 'lib', topic: 'cart', test: 'lib/cart.test.ts'},
+    {root: 'lib', topic: 'price', test: 'price.test.ts'},
+    {root: 'lib', topic: 'other', test: 'lib/other/cart.test.ts'},
+    {root: 'lib', topic: 'nested', test: 'cart.test.test.ts'},
+    {root: 'lib', topic: 'common'},
+  ];
+  const files = ['lib/cart.test.ts', 'lib/price.test.ts', 'lib/cart.ts'];
+  assert.deepEqual(batch({files, index, documents: []}).routes, [
+    {file: 'lib/cart.test.ts', topics: ['cart', 'common']},
+    {file: 'lib/price.test.ts', topics: ['price', 'common']},
+    {file: 'lib/cart.ts', topics: ['cart', 'other', 'nested', 'common']},
+  ]);
+});
+
+test('batch requires repository-relative paths for supplied test hints', () => {
+  for (const hint of [
+    '',
+    '/cart.test.ts',
+    '../cart.test.ts',
+    'lib\\cart.test.ts',
+  ]) {
+    const index = [{root: 'lib', topic: 'cart', test: hint}];
+    assert.throws(
+      () => batch({files: ['lib/cart.ts'], index, documents: []}),
+      /repository-relative paths/,
+    );
+  }
 });
 
 test('knowledge select filters exact active pairs and preserves gaps', () => {
@@ -113,6 +145,22 @@ test('knowledge stats counts every source once', () => {
   assert.equal(total.utf8Bytes, Buffer.concat(bytes).length);
   assert.equal(stats.sections.length, 14);
   assert.notEqual(cli(['knowledge', 'stats', 'extra']).status, 0);
+});
+
+test('knowledge stats reads each inventory path once per call', t => {
+  const read = t.mock.method(fs, 'readFileSync');
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  syncBuiltinESMExports();
+  for (let run = 0; run < 2; run++) {
+    const {files} = knowledgeStats().inventory;
+    const expected = files.map(file => resolve(root, file.path));
+    const paths = read.mock.calls.map(call => String(call.arguments[0]));
+    assert.deepEqual(paths.sort(), expected.sort());
+    read.mock.resetCalls();
+  }
 });
 
 test('retired guides are unavailable through the CLI and MCP', () => {
