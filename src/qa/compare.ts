@@ -52,24 +52,26 @@ export function check(
   } = generateSuite(paramsFromSpec(spec), spec);
   if (confirmed) applyEvidence(cases, confirmed);
   const observations = new Map<string, Value>();
-  const ids = new Set(cases.map(test => test.id));
   for (const [id, value] of Object.entries(actual)) {
-    if (!ids.has(id)) throw new Error(`actual: unknown case ${id}`);
     if (!isValue(value)) {
       throw new Error(`actual.${id}: expected a JSON scalar`);
     }
     observations.set(id, value);
   }
 
+  const observedCount = observations.size;
   const rows = cases.filter(test => test.valid).map(test => test.input);
   const coverage = measure(spec, domains, rows, limit);
   const negative = cases.length - rows.length;
   const findings: Finding[] = [];
   let mismatches = 0;
   let inconclusive = 0;
-  for (const {id, expected, claimIds, confidence} of cases) {
+  for (const test of cases) {
+    if (!observations.size) break;
+    const {id, expected, claimIds, confidence} = test;
     const observed = observations.get(id);
     if (observed === undefined) continue;
+    observations.delete(id);
     if (confidence && confidence !== 'confirmed') {
       inconclusive++;
       findings.push({
@@ -94,6 +96,8 @@ export function check(
       ...(claimIds && {claimIds}),
     });
   }
+  if (observations.size)
+    throw new Error(`actual: unknown case ${observations.keys().next().value}`);
   if (coverage.uncoveredCount || coverage.uncoveredRules.length) {
     findings.push({
       severity: 'gap',
@@ -113,7 +117,7 @@ export function check(
   for (const message of maskWarnings(spec, rows, negativeBase?.input)) {
     findings.push({severity: 'warning', message});
   }
-  const unobserved = cases.length - observations.size;
+  const unobserved = cases.length - observedCount;
   if (unobserved) {
     findings.push({
       severity: 'gap',
@@ -123,14 +127,14 @@ export function check(
   return {
     suiteId,
     ...(input.revision !== undefined && {revision: input.revision}),
-    ...(observations.size && {
+    ...(observedCount && {
       binding: input.suiteId === undefined ? 'unbound' : 'matched',
     }),
     summary: {
       positive: rows.length,
       negative,
-      observed: observations.size,
-      matched: observations.size - mismatches - inconclusive,
+      observed: observedCount,
+      matched: observedCount - mismatches - inconclusive,
       ...(inconclusive && {inconclusive}),
       mismatches,
       unobserved,

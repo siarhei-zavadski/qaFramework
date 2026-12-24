@@ -226,3 +226,21 @@ test('adding the spec keeps a declared invalid dash in an edited EP', () => {
     assert.match(result.stderr, /covered: 0\/3/);
   }
 });
+
+test('verify evaluates formulas on complete non-sample inputs', () => {
+  const spec = {
+    fields: [{name: 'x', type: 'number', min: 1, max: 5}],
+    rules: [{expected: '=1/(x-2)'}],
+  };
+  const rows = [1, 3, 5].map(x => ({x}));
+  const good = verify(spec, [...rows, {x: 4}, {x: '-'}, {x: 0}]);
+  assert.equal(good.status, 0, good.stderr);
+  const invalid = verify({...spec, rules: [{expected: '=1/x'}]}, [
+    ...rows,
+    {x: 0},
+  ]);
+  assert.equal(invalid.status, 0, invalid.stderr);
+  const bad = verify(spec, [...rows, {x: 2}]);
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.match(bad.stderr, /not a finite number/);
+});

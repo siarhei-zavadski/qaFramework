@@ -9,7 +9,7 @@ import {
 } from '../model/spec.ts';
 import type {Value, Confidence, Row, Domains} from '../model/values.ts';
 import {excludedBy} from '../design/generate.ts';
-import {uncoveredRules} from '../design/rules.ts';
+import {matchedRules} from '../design/rules.ts';
 import {report, type Excluded} from '../design/tuples.ts';
 
 export interface Finding {
@@ -107,6 +107,7 @@ export function measure(
   domains: Domains,
   rows: Row[],
   limit?: number,
+  hit: ReadonlySet<Rule> = matchedRules(spec, rows),
 ) {
   const excluded = excludedBy(spec, domains);
   const coverage = report(domains, rows, spec.strength, excluded, limit);
@@ -119,8 +120,8 @@ export function measure(
     uncoveredCount: coverage.uncoveredCount ?? coverage.uncovered.length,
     lowerBound: coverage.lowerBound,
     totalRules: spec.rules.length,
-    uncoveredRules: uncoveredRules(spec, rows).map(
-      rule => spec.rules.indexOf(rule) + 1,
+    uncoveredRules: spec.rules.flatMap((rule, index) =>
+      hit.has(rule) ? [] : [index + 1],
     ),
   };
 }

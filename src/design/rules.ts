@@ -61,7 +61,11 @@ export interface Outcome {
 
 /** Outcome of the first matching rule; 'valid' when there are no rules. */
 export function outcomeOf(spec: Spec | undefined, row: Row): Outcome {
-  const rule = spec && matchRule(spec, row);
+  return ruleOutcome(spec && matchRule(spec, row), row);
+}
+
+/** Evaluate an already matched rule without scanning the table again. */
+export function ruleOutcome(rule: Rule | undefined, row: Row): Outcome {
   if (!rule) return {expected: 'valid'};
   const trace = {
     ...(rule.claimIds && {claimIds: rule.claimIds}),
@@ -77,13 +81,19 @@ export function outcomeOf(spec: Spec | undefined, row: Row): Outcome {
 
 /** Rules that no row matches first. */
 export function uncoveredRules(spec: Spec, rows: Row[]): Rule[] {
+  const hit = matchedRules(spec, rows);
+  return spec.rules.filter(rule => !hit.has(rule));
+}
+
+/** Only the first matching rule earns coverage for each row. */
+export function matchedRules(spec: Spec, rows: Row[]): Set<Rule> {
   const hit = new Set<Rule>();
   for (const row of rows) {
-    if (hit.size === spec.rules.length) return [];
+    if (hit.size === spec.rules.length) break;
     const rule = matchRule(spec, row);
     if (rule) hit.add(rule);
   }
-  return spec.rules.filter(rule => !hit.has(rule));
+  return hit;
 }
 
 /**
