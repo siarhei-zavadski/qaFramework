@@ -5,7 +5,7 @@ import {boundaryValues} from '../../src/bva.ts';
 import {partitionValues} from '../../src/ep.ts';
 import {merge} from '../../src/pairwise.ts';
 import {parseFormula} from '../../src/formula.ts';
-import {parseSpec} from '../../src/spec.ts';
+import {parseSpec, partitionOf} from '../../src/spec.ts';
 import {load} from '../helpers.ts';
 
 function field(raw: object) {
@@ -55,6 +55,61 @@ assert.deepEqual(
   [
     [189, false],
     [210, true],
+  ],
+);
+
+// EP stays in its partition after JSON serialization, even if adding the
+// bounds or taking ten steps would overflow or drift off the step grid.
+for (const [range, expected] of [
+  [{min: 1e308, max: 1e308}, 1e308],
+  [{min: -1.6e308, max: -1e308}, -1.3e308],
+  [{min: -1.6e308, max: 1.6e308}, 0],
+  [{min: 1e308, step: 1e308}, 1e308],
+  [{max: -1e308, step: 1e308}, -1e308],
+  [{min: 40960000000000.17, step: 0.01}, 40960000000000.17],
+] as const) {
+  const f = field({type: 'number', autoInvalid: false, invalid: [], ...range});
+  const value = JSON.parse(JSON.stringify(partitionValues(f)[0].value));
+  assert.equal(value, expected);
+  assert.equal(partitionOf(f, value), f.partitions[0]);
+}
+
+// Reject overflowing, collapsed and off-grid automatic edges before either
+// technique can emit them. The declared ranges remain usable on their own.
+for (const range of [
+  {max: 1e308, step: 1e308},
+  {min: -1e308, step: 1e308},
+  {min: 1e308, max: 1e308},
+  {max: 2 ** 53},
+  {max: 2251.799813685405, step: 1e-12},
+  {max: 7323.053646279152, step: 1e-12},
+  {
+    partitions: [
+      {label: 'low', max: 2 ** 53},
+      {label: 'high', min: 2 ** 53 + 2},
+    ],
+  },
+]) {
+  const raw = {type: 'number', invalid: [], ...range};
+  assert.throws(() => field(raw), /f: cannot represent .*autoInvalid: false/);
+  const f = field({...raw, autoInvalid: false});
+  for (const item of [...boundaryValues(f), ...partitionValues(f)]) {
+    const value = JSON.parse(JSON.stringify(item.value));
+    assert.equal(partitionOf(f, value)?.label, item.partition);
+  }
+}
+
+assert.throws(
+  () => field({type: 'number', min: 0, step: 1e-101}),
+  /step supports at most 100 decimal places/,
+);
+// Adding 0.01 directly and rounding would repeat the last valid value.
+const precise = field({type: 'number', max: 45035996273704.98, step: 0.01});
+assert.deepEqual(
+  boundaryValues(precise).map(item => [item.value, item.valid]),
+  [
+    [45035996273704.98, true],
+    [45035996273704.99, false],
   ],
 );
 
@@ -229,6 +284,33 @@ for (const [text, message] of [
 }
 assert.throws(() => calc('code * 2', {code: 'abc'}), /"abc", not a number/);
 assert.throws(() => calc('1 / price', {price: 0}), /not a finite number/);
+// A finite outer result must not hide an invalid operand. JSON loses -0's sign.
+for (const price of [-0, 0]) {
+  assert.throws(
+    () => calc('max(0, min(1, 1 / price))', {price}),
+    /not a finite number/,
+  );
+}
+for (const text of [
+  'min(10, 1 / 0)',
+  '1 / (1e308 * 2)',
+  'min(2, round(1e308, 1e-308))',
+  'min(2, price)',
+]) {
+  assert.throws(() => calc(text, {price: Infinity}), /not a finite number/);
+}
+assert.throws(
+  () => parseFormula('min(10, 1e999)', [], 'r'),
+  /not a finite number/,
+);
+for (const name of ['round', 'floor', 'ceil']) {
+  assert.throws(() => calc(`${name}(2.5, -1)`), /step must be > 0/);
+  const formula = parseFormula(`${name}(2.5, price - 1)`, ['price'], 'r');
+  for (const price of [0, 1]) {
+    assert.throws(() => formula.evaluate({price}), /step must be > 0/);
+  }
+  assert.equal(formula.evaluate({price: 1.5}), 2.5);
+}
 // `order-size` is refused whether or not `order - size` would also parse.
 for (const names of [['order-size'], ['order', 'size', 'order-size']]) {
   assert.throws(

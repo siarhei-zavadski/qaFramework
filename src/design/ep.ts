@@ -4,6 +4,7 @@
  */
 
 import {
+  inRange,
   pointToValue,
   round,
   type Field,
@@ -23,17 +24,26 @@ export function representative(field: Field, partition: Partition): Value {
   const {min, max, values} = partition;
   const step = field.step;
   if (values) return values[0];
-  let point: number;
-  if (min !== undefined && max !== undefined) {
-    point = Math.round((min + max) / 2 / step) * step;
-  } else if (min !== undefined) {
-    point = min + OPEN_RANGE_OFFSET * step;
-  } else if (max !== undefined) {
-    point = max - OPEN_RANGE_OFFSET * step;
-  } else {
+  const edge = min ?? max;
+  if (edge === undefined) {
     throw new Error(`${field.name}.${partition.label}: range has no bounds`);
   }
-  return pointToValue(field, round(point, step));
+  let point: number;
+  if (min !== undefined && max !== undefined) {
+    // Halve before adding so even two near-maximum bounds have a midpoint.
+    point = Math.round((min / 2 + max / 2) / step) * step;
+  } else if (min !== undefined) {
+    point = min + OPEN_RANGE_OFFSET * step;
+  } else {
+    point = edge - OPEN_RANGE_OFFSET * step;
+  }
+  // A midpoint or offset can overflow or drift off the grid. Parsed ranges
+  // are disjoint and their closed edges have already been validated.
+  const candidate = round(point, step);
+  return pointToValue(
+    field,
+    inRange(partition, candidate, step) ? candidate : edge,
+  );
 }
 
 /** Equivalence classes of one field, one item each. */

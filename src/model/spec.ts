@@ -122,8 +122,16 @@ const FIELD_TYPES: Record<FieldType, FieldTypeInfo> = {
 };
 
 function decimals(step: number): number {
-  const [mantissa, exponent] = String(step).split('e-');
-  return (mantissa.split('.')[1] ?? '').length + Number(exponent ?? 0);
+  const [mantissa, exponent = '0'] = String(step).split('e');
+  return Math.max(0, (mantissa.split('.')[1] ?? '').length - Number(exponent));
+}
+
+/** Compare decimal distances without rounding a small difference twice. */
+function scaled(value: number, places: number): bigint {
+  const [mantissa, exponent = '0'] = String(value).split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const zeros = places + Number(exponent) - fraction.length;
+  return BigInt(whole + fraction + '0'.repeat(zeros));
 }
 
 /** Rounds away float noise such as 0.1 + 0.2, to the precision of `step`. */
@@ -137,6 +145,20 @@ export function pointToValue(field: Field, point: number): Value {
   return scale ? scale.toValue(point) : point;
 }
 
+/** Check a point against a range on the field's step grid. */
+export function inRange(
+  range: Partition,
+  point: number,
+  step: number,
+): boolean {
+  return (
+    Number.isFinite(point) &&
+    (range.min === undefined || point >= range.min) &&
+    (range.max === undefined || point <= range.max) &&
+    round(Math.round(point / step) * step, step) === point
+  );
+}
+
 /**
  * Partition that a value falls into, or undefined if it is in none. A range
  * holds only values on the step, so an off-step value can be `invalid`.
@@ -146,11 +168,7 @@ export function partitionOf(field: Field, value: Value): Partition | undefined {
   return field.partitions.find(p =>
     p.values
       ? p.values.some(v => sameValue(v, value))
-      : point !== undefined &&
-        round(Math.round(point / field.step) * field.step, field.step) ===
-          point &&
-        (p.min === undefined || point >= p.min) &&
-        (p.max === undefined || point <= p.max),
+      : point !== undefined && inRange(p, point, field.step),
   );
 }
 
@@ -257,9 +275,30 @@ function completeRanges(
   ranges: Partition[],
   field: Field,
   scale: Scale,
+  autoInvalid: boolean,
 ): Partition[] {
   const {name, step} = field;
   const units = (bound: number) => Math.round(bound / step);
+  // Adding a step directly can round back onto the edge. Move one grid
+  // unit and check that the resulting number still identifies that unit.
+  function neighbour(bound: number, direction: -1 | 1): number {
+    const index = units(bound);
+    const target = index + direction;
+    const point = round(target * step, step);
+    const places = Math.max(decimals(step), decimals(bound), decimals(point));
+    if (
+      target - index !== direction ||
+      !Number.isFinite(point) ||
+      units(point) !== target ||
+      scaled(point, places) - scaled(bound, places) !==
+        BigInt(direction) * scaled(step, places)
+    ) {
+      throw new Error(
+        `${name}: cannot represent an invalid boundary one step from ${bound} with step ${step}. Set autoInvalid: false to disable automatic invalid ranges`,
+      );
+    }
+    return point;
+  }
   for (const p of ranges) {
     if (p.min === undefined && scale.floor > -Infinity) p.min = scale.floor;
     for (const bound of [p.min, p.max]) {
@@ -280,13 +319,13 @@ function completeRanges(
   );
   const complete: Partition[] = [];
   const first = sorted[0];
-  if (first?.min !== undefined && first.min - step >= scale.floor) {
+  if (autoInvalid && first?.min !== undefined && first.min > scale.floor) {
     const min = scale.floor > -Infinity ? scale.floor : undefined;
     complete.push({
       label: 'below',
       valid: false,
       min,
-      max: round(first.min - step, step),
+      max: neighbour(first.min, -1),
     });
   }
   sorted.forEach((p, i) => {
@@ -302,21 +341,21 @@ function completeRanges(
         `${name}: partitions ${p.label} and ${next.label} overlap`,
       );
     }
-    if (units(next.min) - units(p.max) > 1) {
+    if (autoInvalid && units(next.min) - units(p.max) > 1) {
       complete.push({
         label: `gap:${p.label}:${next.label}`,
         valid: false,
-        min: round(p.max + step, step),
-        max: round(next.min - step, step),
+        min: neighbour(p.max, 1),
+        max: neighbour(next.min, -1),
       });
     }
   });
   const last = sorted.at(-1);
-  if (last?.max !== undefined) {
+  if (autoInvalid && last?.max !== undefined) {
     complete.push({
       label: 'above',
       valid: false,
-      min: round(last.max + step, step),
+      min: neighbour(last.max, 1),
     });
   }
   return complete;
@@ -353,6 +392,8 @@ function parseField(raw: unknown): Field {
   const info = FIELD_TYPES[type];
   const step = optionalNumber(raw, 'step', name) ?? 1;
   if (!(step > 0)) throw new Error(`${name}: step must be > 0`);
+  if (decimals(step) > 100)
+    throw new Error(`${name}: step supports at most 100 decimal places`);
   if (type !== 'number' && step !== 1) {
     throw new Error(`${name}: step only applies to number fields`);
   }
@@ -393,9 +434,7 @@ function parseField(raw: unknown): Field {
   }
   field.partitions = [
     ...(info.scale && ranges.length
-      ? completeRanges(ranges, field, info.scale).filter(
-          p => autoInvalid || ranges.includes(p),
-        )
+      ? completeRanges(ranges, field, info.scale, autoInvalid)
       : []),
     ...sets,
     ...invalid.map(value => ({

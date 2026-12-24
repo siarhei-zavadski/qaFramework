@@ -7,7 +7,7 @@ import type {Row} from './values.ts';
 
 type Node = (row: Row) => number;
 
-/** A parsed formula; `evaluate` throws when a field value isn't a number. */
+/** A parsed formula. All operands and results must be finite numbers. */
 export interface Formula {
   text: string;
   evaluate: (row: Row) => number;
@@ -31,7 +31,7 @@ const OPERATORS: Record<string, (a: number, b: number) => number> = {
 
 interface Func {
   arity?: number;
-  apply: (args: number[]) => number;
+  apply: (args: number[], fail: (reason: string) => never) => number;
 }
 
 /**
@@ -41,7 +41,10 @@ interface Func {
 function toStep(mode: (value: number) => number): Func {
   return {
     arity: 2,
-    apply: ([value, step]) => clean(mode(clean(value / step)) * step),
+    apply: ([value, step], fail) => {
+      if (step <= 0) fail('step must be > 0');
+      return clean(mode(clean(value / step)) * step);
+    },
   };
 }
 
@@ -82,6 +85,11 @@ export function parseFormula(
   const fail = (reason: string): never => {
     throw new Error(`${where}: formula ${text}: ${reason}`);
   };
+  // Check before an enclosing operation such as min can hide an overflow.
+  function finite(value: number): number {
+    if (!Number.isFinite(value)) fail('result is not a finite number');
+    return value;
+  }
   const unlexableName = findUnlexableName(text, names);
   if (unlexableName !== undefined) {
     fail(
@@ -103,7 +111,7 @@ export function parseFormula(
       const apply = OPERATORS[tokens[pos++]];
       const a = left;
       const b = next();
-      left = row => apply(a(row), b(row));
+      left = row => finite(apply(a(row), b(row)));
     }
     return left;
   }
@@ -134,7 +142,13 @@ export function parseFormula(
     if (func.arity !== undefined && args.length !== func.arity) {
       fail(`${name} takes ${func.arity} arguments`);
     }
-    return row => func.apply(args.map(arg => arg(row)));
+    return row =>
+      finite(
+        func.apply(
+          args.map(arg => arg(row)),
+          fail,
+        ),
+      );
   }
   function primary(): Node {
     const token = tokens[pos++];
@@ -145,7 +159,7 @@ export function parseFormula(
       return inner;
     }
     if (/^[\d.]/.test(token)) {
-      const number = Number(token);
+      const number = finite(Number(token));
       return () => number;
     }
     if (!/^[A-Za-z_]/.test(token)) return fail(`unexpected ${token}`);
@@ -156,7 +170,7 @@ export function parseFormula(
       if (typeof value !== 'number') {
         return fail(`${token} is ${JSON.stringify(value)}, not a number`);
       }
-      return value;
+      return finite(value);
     };
   }
 
@@ -164,10 +178,6 @@ export function parseFormula(
   if (pos < tokens.length) fail(`unexpected ${tokens[pos]}`);
   return {
     text,
-    evaluate: row => {
-      const result = clean(root(row));
-      if (!Number.isFinite(result)) fail('result is not a finite number');
-      return result;
-    },
+    evaluate: row => finite(clean(root(row))),
   };
 }
