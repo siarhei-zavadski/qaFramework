@@ -149,7 +149,26 @@ test('verification reports gaps even when a field name looks like an error', () 
   const text = reply.content[0].text;
   assert.equal(reply.isError, false, text);
   assert.match(text, /^uncovered \(exit 1\)\n1-tuples covered: 0\/2/);
-  assert.match(text, /^error: x=/m);
+  assert.ok(text.includes('"line\\nerror: x"="x"'));
+  // Rule outcomes are still rendered literally and must not affect status.
+  writeFileSync(
+    join(mcpDir, 'multiline.json'),
+    JSON.stringify({
+      fields: [{name: 'account', type: 'enum', values: ['A', 'B']}],
+      rules: [{expected: 'outcome\nerror: retry'}],
+    }),
+  );
+  const rule = callTool({
+    name: 'pairwise',
+    arguments: {
+      cwd: mcpDir,
+      spec: 'multiline.json',
+      verify: 'empty-suite.json',
+    },
+  });
+  assert.equal(rule.isError, false);
+  assert.match(rule.content[0].text, /^error: retry/m);
+  assert.match(rule.content[0].text, /rules covered: 0\/1/);
 });
 
 test('truncation keeps whole Unicode code points at both adjacent limits', () => {
