@@ -54,7 +54,7 @@ It verifies the 23 file hashes and six reference checks without a change to the 
 
 - Add `--inputs` to print the three selector requests as JSON Lines.
 - Add `--tokenizer /path/to/js-tiktoken` to count tokens again with `js-tiktoken@1.0.21`.
-- Add `--working-tree` to verify local files against the same records. This check fails if the instructions differ.
+- Add `--working-tree` to verify local file bytes against the same hashes. A change from LF to CRLF fails this check.
 
 For the earlier per-file results, run `python3 bench/replay_instructions.py`.
 
