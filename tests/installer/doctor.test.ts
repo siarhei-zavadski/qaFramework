@@ -79,6 +79,7 @@ function mockHosts(t: TestContext) {
     plugins: [userPlugin],
     worker: workerReplies('a1'.repeat(32)),
     smoke: JSON.stringify(smokeResult),
+    smokeError: '',
   };
   const spawn = t.mock.method(
     childProcess,
@@ -101,6 +102,8 @@ function mockHosts(t: TestContext) {
             join(options.cwd, 'generated', 'smoke.json'),
             host.smoke,
           );
+          if (host.smokeError)
+            return {status: 1, stdout: '', stderr: host.smokeError};
           return ok('done');
         }
       }
@@ -307,6 +310,12 @@ test(
         /smoke failed: missing or invalid bva output/,
       );
     }
+    // A valid artifact cannot turn a failed host invocation into success.
+    host.smoke = JSON.stringify(smokeResult);
+    host.smokeError = 'host exited after writing';
+    output.length = 0;
+    assert.equal(doctor(options, env), false);
+    assert.match(output.join('\n'), /smoke failed: host exited after writing/);
   },
 );
 
