@@ -25,7 +25,7 @@ export const MAX_RESPONSE_CHARS = 100_000;
 
 const FLAGS: Record<string, string> = {
   spec: 'Spec file inside cwd, or the reference spec.',
-  out: 'New relative .json file under generated/ in cwd. Unicode letters and internal spaces are allowed. Existing files are never replaced. Omit to return JSON.',
+  out: 'New relative .json file under generated/ in cwd. Unicode letters and internal spaces are allowed. Existing files are never replaced. Reserve .system.json for pairwise companions. Omit to return JSON.',
   name: 'Single-field shorthand without a spec: the field name.',
   type: 'Single-field shorthand: number, string or enum.',
   min: 'Single-field shorthand: the minimum, or minLength for a string.',
@@ -36,7 +36,7 @@ const FLAGS: Record<string, string> = {
   bva: 'Edited bva.json inside cwd. The tool uses it instead of the derived values.',
   ep: 'Edited ep.json inside cwd. The tool uses it instead of the derived values.',
   verify:
-    'Suite file inside cwd. The tool audits it and does not generate cases.',
+    'Suite file inside cwd. Omit out. The tool audits the suite and does not generate cases.',
   strength: 'Combination strength t. It overrides the spec.',
   debug: 'Add the coverage report to the output.',
 };

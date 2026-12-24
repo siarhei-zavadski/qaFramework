@@ -4,11 +4,14 @@ import {
   readFileSync,
   writeFileSync,
   closeSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
   realpathSync,
+  statSync,
   unlinkSync,
+  type BigIntStats,
 } from 'node:fs';
 import {join} from 'node:path';
 import {parseArgs} from 'node:util';
@@ -18,10 +21,7 @@ import {numberError, parseJson, type Value} from '../model/values.ts';
 const USAGE =
   'use --spec file.json, or --name with --min/--max[/--step] or --values a,b,c';
 
-/** CLI options shared by every technique script. */
-export const inputOptions = {
-  spec: {type: 'string'},
-  out: {type: 'string'},
+const fieldOptions = {
   name: {type: 'string'},
   type: {type: 'string'},
   min: {type: 'string'},
@@ -29,6 +29,13 @@ export const inputOptions = {
   step: {type: 'string'},
   values: {type: 'string'},
   invalid: {type: 'string'},
+} as const;
+
+/** CLI options shared by every technique script. */
+export const inputOptions = {
+  spec: {type: 'string'},
+  out: {type: 'string'},
+  ...fieldOptions,
 } as const;
 
 type SpecFlags = Partial<Record<keyof typeof inputOptions, string>>;
@@ -56,9 +63,17 @@ export function parseNumber(text: string): number {
   return value;
 }
 
-/** Loads a spec file, or builds a one-field spec from CLI flags. */
-export function loadSpec(flags: SpecFlags): Spec {
-  if (flags.spec) return parseSpec(readJson(flags.spec));
+/** Pairwise also accepts technique files without a spec. */
+export function optionalSpec(flags: SpecFlags): Spec | undefined {
+  const shorthand = Object.keys(flags).find(key =>
+    Object.hasOwn(fieldOptions, key),
+  );
+  if (flags.spec !== undefined) {
+    if (!flags.spec.trim()) throw new Error('--spec needs a file');
+    if (shorthand) throw new Error(`--spec does not take --${shorthand}`);
+    return parseSpec(readJson(flags.spec));
+  }
+  if (!shorthand) return;
   if (!flags.name) throw new Error(USAGE);
   const type = flags.type ?? (flags.values === undefined ? 'number' : 'enum');
   const [minKey, maxKey] =
@@ -70,6 +85,13 @@ export function loadSpec(flags: SpecFlags): Spec {
   if (flags.min !== undefined) field[minKey] = parseNumber(flags.min);
   if (flags.max !== undefined) field[maxKey] = parseNumber(flags.max);
   return parseSpec({fields: [field]});
+}
+
+/** Loads a spec file, or builds a one-field spec from CLI flags. */
+export function loadSpec(flags: SpecFlags): Spec {
+  const spec = optionalSpec(flags);
+  if (!spec) throw new Error(USAGE);
+  return spec;
 }
 
 /** Reads and parses a JSON file; the result is untrusted. */
@@ -139,6 +161,26 @@ export function save(path: string, report: unknown) {
 
 export const mcpOutput = process.env.QA_MCP_OUTPUT === '1';
 
+/** Compare file identity across different names, including hard links. */
+export function sameFile(file?: BigIntStats, other?: BigIntStats) {
+  return file && other && file.dev === other.dev && file.ino === other.ino;
+}
+
+/** Match the source used by readJson, including redirected stdin. */
+export function protectInputs(
+  inputs: string[],
+  ...outputs: (BigIntStats | undefined)[]
+) {
+  for (const path of inputs) {
+    const source =
+      path === '/dev/stdin'
+        ? fstatSync(0, {bigint: true})
+        : statSync(path, {bigint: true, throwIfNoEntry: false});
+    if (outputs.some(output => sameFile(output, source)))
+      throw new Error(`${path}: output would replace an input file`);
+  }
+}
+
 /** Writes JSON to `out`, or to stdout when `out` is not set. */
 export function write(out: string | undefined, data: unknown): void {
   if (out && mcpOutput) return save(out, data);
@@ -161,6 +203,14 @@ export function run(main: () => void | Promise<void>): void {
 export function runTechnique(analyze: (spec: Spec) => Result) {
   run(() => {
     const {values} = parseArgs({options: inputOptions});
-    write(values.out, analyze(loadSpec(values)));
+    if (values.out?.trim() === '') throw new Error('--out needs a file');
+    const spec = loadSpec(values);
+    if (values.spec && values.out && !mcpOutput) {
+      protectInputs(
+        [values.spec],
+        statSync(values.out, {bigint: true, throwIfNoEntry: false}),
+      );
+    }
+    write(values.out, analyze(spec));
   });
 }

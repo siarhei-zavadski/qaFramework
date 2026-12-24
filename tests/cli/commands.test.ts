@@ -11,12 +11,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {join} from 'node:path';
+import {join, sep} from 'node:path';
 import {test} from 'node:test';
 import {analyzeBoundaries} from '../../src/bva.ts';
 import {analyzePartitions} from '../../src/ep.ts';
 import {report, validDomains, type Case} from '../../src/pairwise.ts';
-import {parseSpec} from '../../src/spec.ts';
+import {loadSpec, parseSpec} from '../../src/spec.ts';
 import {load, valuesOf, cli, tempDir} from '../helpers.ts';
 
 const cliEnum = cli('ep', '--name', 'n', '--values', '1,007,true');
@@ -122,6 +122,132 @@ test('report the effective strength when the model has fewer fields', () => {
   assert.equal(suite.technique, '1-wise');
   assert.equal(suite.requestedStrength, 3);
   assert.match(result.stderr, /1-tuples covered: 2\/2/);
+});
+
+test('a spec file excludes all single-field options', () => {
+  for (const key of [
+    'name',
+    'type',
+    'min',
+    'max',
+    'step',
+    'values',
+    'invalid',
+  ]) {
+    assert.throws(
+      () => loadSpec({spec: exerciseSpec, [key]: ''}),
+      /--spec does not take/,
+    );
+  }
+  for (const command of ['ep', 'bva', 'pairwise']) {
+    const result = cli(
+      command,
+      '--spec',
+      exerciseSpec,
+      '--name',
+      'n',
+      '--values',
+      'a,b',
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--spec does not take --name/);
+  }
+});
+
+for (const alias of ['same file', 'hard link', 'symbolic link']) {
+  test(`technique outputs preserve a spec reached via the ${alias}`, t => {
+    const dir = tempDir('qaf-alias-');
+    const spec = join(dir, 'spec.json');
+    const out = alias === 'same file' ? spec : join(dir, 'out.json');
+    const bytes = readFileSync(exerciseSpec);
+    writeFileSync(spec, bytes);
+    if (alias === 'hard link') linkSync(spec, out);
+    if (alias === 'symbolic link') {
+      try {
+        symlinkSync(spec, out);
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'EPERM')
+          return t.skip('Cannot create a symlink');
+        throw error;
+      }
+    }
+    const names = readdirSync(dir).sort();
+    for (const command of ['ep', 'bva', 'pairwise']) {
+      const result = cli(command, '--spec', spec, '--out', out);
+      assert.equal(result.status, 1, command);
+      assert.match(result.stderr, /replace an input file|regular output file/);
+      assert.deepEqual(readFileSync(spec), bytes);
+      assert.deepEqual(readFileSync(out), bytes);
+      assert.deepEqual(readdirSync(dir).sort(), names);
+    }
+  });
+}
+
+test('both outputs protect the resolved adapter before it runs', () => {
+  const dir = tempDir('qaf-adapter-source-');
+  const adapter = join(dir, 'adapter.mjs');
+  const source = 'throw new Error("adapter ran");';
+  writeFileSync(adapter, source);
+  const alias = [dir, 'missing', '..', 'adapter.mjs'].join(sep);
+  for (const name of ['primary', 'companion']) {
+    const out = join(dir, name + '.json');
+    const target = name === 'primary' ? out : join(dir, name + '.system.json');
+    linkSync(adapter, target);
+    const names = readdirSync(dir).sort();
+    const result = cli(
+      'pairwise',
+      '--spec',
+      exerciseSpec,
+      '--adapter',
+      alias,
+      '--out',
+      out,
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /replace an input file/);
+    assert.equal(readFileSync(adapter, 'utf8'), source);
+    assert.equal(readFileSync(target, 'utf8'), source);
+    assert.deepEqual(readdirSync(dir).sort(), names);
+  }
+});
+
+test('an unrelated primary cannot claim or remove another suite’s companion', () => {
+  const dir = tempDir('qaf-ownership-');
+  const adapter = join(dir, 'adapter.mjs');
+  const out = join(dir, 'batch.json');
+  const companion = join(dir, 'batch.system.json');
+  writeFileSync(adapter, 'export const toInput = row => ({wrapped: row});');
+  const first = cli(
+    'pairwise',
+    '--spec',
+    exerciseSpec,
+    '--adapter',
+    adapter,
+    '--out',
+    out,
+  );
+  assert.equal(first.status, 0, first.stderr);
+  const suite = readFileSync(out);
+  const adapted = readFileSync(companion);
+  const orphan = join(dir, 'other.system.json');
+  writeFileSync(orphan, 'unrelated');
+  const names = readdirSync(dir).sort();
+  for (const other of ['batch', 'batch.system.json', 'other.json']) {
+    const result = cli(
+      'pairwise',
+      '--name',
+      'n',
+      '--values',
+      'new',
+      '--out',
+      join(dir, other),
+    );
+    assert.equal(result.status, 1, other);
+    assert.deepEqual(readFileSync(out), suite);
+    assert.deepEqual(readFileSync(companion), adapted);
+    assert.equal(readFileSync(orphan, 'utf8'), 'unrelated');
+    assert.deepEqual(readdirSync(dir).sort(), names);
+  }
 });
 
 test('check EP and BVA against the current spec before merging', () => {

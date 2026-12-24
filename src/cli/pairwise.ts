@@ -9,19 +9,19 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   unlinkSync,
-  type BigIntStats,
 } from 'node:fs';
-import {dirname, join} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {parseArgs} from 'node:util';
 import {
   generatedPath,
   mcpOutput,
   inputOptions,
-  loadSpec,
+  optionalSpec,
   parseNumber,
+  protectInputs,
   readJson,
+  sameFile,
   write,
 } from './io.ts';
 import {adaptCases} from './adapter.ts';
@@ -98,24 +98,33 @@ function printReport(
   return complete;
 }
 
-function isCase(x: unknown): x is {valid?: boolean; input: Row} {
-  return (
-    isRecord(x) &&
-    isRow(x.input) &&
-    (x.valid === undefined || typeof x.valid === 'boolean')
+/** Only declared input cells must be scalar. Extra columns can hold assertions. */
+function suiteRow(input: unknown, domains: Domains, error: Error): Row {
+  if (!isRecord(input)) throw error;
+  const row = Object.fromEntries(
+    Object.entries(input).filter(([name]) => Object.hasOwn(domains, name)),
   );
+  if (!isRow(row)) throw error;
+  return row;
 }
 
 /** Positive rows of a suite: a JSON array of rows, or a pairwise output file. */
-function parseSuite(raw: unknown, file: string): Row[] {
-  if (Array.isArray(raw) && raw.every(isRow)) return raw;
-  const cases = isRecord(raw) ? raw.cases : undefined;
-  if (Array.isArray(cases) && cases.every(isCase)) {
-    return cases.filter(c => c.valid !== false).map(c => c.input);
-  }
-  throw new Error(
+function parseSuite(raw: unknown, file: string, domains: Domains): Row[] {
+  const error = new Error(
     `${file}: expected an array of rows or a pairwise output file`,
   );
+  if (Array.isArray(raw))
+    return raw.map(input => suiteRow(input, domains, error));
+  if (!isRecord(raw) || !Array.isArray(raw.cases)) throw error;
+  return raw.cases.flatMap(item => {
+    if (
+      !isRecord(item) ||
+      (item.valid !== undefined && typeof item.valid !== 'boolean')
+    )
+      throw error;
+    const row = suiteRow(item.input, domains, error);
+    return item.valid === false ? [] : [row];
+  });
 }
 
 /** Credit known tuples in feasible wildcard rows. Only full rows can hit rules. */
@@ -245,8 +254,13 @@ interface OutputPair {
   inputs: string[];
 }
 
-function sameFile(file?: BigIntStats, other?: BigIntStats) {
-  return file && other && file.dev === other.dev && file.ino === other.ino;
+/** Each primary owns exactly one companion, which cannot itself be a primary. */
+function companionPath(out: string) {
+  if (!out.endsWith('.json') || /\.system\.json$/i.test(out))
+    throw new Error(
+      '--out needs a .json file. The .system.json suffix is reserved for adapter output.',
+    );
+  return out.replace(/\.json$/, '.system.json');
 }
 
 function checkOutputs(
@@ -257,11 +271,11 @@ function checkOutputs(
   const system = outputFile(systemOut, withAdapter);
   if (sameFile(primary, system))
     throw new Error(`${out} and ${systemOut}: expected distinct output files`);
-  for (const path of inputs) {
-    const source = statSync(path, {bigint: true, throwIfNoEntry: false});
-    if (sameFile(primary, source) || sameFile(system, source))
-      throw new Error(`${path}: output would replace an input file`);
-  }
+  protectInputs(inputs, primary, system);
+  if (system && !primary)
+    throw new Error(
+      `${systemOut}: companion exists without its suite. Choose a new name.`,
+    );
   return {primary, system};
 }
 
@@ -332,14 +346,29 @@ export async function main() {
       adapter: {type: 'string'},
     },
   });
-  for (const flag of ['spec', 'adapter', 'verify', 'out'] as const) {
+  for (const flag of ['ep', 'bva', 'adapter', 'verify', 'out'] as const) {
     if (flags[flag]?.trim() === '') throw new Error(`--${flag} needs a file`);
   }
-  const spec = flags.spec || flags.name ? loadSpec(flags) : undefined;
-  const files = [flags.ep, flags.bva].filter(f => f !== undefined);
+  if (flags.verify && flags.out)
+    throw new Error('--verify does not take --out');
+  if (flags.verify && flags.adapter)
+    throw new Error('--verify does not take --adapter');
+  const spec = optionalSpec(flags);
+  const files: string[] = [];
+  const results: Result[] = [];
+  for (const technique of ['ep', 'bva'] as const) {
+    const file = flags[technique];
+    if (!file) continue;
+    const result = parseResult(readJson(file), file);
+    if (result.technique !== technique)
+      throw new Error(
+        `--${technique}: ${file} has technique ${result.technique}, expected ${technique}`,
+      );
+    files.push(file);
+    results.push(result);
+  }
   let params: Params;
   if (files.length) {
-    const results = files.map(f => parseResult(readJson(f), f));
     if (spec) checkPartitionValues(spec, results);
     params = merge(results);
     if (!Object.keys(params).length)
@@ -358,9 +387,8 @@ export async function main() {
   }
   if (flags.verify !== undefined) {
     const domains = validDomains(params);
-    if (flags.adapter) throw new Error('--verify does not take --adapter');
     if (spec) validateAuditModel(spec, domains, params, strength);
-    const rows = parseSuite(readJson(flags.verify), flags.verify);
+    const rows = parseSuite(readJson(flags.verify), flags.verify, domains);
     const {kept, complete, excluded} = verifyRows(rows, domains, params, spec);
     // Complete supplied rows can reach formula errors between model samples.
     if (spec?.rules.some(rule => rule.formula)) {
@@ -371,7 +399,9 @@ export async function main() {
       console.error(
         'warning: No positive case is possible. Review the exclusions.',
       );
-    if (!printReport(coverage, spec, complete)) process.exitCode = 1;
+    // The MCP worker distinguishes gaps from errors without inspecting user text.
+    if (!printReport(coverage, spec, complete))
+      process.exitCode = mcpOutput ? 2 : 1;
     return;
   }
 
@@ -402,24 +432,23 @@ export async function main() {
     strength: effective,
     ...(strength !== effective && {requestedStrength: strength}),
   };
+  const adapter = flags.adapter && resolve(flags.adapter);
   const pair = flags.out
     ? {
         out: flags.out,
-        systemOut: flags.out.replace(/(\.json)?$/, '.system.json'),
-        inputs: [flags.spec, ...files, flags.adapter].filter(
-          f => f !== undefined,
-        ),
+        systemOut: companionPath(flags.out),
+        inputs: [flags.spec, ...files, adapter].filter(f => f !== undefined),
       }
     : undefined;
   let adapted;
-  if (flags.adapter) {
+  if (adapter) {
     // ponytail: CLI only, never exposed through mcp.ts: this runs local JS.
     if (!pair) throw new Error('--adapter needs --out');
     // Reject bad destinations before running local code. Recheck at publication.
     if (!mcpOutput) checkOutputs(pair, true);
 
     const {systemCases, warnings} = await adaptCases(
-      flags.adapter,
+      adapter,
       cases,
       negatives ? base : undefined,
     );

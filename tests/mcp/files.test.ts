@@ -136,6 +136,82 @@ assert.equal(bigText.length, 2 * (100_000 + cut.length) + hint.length + 1);
 const claudePlugin = record(readJson('.claude-plugin/plugin.json'));
 assert.equal(init.result.serverInfo.version, claudePlugin.version);
 
+test('verification reports gaps even when a field name looks like an error', () => {
+  const reply = callTool({
+    name: 'pairwise',
+    arguments: {
+      cwd: mcpDir,
+      name: 'line\nerror: x',
+      values: 'x,y',
+      verify: 'empty-suite.json',
+    },
+  });
+  const text = reply.content[0].text;
+  assert.equal(reply.isError, false, text);
+  assert.match(text, /^uncovered \(exit 1\)\n1-tuples covered: 0\/2/);
+  assert.match(text, /^error: x=/m);
+});
+
+test('truncation keeps whole Unicode code points at both adjacent limits', () => {
+  const lengths = [];
+  for (const size of [99_900, 99_901]) {
+    const values = ['a'.repeat(size) + '💿'.repeat(100)];
+    const fields = [{name: 'letter', type: 'enum', values}];
+    const spec = 'unicode.json';
+    writeFileSync(join(mcpDir, spec), JSON.stringify({fields}));
+    const reply = callTool({name: 'ep', arguments: {cwd: mcpDir, spec}});
+    const text = reply.content[0].text;
+    assert.equal(reply.isError, false, text.slice(0, 100));
+    assert.ok(text.isWellFormed());
+    assert.ok(text.endsWith(`💿${cut}${hint}`));
+    lengths.push(text.indexOf(cut));
+  }
+  assert.deepEqual(
+    lengths.sort((a, b) => a - b),
+    [99_999, 100_000],
+  );
+});
+
+test('file tools reject NUL in command arguments as a tool error', () => {
+  for (const flag of ['values', 'spec', 'out']) {
+    const reply = callTool({
+      name: 'ep',
+      arguments: {cwd: mcpDir, [flag]: 'one\0two'},
+    });
+    assert.ok(reply.isError);
+    assert.equal(reply.content[0].text, `error: ${flag} must not contain NUL`);
+  }
+});
+
+test('file tools allow names starting with two dots but reject parent paths', () => {
+  const spec = '..spec.json';
+  writeFileSync(join(mcpDir, spec), readFileSync('spec.example.json'));
+  const reply = callTool({name: 'ep', arguments: {cwd: mcpDir, spec}});
+  assert.equal(reply.isError, false, reply.content[0].text);
+  for (const path of ['..', '../..spec.json']) {
+    const error = callTool({name: 'ep', arguments: {cwd: mcpDir, spec: path}});
+    assert.ok(error.isError);
+    assert.equal(error.content[0].text, 'error: spec must be inside cwd');
+  }
+});
+
+test('the CLI reads the normalized path checked by MCP', t => {
+  const nested = join(outside, 'nested');
+  mkdirSync(nested);
+  writeFileSync(join(outside, 'spec.json'), 'invalid');
+  try {
+    symlinkSync(nested, join(mcpDir, 'linked'), 'junction');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    return t.skip('Directory links unavailable');
+  }
+  const reply = callTool({
+    name: 'ep',
+    arguments: {cwd: mcpDir, spec: 'linked/../spec.json'},
+  });
+  assert.equal(reply.isError, false, reply.content[0].text);
+});
+
 test('file tools reject invalid flag types before converting them to CLI arguments', () => {
   const field = {cwd: mcpDir, name: 'score'};
   for (const values of [{}, null, false, true]) {

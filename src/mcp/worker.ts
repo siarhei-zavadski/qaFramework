@@ -1,12 +1,12 @@
 /** @fileoverview Dispatch validated tools and run bounded CLI and inline workers. */
 
 import {spawnSync} from 'node:child_process';
-import {existsSync} from 'node:fs';
+import {existsSync, realpathSync} from 'node:fs';
 import {isAbsolute, resolve} from 'node:path';
 import {workflowGuide} from '../guide.ts';
 import {Reviews} from '../qa/review.ts';
 import {isRecord, isValue} from '../model/values.ts';
-import {SRC, pathError} from './paths.ts';
+import {SRC, preparePaths} from './paths.ts';
 import {MAX_RESPONSE_CHARS, TIMEOUT_MS, TOOLS} from './tools.ts';
 
 interface ToolResult {
@@ -31,6 +31,8 @@ function flagError(flags: Record<string, unknown>): string {
       if (typeof value !== 'boolean') return 'debug must be a boolean';
     } else if (typeof value !== 'string' && !Number.isFinite(value)) {
       return `${flag} must be a string or number`;
+    } else if (typeof value === 'string' && value.includes('\0')) {
+      return `${flag} must not contain NUL`;
     }
   }
   return '';
@@ -53,7 +55,9 @@ function truncate(text: string, stream?: 'stdout' | 'stderr'): string {
     ? MAX_RESPONSE_CHARS
     : MAX_RESPONSE_CHARS - marker.length;
   const hint = stream === 'stdout' ? '; pass out to write a file' : '';
-  return text.slice(0, limit) + marker + hint;
+  // Leave the entire code point out if its surrogate pair crosses the limit.
+  const end = (text.codePointAt(limit - 1) ?? 0) > 0xffff ? limit - 1 : limit;
+  return text.slice(0, end) + marker + hint;
 }
 
 /** Pass only JSON to the check process. It can read the module directory. */
@@ -199,7 +203,8 @@ export function callTool(params: Record<string, unknown>): ToolResult {
   if (typeof cwd !== 'string' || !isAbsolute(cwd) || !existsSync(cwd)) {
     return textResult('error: cwd must be an existing absolute path', true);
   }
-  const error = flagError(flags) || pathError(flags, cwd);
+  const root = realpathSync(cwd);
+  const error = flagError(flags) || preparePaths(flags, root);
   if (error) return textResult(`error: ${error}`, true);
   // ponytail: one node process per call (~50 ms) keeps the CLI's exit codes
   // and messages; import the modules directly if latency ever matters.
@@ -207,7 +212,7 @@ export function callTool(params: Record<string, unknown>): ToolResult {
     process.execPath,
     [resolve(SRC, `${tool.name}.ts`), ...toArgv(flags)],
     {
-      cwd,
+      cwd: root,
       env: {...process.env, QA_MCP_OUTPUT: '1'},
       encoding: 'utf8',
       maxBuffer: MAX_BUFFER_BYTES,
@@ -221,13 +226,8 @@ export function callTool(params: Record<string, unknown>): ToolResult {
   ]
     .filter(Boolean)
     .join('\n');
-  // `--verify` exits 1 with a report on stdout when tuples or rules are
-  // uncovered. That is a finding, not a failure, and clients cut long error
-  // text (Claude Code keeps the first and last 5,000 characters).
-  const coverageGap =
-    flags.verify !== undefined &&
-    child.status === 1 &&
-    !/^error: /m.test(child.stderr);
-  if (coverageGap) return textResult(`uncovered (exit 1)\n${text}`, false);
+  // Status 2 is private to the MCP worker. Report the public CLI exit code.
+  if (flags.verify !== undefined && child.status === 2)
+    return textResult(`uncovered (exit 1)\n${text}`, false);
   return textResult(text || 'done', child.status !== 0);
 }
