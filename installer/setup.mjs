@@ -5,7 +5,7 @@ import {isRemote, normalizeSource} from './source.mjs';
 import {planSteps} from './plan.mjs';
 import {detect} from './detect.mjs';
 import {runSteps, describe} from './execute.mjs';
-import {doctor} from './doctor.mjs';
+import {doctor, previewDoctor} from './doctor.mjs';
 
 /** @typedef {import('./types.mjs').Command} Command */
 /** @typedef {import('./types.mjs').Scope} Scope */
@@ -78,6 +78,7 @@ Options:
   --yes, -y              Do not ask for approval to uninstall
   --dry-run              Print the steps and do not run them
   --smoke                With doctor: one real Claude Code prompt that calls bva
+                         unless --dry-run is set
 
 For installation, omit --claude and --cursor to choose the tools interactively.`;
 
@@ -288,6 +289,10 @@ export async function main(argv) {
     }
     if (options.cliOnly && !options.claude && !options.cursor)
       throw new Error('--cli-only requires --claude or --cursor or both');
+    if (options.command === 'doctor' && options.dryRun) {
+      previewDoctor(options);
+      return;
+    }
     const env = detect(options);
     await choose(options, env);
     console.log(

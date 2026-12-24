@@ -14,23 +14,64 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join, resolve, toNamespacedPath} from 'node:path';
+import {test} from 'node:test';
 import {entry, qaRoot} from '../plugin.ts';
 import {oldSkills} from './legacy.ts';
 
 const repo = process.cwd();
 const native = readFileSync(`${qaRoot}/SKILL.md`, 'utf8');
-// Exercise detection, migration, MCP handshake and cleanup in an isolated HOME.
-if (process.platform !== 'win32') {
-  for (const failure of [
-    'init',
-    'exit',
-    'worker',
-    'nested-worker',
-    'module',
-    'nested',
-    'reference',
-  ]) {
+const skillLink = process.platform === 'win32' ? 'junction' : 'dir';
+
+// Windows can allow skill junctions while denying file symlinks for agents.
+// Probe the filesystem separately so installer failures always fail the test.
+function unavailableLink(type: 'junction' | 'dir' | 'file') {
+  if (process.platform !== 'win32') return false;
+  const dir = mkdtempSync(join(tmpdir(), 'qa-link-'));
+  try {
+    const target = join(dir, 'target');
+    if (type === 'file') writeFileSync(target, 'agent');
+    else mkdirSync(target);
+    symlinkSync(target, join(dir, 'link'), type);
+    return false;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      'syscall' in error &&
+      error.syscall === 'symlink' &&
+      'code' in error &&
+      ['EPERM', 'EACCES', 'ENOTSUP'].includes(String(error.code))
+    )
+      return `Windows cannot create ${type} links (${error.code})`;
+    throw error;
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}
+
+const noSkills = unavailableLink(skillLink);
+const noAgents = noSkills || unavailableLink('file');
+
+function assertSkillLink(path: string, target: string) {
+  assert.equal(toNamespacedPath(readlinkSync(path)), toNamespacedPath(target));
+}
+
+function isolatedEnv(home: string) {
+  return {HOME: home, USERPROFILE: home, APPDATA: home, PATH: home};
+}
+
+for (const failure of [
+  'init',
+  'exit',
+  'worker',
+  'nested-worker',
+  'module',
+  'nested',
+  'reference',
+]) {
+  const preflight = ['module', 'nested', 'reference'].includes(failure);
+  const skip = preflight ? noSkills : noAgents;
+  test(`Cursor keeps old links on ${failure} failure`, {skip}, () => {
     const home = mkdtempSync(join(tmpdir(), 'qa-mcp-failure-'));
     try {
       const source = join(home, 'source');
@@ -49,6 +90,7 @@ if (process.platform !== 'win32') {
         symlinkSync(
           join(source, '.cursor', 'skills', skill),
           join(skills, skill),
+          skillLink,
         );
       // The server can list tools and a guide even after an initialization
       // error, or it can fail as it exits. Neither permits link cleanup.
@@ -109,7 +151,7 @@ if (process.platform !== 'win32') {
         process.execPath,
         [entry, 'update', '--cursor', '--source', source, '--yes'],
         {
-          env: {HOME: home, USERPROFILE: home, PATH: home},
+          env: isolatedEnv(home),
           encoding: 'utf8',
           timeout: 20000,
         },
@@ -127,15 +169,24 @@ if (process.platform !== 'win32') {
       }
       assert.equal(readFileSync(file, 'utf8'), original);
       for (const skill of oldSkills)
-        assert.equal(
-          readlinkSync(join(skills, skill)),
+        assertSkillLink(
+          join(skills, skill),
           join(source, '.cursor', 'skills', skill),
         );
     } finally {
       rmSync(home, {recursive: true, force: true});
     }
-  }
-  for (const kind of ['foreign-link', 'directory', 'incomplete', 'clean']) {
+  });
+}
+for (const kind of [
+  'foreign-link',
+  'directory',
+  'incomplete',
+  'clean',
+  'installed',
+]) {
+  const skip = kind === 'clean' ? noAgents : noSkills;
+  test(`Cursor migration and uninstall with ${kind} state`, {skip}, () => {
     const tempHome = mkdtempSync(join(tmpdir(), 'qa-migration-'));
     try {
       let installer = entry;
@@ -178,10 +229,11 @@ if (process.platform !== 'win32') {
       writeFileSync(config, original);
       const old = oldSkills.map(name => join(skills, name));
       for (const [i, path] of old.entries())
-        symlinkSync(resolve('.cursor/skills', oldSkills[i]), path);
+        symlinkSync(resolve('.cursor/skills', oldSkills[i]), path, skillLink);
       const qa = join(skills, 'qa');
       const foreign = join(tempHome, 'other', '.cursor', 'skills', 'qa');
-      if (kind === 'foreign-link') symlinkSync(foreign, qa);
+      if (kind === 'foreign-link') symlinkSync(foreign, qa, skillLink);
+      if (kind === 'installed') symlinkSync(resolve(qaRoot), qa, skillLink);
       if (kind === 'directory') {
         mkdirSync(qa);
         writeFileSync(join(qa, 'note'), 'preserve');
@@ -200,38 +252,48 @@ if (process.platform !== 'win32') {
             '--yes',
           ],
           {
-            env: {HOME: tempHome, USERPROFILE: tempHome, PATH: tempHome},
+            env: isolatedEnv(tempHome),
             encoding: 'utf8',
             timeout: 20000,
           },
         );
         assert.equal(proc.status, status, proc.stdout + proc.stderr);
+        return proc.stdout + proc.stderr;
       };
       if (kind === 'clean') {
-        setup('update', 0);
+        assert.match(setup('update', 0), /MCP server answers/);
+        assertSkillLink(qa, resolve(qaRoot));
         assert.equal(readFileSync(join(qa, 'SKILL.md'), 'utf8'), native);
         assert.ok(oldSkills.every(name => !readdirSync(skills).includes(name)));
         setup('install', 0);
-      } else {
+      } else if (kind !== 'installed') {
         for (const command of ['install', 'update']) {
-          setup(command, 1);
+          const log = setup(command, 1);
+          assert.match(
+            log,
+            kind === 'incomplete'
+              ? /Incomplete QA installation/
+              : /already exists/,
+          );
           assert.equal(readFileSync(config, 'utf8'), original);
           if (kind === 'incomplete')
             assert.ok(!readdirSync(skills).includes('qa'));
           for (const [i, path] of old.entries())
-            assert.equal(
-              readlinkSync(path),
-              resolve('.cursor/skills', oldSkills[i]),
-            );
+            assertSkillLink(path, resolve('.cursor/skills', oldSkills[i]));
         }
       }
       setup('uninstall', 0);
-      if (kind === 'foreign-link') assert.equal(readlinkSync(qa), foreign);
+      assert.ok(oldSkills.every(name => !readdirSync(skills).includes(name)));
+      assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), {
+        mcpServers: {},
+      });
+      if (kind === 'foreign-link') assertSkillLink(qa, foreign);
       if (kind === 'directory')
         assert.equal(readFileSync(join(qa, 'note'), 'utf8'), 'preserve');
-      if (kind === 'clean') assert.ok(!readdirSync(skills).includes('qa'));
+      if (kind === 'clean' || kind === 'installed')
+        assert.ok(!readdirSync(skills).includes('qa'));
     } finally {
       rmSync(tempHome, {recursive: true, force: true});
     }
-  }
+  });
 }

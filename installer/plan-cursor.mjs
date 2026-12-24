@@ -180,11 +180,20 @@ export function planCursorUpdate(_options, env, steps) {
   const cursor = env.cursor;
   /** @type {Step[]} */
   const planned = [];
+  const configured =
+    ['ours', 'stale-node', 'dangling'].includes(cursor.mcpState) ||
+    [...cursor.links, ...cursor.extraLinks].some(
+      link => link.state === 'ours' || link.state === 'dangling',
+    );
   const clones = [cursor.plugin, cursor.copy].filter(c => c.state !== 'absent');
   for (const clone of clones) {
     if (!ours(env, clone)) {
       planned.push(
         note('cursor', `kept ${clone.path}: not installed from here`),
+      );
+    } else if (clone === cursor.copy && !configured) {
+      planned.push(
+        note('cursor', `kept ${clone.path}: no managed links or MCP entry`),
       );
     } else if (clone.dirty) {
       steps.push(dirty(clone));
@@ -193,11 +202,6 @@ export function planCursorUpdate(_options, env, steps) {
       planned.push(...updateSteps(clone));
     }
   }
-  const configured =
-    ['ours', 'stale-node', 'dangling'].includes(cursor.mcpState) ||
-    [...cursor.links, ...cursor.extraLinks].some(
-      link => link.state === 'ours' || link.state === 'dangling',
-    );
   if (configured) {
     if (isRemote(env.source) && !ours(env, cursor.copy)) {
       steps.push(notOurs(env, cursor.copy));
