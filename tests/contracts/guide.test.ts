@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {readdirSync, readFileSync} from 'node:fs';
 import {sectionNames, workflowGuide} from '../../src/guide.ts';
+import {TOOLS} from '../../src/mcp/tools.ts';
 import {qaRoot, refFiles} from '../plugin.ts';
 
 // The single native skill and MCP entry share one source. A section cannot
@@ -43,3 +44,34 @@ assert.match(workflowGuide('auto', 'review'), /ISTQB Advanced Test Analyst/);
 assert.doesNotMatch(workflowGuide(), /# Generate, verify, review and report/);
 assert.match(workflowGuide('auto', 'sources'), /TestRail/);
 assert.match(workflowGuide('auto', 'strategy'), /Choose tools by capability/);
+
+const readme = readFileSync('README.md', 'utf8');
+const layoutPath = readme.match(
+  /\]\((?:\.\/)?(docs\/project-layout\.md)\)/,
+)?.[1];
+assert.ok(layoutPath, 'README.md must link to docs/project-layout.md');
+assert.doesNotMatch(readme, /AGENTS\.md#layout\)/);
+
+const layout = readFileSync(layoutPath, 'utf8').split('\n');
+function checkLayoutRow(entry: string, names: string[]) {
+  const row = layout.find(line => line.includes(`\`${entry}\``));
+  assert.ok(row, `${layoutPath} is missing ${entry}`);
+  for (const name of names) {
+    assert.ok(row.includes(`\`${name}\``), `${entry} row is missing ${name}`);
+  }
+}
+
+checkLayoutRow(
+  'src/mcp.ts',
+  TOOLS.map(tool => tool.name),
+);
+// The executable entry point dispatches these commands without exporting them.
+checkLayoutRow('portable.mjs', [
+  'mcp',
+  'guide',
+  'review',
+  'check',
+  'plan',
+  'knowledge',
+  'handoff',
+]);

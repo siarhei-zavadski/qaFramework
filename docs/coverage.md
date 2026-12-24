@@ -54,7 +54,10 @@ A new partition changes the sample set. Keep the original three required points 
 ## Keep the answer short
 
 Use the full `gaps` reply before `report`. The last reply repeats up to five reasons and gives `omittedRemaining`.
-Check `summary.sources`, `originalAudit`, `generation` and `execution` separately. A different audit on retry has its own `latestAudit`.
+Check `summary.sources`, `originalAudit`, `generation` and `execution` separately.
+
+On retry, a different audit has its own `latestAudit`.
+If an intermediate audit finds unresolved assertions or conflicts, the session keeps a reminder in `remaining` even after a clean audit.
 Check `priorMismatchAttempts` for earlier attempts with bound mismatches. Repeated attempts can show the same fault.
 
 A direct inspection carries no automatic execution credit. Check `detailsOmitted` and retrieve missing evidence before a positive conclusion.
